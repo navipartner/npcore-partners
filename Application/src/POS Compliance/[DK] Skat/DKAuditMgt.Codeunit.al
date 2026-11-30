@@ -104,7 +104,7 @@ codeunit 6184669 "NPR DK Audit Mgt."
         if not IsDKAuditEnabled(POSUnit."POS Audit Profile") then
             exit;
 
-        POSAuditLogMgt.CreateEntryExtended(POSSaleLineRecord.RecordId, POSAuditLog."Action Type"::DELETE_POS_SALE_LINE, 0, '', POSSaleLineRecord."Register No.", AuditLogDescLbl, '');
+        POSAuditLogMgt.CreateEntryExtended(POSSaleLineRecord.RecordId, POSAuditLog."Action Type"::DELETE_POS_SALE_LINE, 0, '', POSSaleLineRecord."Register No.", AuditLogDescLbl, Format(POSSaleLineRecord."Amount Including VAT", 0, 9));
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POSAction: Cancel Sale B", 'OnBeforeDeletePOSSaleLine', '', false, false)]

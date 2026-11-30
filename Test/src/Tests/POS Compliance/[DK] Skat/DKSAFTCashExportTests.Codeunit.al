@@ -14,6 +14,8 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         _GenerateImmediatelyQstTxt: Label 'did not schedule the SAF-T file generation', Locked = true;
         _RestartCompletedExportQstTxt: Label 'restart the export to get a new SAF-T file', Locked = true;
         _SAFTNamespaceTxt: Label 'urn:StandardAuditFile-Taxation-CashRegister:DK', Locked = true;
+        _TestDate: Date;
+        _TestDateNo: Integer;
 
     [Test]
     [HandlerFunctions('ConfirmHandler')]
@@ -36,7 +38,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] A POS unit with fiscal cash transactions in two different months and an item in master data
-        StartingDate := DMY2Date(1, 1, Date2DMY(WorkDate(), 3));
+        StartingDate := DMY2Date(1, 1, Date2DMY(WorkDate(), 3) - 31);
         EndingDate := CalcDate('<CM+1M>', StartingDate);
         CreatePOSStoreAndUnit(POSStore, POSUnit);
         CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", StartingDate + 4, 'DKFISC-1', 125);
@@ -182,7 +184,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] An export that was never started
-        CreateExportHeader(SAFTExportHeader, WorkDate(), WorkDate(), false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
 
         // [WHEN] The file is downloaded
         asserterror SAFTExportMgt.DownloadSAFTFile(SAFTExportHeader);
@@ -519,20 +521,20 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [GIVEN] The same voucher sold today and, in an entry created afterwards, yesterday
         CreatePOSStoreAndUnit(POSStore, POSUnit);
-        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", WorkDate(), 'DKCT-DATE2', 100);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKCT-DATE2', 100);
         FindFiscalEntry(LaterPOSEntry, 'DKCT-DATE2');
         AddSalesLine(LaterPOSEntry, 10000, SalesLine.Type::Voucher, 'DKVOUCHERDATE', 1, 100, 100, 'Gift voucher');
-        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", WorkDate() - 1, 'DKCT-DATE1', 100);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate - 1, 'DKCT-DATE1', 100);
         FindFiscalEntry(EarlierPOSEntry, 'DKCT-DATE1');
         AddSalesLine(EarlierPOSEntry, 10000, SalesLine.Type::Voucher, 'DKVOUCHERDATE', 1, 100, 100, 'Gift voucher');
 
         // [WHEN] The SAF-T file is exported for both days
-        RunExportForPeriod(WorkDate() - 1, WorkDate(), Document, NamespaceManager);
+        RunExportForPeriod(_TestDate - 1, _TestDate, Document, NamespaceManager);
 
         // [THEN] The article's dateOfEntry is the earlier sale
         ArtID := SelectText(Document, NamespaceManager, TransactionXPathFor(EarlierPOSEntry) + '/s:ctLine/s:artID');
         _Assert.AreEqual(
-            Format(WorkDate() - 1, 0, 9),
+            Format(_TestDate - 1, 0, 9),
             SelectText(Document, NamespaceManager, StrSubstNo('/s:auditfile/s:company/s:articles/s:article[s:artID=''%1'']/s:dateOfEntry', ArtID)),
             'dateOfEntry must be the earliest sale of the article in the period.');
 
@@ -674,21 +676,17 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         NamespaceManager: XmlNamespaceManager;
         Document: XmlDocument;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: the audit log timestamp is the signing time, which can fall outside the export period (sales around midnight, time zones).
         // The signature of every exported transaction must still be found.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
-        // [GIVEN] A sale dated 10 days ago whose audit log entry was signed now
-        WorkDate(CalcDate('<-10D>', Today()));
+        // [GIVEN] A sale dated on an earlier day whose audit log entry was signed now
         _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-SIGNDAY');
 
         // [WHEN] The SAF-T file is exported for the sale's date
         RunExport(Document, NamespaceManager);
-        WorkDate(OriginalWorkDate);
 
         // [THEN] The transaction carries its signature and certificate
         _Assert.AreNotEqual('', SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:signature'), 'The signature must be exported.');
@@ -1057,7 +1055,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         // [THEN] Each vatCode is declared in vatCodeDetails with its first use, the setup description and SKAT's standard code (1 = 25 %, 0 = 0 %)
         StandardDetailXPath := VatCodeDetailXPath(StandardVATPostingSetup."VAT Identifier");
         _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, StandardDetailXPath), 'The 25 % vatCode must be declared once in vatCodeDetails.');
-        _Assert.AreEqual(Format(WorkDate(), 0, 9), SelectText(Document, NamespaceManager, StandardDetailXPath + '/s:dateOfEntry'), 'dateOfEntry must be the date the code was first used.');
+        _Assert.AreEqual(Format(_TestDate, 0, 9), SelectText(Document, NamespaceManager, StandardDetailXPath + '/s:dateOfEntry'), 'dateOfEntry must be the date the code was first used.');
         _Assert.AreEqual(StandardVATPostingSetup.Description, SelectText(Document, NamespaceManager, StandardDetailXPath + '/s:vatDesc'), 'vatDesc must be the VAT posting setup description.');
         _Assert.AreEqual('1', SelectText(Document, NamespaceManager, StandardDetailXPath + '/s:standardVatCode'), 'A 25 % code must map to standard VAT code 1.');
 
@@ -1089,18 +1087,18 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         AddItemLine(LaterPOSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(LaterPOSEntry, 10000, VATPostingSetup);
         CreateFiscalSale(EarlierPOSEntry, 'DKVAT-EARLIER', '', 125);
-        EarlierPOSEntry."Entry Date" := WorkDate() - 1;
+        EarlierPOSEntry."Entry Date" := _TestDate - 1;
         EarlierPOSEntry.Modify();
         AddItemLine(EarlierPOSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(EarlierPOSEntry, 10000, VATPostingSetup);
 
         // [WHEN] Both days are exported
-        RunExportForPeriod(WorkDate() - 1, WorkDate(), Document, NamespaceManager);
+        RunExportForPeriod(_TestDate - 1, _TestDate, Document, NamespaceManager);
 
         // [THEN] The code is declared once, dated on its first use
         DetailXPath := VatCodeDetailXPath(VATPostingSetup."VAT Identifier");
         _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, DetailXPath), 'A vatCode used on several lines must be declared once.');
-        _Assert.AreEqual(Format(WorkDate() - 1, 0, 9), SelectText(Document, NamespaceManager, DetailXPath + '/s:dateOfEntry'), 'dateOfEntry must be the earliest use in the export.');
+        _Assert.AreEqual(Format(_TestDate - 1, 0, 9), SelectText(Document, NamespaceManager, DetailXPath + '/s:dateOfEntry'), 'dateOfEntry must be the earliest use in the export.');
 
         AssertAllConfirmsRaised();
     end;
@@ -1153,8 +1151,8 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] An export from the middle of January to the middle of February
-        StartingDate := DMY2Date(15, 1, Date2DMY(WorkDate(), 3));
-        EndingDate := DMY2Date(10, 2, Date2DMY(WorkDate(), 3));
+        StartingDate := DMY2Date(15, 1, Date2DMY(WorkDate(), 3) - 30);
+        EndingDate := DMY2Date(10, 2, Date2DMY(WorkDate(), 3) - 30);
 
         // [WHEN] The SAF-T file is exported
         RunExportForPeriod(StartingDate, EndingDate, Document, NamespaceManager);
@@ -1171,7 +1169,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         _Assert.AreEqual('23:59:59', SelectText(Document, NamespaceManager, PeriodXPath + '[1]/s:endTimePeriod'), 'A period must end at the end of the day.');
 
         _Assert.AreEqual('2', SelectText(Document, NamespaceManager, PeriodXPath + '[2]/s:periodNumber'), 'The second period must be number 2.');
-        _Assert.AreEqual(Format(DMY2Date(1, 2, Date2DMY(WorkDate(), 3)), 0, 9), SelectText(Document, NamespaceManager, PeriodXPath + '[2]/s:startDatePeriod'), 'The second period must start on the first day of February.');
+        _Assert.AreEqual(Format(DMY2Date(1, 2, Date2DMY(WorkDate(), 3) - 30), 0, 9), SelectText(Document, NamespaceManager, PeriodXPath + '[2]/s:startDatePeriod'), 'The second period must start on the first day of February.');
         _Assert.AreEqual(Format(EndingDate, 0, 9), SelectText(Document, NamespaceManager, PeriodXPath + '[2]/s:endDatePeriod'), 'The last period must end on the export ending date.');
 
         AssertAllConfirmsRaised();
@@ -1362,16 +1360,14 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         NamespaceManager: XmlNamespaceManager;
         Document: XmlDocument;
         ExportDate: Date;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: technical description v2.0 section 6.8 makes paymentRefID mandatory for integrated 12002, 12003 and 12011 payments.
         // Without a reference the element was silently dropped.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit, paid by Dankort with no terminal transaction on record, on a day no other test uses
-        ExportDate := CalcDate('<-50D>', OriginalWorkDate);
-        WorkDate(ExportDate);
+        ExportDate := CalcDate('<-50D>', WorkDate());
+        _TestDate := ExportDate;
         CreatePaymentMethod(DankortPaymentMethod, Enum::"NPR Payment Processing Type"::EFT);
         DKPOSPaymMethMapping."POS Payment Method Code" := DankortPaymentMethod.Code;
         DKPOSPaymMethMapping."SAF-T Payment Type" := DKPOSPaymMethMapping."SAF-T Payment Type"::"Debit Card";
@@ -1383,7 +1379,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         // [WHEN] The export is started, the user is warned about the missing reference and chooses to export anyway
         EnqueueConfirm('DKCT-NOREF has a ' + DankortPaymentMethod.Code + ' payment without', true);
         RunExport(Document, NamespaceManager);
-        WorkDate(OriginalWorkDate);
 
         // [THEN] The file is still generated with the payment
         _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:payment'), 'The payment must still be exported.');
@@ -1401,19 +1396,16 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
         ExportDate: Date;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: certificateData is mandatory in the XSD, and only the current certificate is stored.
         // A sale signed before the certificate was replaced was exported without certificateData and nothing told the user.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
         // [GIVEN] A sale signed on a DK fiscal POS unit, after which the signing certificate is replaced, on a day no other test uses
-        ExportDate := CalcDate('<-60D>', OriginalWorkDate);
-        WorkDate(ExportDate);
+        ExportDate := CalcDate('<-60D>', WorkDate());
+        _TestDate := ExportDate;
         _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-OLDCERT');
-        WorkDate(OriginalWorkDate);
         _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
 
         // [WHEN] The export is started for that day and the user declines
@@ -1439,12 +1431,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         StandardVATPostingSetup: Record "VAT Posting Setup";
         ZeroVATPostingSetup: Record "VAT Posting Setup";
         ExportDate: Date;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: Business Central only keeps one VAT % per VAT identifier within a VAT business posting group.
         // An identifier set up at 25 % in one group and 0 % in another got the standard VAT code of whichever line was read first.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
         // [GIVEN] One VAT identifier set up at 25 % in one VAT business posting group and at 0 % in another
         CreateVATPostingSetup(StandardVATPostingSetup, 25);
@@ -1453,15 +1443,14 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ZeroVATPostingSetup.Modify();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under each setup, on a day no other test uses
-        ExportDate := CalcDate('<-70D>', OriginalWorkDate);
-        WorkDate(ExportDate);
+        ExportDate := CalcDate('<-70D>', WorkDate());
+        _TestDate := ExportDate;
         _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-MIXEDVAT');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, StandardVATPostingSetup);
         AddItemLine(POSEntry, 20000, CreateItemNo(), 1, 50, 50);
         SetLineVAT(POSEntry, 20000, ZeroVATPostingSetup);
-        WorkDate(OriginalWorkDate);
 
         // [WHEN] The export is started for that day and the user declines
         CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
@@ -1482,12 +1471,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         StandardVATPostingSetup: Record "VAT Posting Setup";
         ZeroVATPostingSetup: Record "VAT Posting Setup";
         ExportDate: Date;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: the file holds the fiscal sales of every POS unit, but the VAT code check only looked at DK audited units.
         // A unit without the DK audit profile could make the export map an identifier to the wrong standard VAT code without a warning.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
         // [GIVEN] One VAT identifier set up at 25 % in one VAT business posting group and at 0 % in another
         CreateVATPostingSetup(StandardVATPostingSetup, 25);
@@ -1496,14 +1483,13 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ZeroVATPostingSetup.Modify();
 
         // [GIVEN] A fiscal sale on a POS unit without the DK audit profile, with a line under each setup, on a day no other test uses
-        ExportDate := CalcDate('<-80D>', OriginalWorkDate);
-        WorkDate(ExportDate);
+        ExportDate := CalcDate('<-80D>', WorkDate());
+        _TestDate := ExportDate;
         CreateFiscalSale(POSEntry, 'DKCT-NODKVAT', '', 125);
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, StandardVATPostingSetup);
         AddItemLine(POSEntry, 20000, CreateItemNo(), 1, 50, 50);
         SetLineVAT(POSEntry, 20000, ZeroVATPostingSetup);
-        WorkDate(OriginalWorkDate);
 
         // [WHEN] The export is started for that day and the user declines
         CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
@@ -1524,12 +1510,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         VATPostingSetup: Record "VAT Posting Setup";
         ExportDate: Date;
-        OriginalWorkDate: Date;
     begin
         // [SCENARIO] PR review: VAT Identifier is optional on VAT Posting Setup and is copied onto POS lines as it is.
         // A line without one was exported without vatCode, and when no line had one the mandatory vatCodeDetails section was left out without a warning.
         Initialize();
-        OriginalWorkDate := WorkDate();
 
         // [GIVEN] A VAT posting setup without a VAT identifier
         CreateVATPostingSetup(VATPostingSetup, 25);
@@ -1537,13 +1521,12 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         VATPostingSetup.Modify();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under that setup, on a day no other test uses
-        ExportDate := CalcDate('<-90D>', OriginalWorkDate);
-        WorkDate(ExportDate);
+        ExportDate := CalcDate('<-90D>', WorkDate());
+        _TestDate := ExportDate;
         _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-NOVATID');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, VATPostingSetup);
-        WorkDate(OriginalWorkDate);
 
         // [WHEN] The export is started for that day and the user declines
         CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
@@ -1552,6 +1535,1506 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [THEN] The user was warned that the lines cannot be given a VAT code
         AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EventTypeIsDeclaredWithItsStandardEventCode()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 section 5.1: eventType must be declared in basics with basicType 13 and a predefined event code (code list v1.2.1).
+        Initialize();
+
+        // [GIVEN] A POS unit where an employee logged in and opened the cash drawer
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::SIGN_IN, 0, '', CreateDateTime(_TestDate, 090000T));
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::MANUAL_DRAWER_OPEN, 0, '', CreateDateTime(_TestDate, 091000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Each event type is declared as a standard event code: 13003 for log in, 13005 for opening the drawer
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        _Assert.AreEqual(2, CountNodes(Document, NamespaceManager, EventXPath), 'Each audit log entry of the unit must be exported as an event.');
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '[s:eventTime=''09:00:00'']/s:eventType'), '13', '13003');
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '[s:eventTime=''09:10:00'']/s:eventType'), '13', '13005');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ReturnReceiptEventReferencesItsTransaction()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+    begin
+        // [SCENARIO] Code list v1.2.1: a receipt for a return is event 13013, and v1.5.3 section 5.1 requires transID for it.
+        Initialize();
+
+        // [GIVEN] A finished return sale
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKEV-RETURN', -125);
+        FindFiscalEntry(POSEntry, 'DKEV-RETURN');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), -1, -125, -100);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::DIRECT_SALE_END, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The event is a return receipt and references the transaction
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '/s:eventType'), '13', '13013');
+        _Assert.AreEqual(POSEntry."Fiscal No.", SelectText(Document, NamespaceManager, EventXPath + '/s:transID'), 'transID must reference the transaction.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportIsExportedAsAZReportEvent()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        CompanyInformation: Record "Company Information";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 section 5.2: each Z report taken in the export period is an event 13009 carrying an eventReport.
+        Initialize();
+
+        // [GIVEN] A POS unit with a Z report, which the audit log also records as the end of the workshift
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::WORKSHIFT_END, ZReport."POS Entry No.", '', CreateDateTime(_TestDate, 180000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The Z report is one event, declared as event code 13009
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, EventXPath), 'The Z report must be exported once, not again as the end of the workshift.');
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '/s:eventType'), '13', '13009');
+        _Assert.AreEqual('18:00:00', SelectText(Document, NamespaceManager, EventXPath + '/s:eventTime'), 'The event time is the time of the Z report.');
+
+        // [THEN] A Z report taken without a salesperson is assigned to the system employee, since the XSD requires empID
+        _Assert.AreEqual('SYSTEM', SelectText(Document, NamespaceManager, EventXPath + '/s:empID'), 'empID is mandatory on every event.');
+
+        // [THEN] The eventReport identifies the report, the company and the cash register
+        CompanyInformation.Get();
+        ReportXPath := EventXPath + '/s:eventReport';
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportID'), 'The first Z report of the register is number 1.');
+        _Assert.AreEqual('Z report', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportType'), 'reportType must be "Z report".');
+        _Assert.AreEqual(CompanyInformation."VAT Registration No.", SelectText(Document, NamespaceManager, ReportXPath + '/s:companyIdent'), 'companyIdent must be the CVR number.');
+        _Assert.AreEqual(Format(_TestDate, 0, 9), SelectText(Document, NamespaceManager, ReportXPath + '/s:reportDate'), 'reportDate is the date of the Z report.');
+        _Assert.AreEqual('18:00:00', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTime'), 'reportTime is the time of the Z report.');
+        _Assert.AreEqual(POSUnit."No.", SelectText(Document, NamespaceManager, ReportXPath + '/s:registerID'), 'registerID is the POS unit.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportWithoutActivityFollowsTheSchemaWithZerosAndNone()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 section 5.2: mandatory report elements are present in schema order, 0 when there is nothing to report,
+        // and "NONE" for payments (5.9, 5.11), line corrections (5.18) and other corrections (5.22).
+        Initialize();
+
+        // [GIVEN] A Z report on a POS unit that sold nothing
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The report holds every mandatory element, in schema order
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport';
+        _Assert.AreEqual(
+            'reportID,reportType,companyIdent,companyName,reportDate,reportTime,registerID,reportTotalCashSales,reportArtGroups,reportPayments,reportEmpPayments,' +
+            'reportCashSalesVat,reportOpeningChangeFloat,reportReceiptNum,reportOpenCashBoxNum,reportReceiptCopyNum,reportReceiptCopyAmnt,' +
+            'reportReceiptProformaNum,reportReceiptProformaAmnt,reportReturnNum,reportReturnAmnt,reportDiscountNum,reportDiscountAmnt,' +
+            'reportVoidTransNum,reportVoidTransAmnt,reportCorrLines,reportPriceInquiries,reportOtherCorrs,reportReceiptDeliveryNum,' +
+            'reportReceiptDeliveryAmnt,reportTrainingNum,reportTrainingAmnt,reportGrandTotalSales,reportGrandTotalReturn,reportGrandTotalSalesNet',
+            ChildNames(Document, NamespaceManager, ReportXPath), 'eventReport must follow the schema sequence.');
+
+        // [THEN] Counts and amounts are 0, and payments and corrections are NONE
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 'No sales.');
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReceiptNum'), 'No receipts.');
+        _Assert.AreEqual('NONE', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportPayments/s:reportPayment/s:paymentType'), 'No payments.');
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportPayments/s:reportPayment/s:paymentNum'), 'No payments.');
+        _Assert.AreEqual('NONE', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportEmpPayments/s:reportEmpPayment/s:paymentType'), 'No payments.');
+        _Assert.AreEqual('SYSTEM', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportEmpPayments/s:reportEmpPayment/s:empID'), 'empID is mandatory, also with no payments and no salesperson.');
+        _Assert.AreEqual('NONE', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportCorrLines/s:reportCorrLine/s:corrLineType'), 'No line corrections.');
+        _Assert.AreEqual('NONE', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportOtherCorrs/s:reportOtherCorr/s:otherCorrType'), 'No other corrections.');
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportPriceInquiries/s:reportPriceInquiry/s:priceInquiryNum'), 'No price look-ups.');
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportArtGroups/s:reportArtGroup/s:artGroupNum'), 'No article group sales.');
+        AssertBasic(
+            Document, NamespaceManager,
+            SelectText(Document, NamespaceManager, ReportXPath + '/s:reportArtGroups/s:reportArtGroup/s:artGroupID'), '04', '');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportSummarisesTheSalesSinceThePreviousZReport()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        CashPaymentMethod: Record "NPR POS Payment Method";
+        ItemCategoryCode: Code[20];
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+        ArtGroupXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 section 5.2: a Z report covers the transactions since the previous Z report.
+        Initialize();
+
+        // [GIVEN] Two Z reports on one POS unit, with a sale before the first and a sale, a return line, a discount and a cancelled sale between them
+        CreateTwoZReportsWithSales(POSUnit, CashPaymentMethod, ItemCategoryCode);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The second Z report is number 2 and counts only the sales after the first Z report
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        _Assert.AreEqual('250', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 'Total cash sales are the sold items since the previous Z report.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReceiptNum'), 'One receipt since the previous Z report.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReturnNum'), 'One returned line.');
+        _Assert.AreEqual('-50', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReturnAmnt'), 'Returns amount, negative as in the SKAT example.');
+        _Assert.AreEqual('2', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportDiscountNum'), 'Two discounted lines. The line copied from a sales order is not part of the sale.');
+        _Assert.AreEqual('8.32', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportDiscountAmnt'), 'Each line discount is rounded to 2 decimals, as SKAT''s XSD allows no more.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportVoidTransNum'), 'One cancelled sale.');
+        _Assert.AreEqual('30', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportVoidTransAmnt'), 'Amount of the cancelled sale, from the audit log.');
+        _Assert.AreEqual(0, CountNodes(Document, NamespaceManager, ReportXPath + '/s:reportCorrLines/s:reportCorrLine[s:corrLineType=''Cancelled line'']'), 'A cancelled sale is a void, not a line correction.');
+
+        // [THEN] The sold items are reported under their article group, which is declared in basics
+        ArtGroupXPath := ReportXPath + '/s:reportArtGroups/s:reportArtGroup';
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, ArtGroupXPath), 'One article group was sold.');
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, ArtGroupXPath + '/s:artGroupID'), '04', '');
+        _Assert.AreEqual('2', SelectText(Document, NamespaceManager, ArtGroupXPath + '/s:artGroupNum'), 'Quantity sold in the article group.');
+        _Assert.AreEqual('250', SelectText(Document, NamespaceManager, ArtGroupXPath + '/s:artGroupAmnt'), 'Amount sold in the article group.');
+
+        // [THEN] The line copied from a sales order is not a line of the cash transaction either
+        FindFiscalEntry(POSEntry, CopyStr(POSUnit."No.", 1, 10) + '-2');
+        _Assert.AreEqual(2, CountNodes(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:ctLine'), 'Only the sold and the returned line are ctLines.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportBreaksDownPaymentsAndVAT()
+    var
+        POSUnit: Record "NPR POS Unit";
+        CashPaymentMethod: Record "NPR POS Payment Method";
+        Salesperson: Record "Salesperson/Purchaser";
+        ItemCategoryCode: Code[20];
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+        PaymentXPath: Text;
+        VATXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 sections 5.9, 5.11 and 5.14: payments by means of payment, by employee, and sales by VAT rate.
+        Initialize();
+
+        // [GIVEN] Two Z reports with a cash sale between them
+        CreateTwoZReportsWithSales(POSUnit, CashPaymentMethod, ItemCategoryCode);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The payment is reported under its means of payment, which is declared in basics
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        PaymentXPath := ReportXPath + '/s:reportPayments/s:reportPayment';
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, PaymentXPath), 'One means of payment was used.');
+        _Assert.AreEqual(CashPaymentMethod.Code, SelectText(Document, NamespaceManager, PaymentXPath + '/s:paymentType'), 'paymentType is the payment method.');
+        AssertBasic(Document, NamespaceManager, CashPaymentMethod.Code, '12', '12001');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, PaymentXPath + '/s:paymentNum'), 'One payment.');
+        _Assert.AreEqual('200', SelectText(Document, NamespaceManager, PaymentXPath + '/s:paymentAmnt'), 'Payment amount.');
+
+        // [THEN] The payment is also reported for the salesperson of the sale
+        Salesperson.Get(SelectText(Document, NamespaceManager, ReportXPath + '/s:reportEmpPayments/s:reportEmpPayment/s:empID'));
+        _Assert.AreEqual('200', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportEmpPayments/s:reportEmpPayment/s:paymentAmnt'), 'Payment amount per employee.');
+
+        // [THEN] Sales and VAT are reported by VAT rate, net of the return
+        VATXPath := ReportXPath + '/s:reportCashSalesVat/s:reportCashSaleVat[s:vatPerc=''25'']';
+        _Assert.AreEqual('160', SelectText(Document, NamespaceManager, VATXPath + '/s:cashSaleAmnt'), 'Sales excluding VAT at 25 %.');
+        _Assert.AreEqual('40', SelectText(Document, NamespaceManager, VATXPath + '/s:vatAmnt'), 'VAT at 25 %.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportCountsDrawerOpeningsCopiesAndGrandTotals()
+    var
+        POSUnit: Record "NPR POS Unit";
+        CashPaymentMethod: Record "NPR POS Payment Method";
+        ItemCategoryCode: Code[20];
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] SKAT technical description v1.5.3 section 5.2: drawer openings, copy receipts, opening float and running grand totals.
+        Initialize();
+
+        // [GIVEN] Two Z reports, with drawer openings and a receipt copy logged before and after the first one
+        CreateTwoZReportsWithSales(POSUnit, CashPaymentMethod, ItemCategoryCode);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Only the manual and automatic drawer openings and the copy since the first Z report are counted
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        _Assert.AreEqual('2', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportOpenCashBoxNum'), 'Manual and automatic drawer openings since the previous Z report.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReceiptCopyNum'), 'One copy receipt.');
+        _Assert.AreEqual('200', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReceiptCopyAmnt'), 'Amount of the copied receipt.');
+
+        // [THEN] The opening float is the float of the Z report's local currency cash bins
+        _Assert.AreEqual('500', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportOpeningChangeFloat'), 'Opening float of the Z report''s local currency cash bins.');
+
+        // [THEN] Grand totals run over all the register's sales: 999 before the first Z report, then 250 (200 and the 50 returned)
+        _Assert.AreEqual('1249', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportGrandTotalSales'), 'Running grand total of sales.');
+        _Assert.AreEqual('-50', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportGrandTotalReturn'), 'Running grand total of returns.');
+        _Assert.AreEqual('1199', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportGrandTotalSalesNet'), 'Grand total net is sales less returns.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EventWithoutSalespersonIsAssignedToTheSystemEmployee()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] SAF-T.xsd v1.0.4: empID is mandatory on every event and must refer to an employee in the file.
+        Initialize();
+
+        // [GIVEN] A POS unit locked by the system, with no salesperson logged on
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::UNIT_LOCK, 0, '', CreateDateTime(_TestDate, 090000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The event is assigned to the system employee, which is exported once in employees
+        _Assert.AreEqual('SYSTEM', SelectText(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:empID'), 'empID is mandatory on every event.');
+        _Assert.AreEqual(
+            1, CountNodes(Document, NamespaceManager, '/s:auditfile/s:company/s:employees/s:employee[s:empID=''SYSTEM'']'),
+            'The system employee must be declared once in employees.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GrandTotalLogEntriesAreNotExportedAsEvents()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] Every finished sale also writes a GRANDTOTAL audit log entry. It is internal bookkeeping, and the sale is already its own event.
+        Initialize();
+
+        // [GIVEN] A finished sale with its sale end and grand total audit log entries
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKEV-GT', 125);
+        FindFiscalEntry(POSEntry, 'DKEV-GT');
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::GRANDTOTAL, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 120000T));
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::DIRECT_SALE_END, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Only the sale end is an event
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event'), 'The grand total log entry must not be exported as an event.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ParkedSaleIsAnOtherEventWithoutTransaction()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+    begin
+        // [SCENARIO] Codes 13010/13011 (suspend/resume) require transID (v2.0 section 5.1), but a parked sale has no transaction yet.
+        // SKAT's validator rejects 13010/13011 without transID, so parking is reported as 13999 Other.
+        Initialize();
+
+        // [GIVEN] A parked sale, logged on a system entry without a fiscal no.
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::SALE_PARK, 0, '', CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The event is declared as 13999 and needs no transID
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '/s:eventType'), '13', '13999');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoidReceiptWithoutFiscalNoReferencesTheCancelledSale()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+    begin
+        // [SCENARIO] Code 13028 (void receipt) requires transID. A cancelled sale only gets a fiscal no. when the audit profile fills it for all entries.
+        Initialize();
+
+        // [GIVEN] A cancelled sale without a fiscal no.
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        POSEntry.Init();
+        POSEntry."POS Store Code" := POSStore.Code;
+        POSEntry."POS Unit No." := POSUnit."No.";
+        POSEntry."Entry Type" := POSEntry."Entry Type"::"Cancelled Sale";
+        POSEntry."Entry Date" := _TestDate;
+        POSEntry."Document No." := 'DKEV-VOID';
+        POSEntry.Insert();
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::CANCEL_SALE_END, POSEntry."Entry No.", '', CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The void receipt event references the cancelled sale by its document no.
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, EventXPath + '/s:eventType'), '13', '13028');
+        _Assert.AreEqual('DKEV-VOID', SelectText(Document, NamespaceManager, EventXPath + '/s:transID'), 'transID is mandatory for a void receipt.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportTotalReconcilesWithTheExportedTransactions()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSEntry: Record "NPR POS Entry";
+        SalesLine: Record "NPR POS Entry Sales Line";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] SKAT supplier FAQ question 19 and SKAT's validator (ufst-xml-validation v1.0.9): totalCashSaleAmnt must equal
+        // the sum of the register's cash transactions since the previous Z report, for transaction types 11001, 11002, 11004, 11005, 11006,
+        // 11009, 11012, 11013, 11015, 11016 and 11017, plus the absolute returns amount.
+        Initialize();
+
+        // [GIVEN] Between two Z reports: a sale of an item (100) and a G/L line (50), a customer payment of 300,
+        // a payout of 40 from the drawer (11010, not counted), and a return of 40
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 080000T), ZReport);
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKZT-SALE', 150);
+        FindFiscalEntry(POSEntry, 'DKZT-SALE');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 100, 80);
+        AddSalesLine(POSEntry, 20000, SalesLine.Type::"G/L Account", 'DKZTGL', 1, 50, 40, 'Service');
+        UpdateEntryItemTotals(POSEntry);
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKZT-CUST', 300);
+        FindFiscalEntry(POSEntry, 'DKZT-CUST');
+        AddSalesLine(POSEntry, 10000, SalesLine.Type::Customer, 'DKZTCUST', 1, 300, 300, 'Payment on account');
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKZT-OUT', -40);
+        FindFiscalEntry(POSEntry, 'DKZT-OUT');
+        AddSalesLine(POSEntry, 10000, SalesLine.Type::Payout, 'DKZTPAY', 1, -40, -40, 'Payout');
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKZT-RET', -40);
+        FindFiscalEntry(POSEntry, 'DKZT-RET');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), -1, -40, -32);
+        UpdateEntryItemTotals(POSEntry);
+
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The second Z report's total is what SKAT's validator computes from the file
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        _Assert.AreEqual(
+            FormatValidatorTotal(Document, NamespaceManager, POSUnit."No.", ReportXPath),
+            SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 'totalCashSaleAmnt must reconcile with the transactions.');
+        _Assert.AreEqual('450', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), '150 + 300 - 40 + 40.');
+        _Assert.AreEqual('-40', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReturnAmnt'), 'Returns amount.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GrandTotalsRunOverTheRegistersWholeHistory()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSEntry: Record "NPR POS Entry";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        FirstReportXPath: Text;
+        SecondReportXPath: Text;
+        FirstGrandTotal: Decimal;
+        SecondGrandTotal: Decimal;
+        SecondTotal: Decimal;
+    begin
+        // [SCENARIO] SKAT technical description v2.0 section 5.2 and SKAT's validator: reportGrandTotalSales is the previous Z report's
+        // grand total plus this Z report's totalCashSaleAmnt, accumulated from 0, credit sales included.
+        Initialize();
+
+        // [GIVEN] A sale of 1000 and a Z report 10 days before the export period
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate - 10, 'DKGT-OLD', 1000);
+        FindFiscalEntry(POSEntry, 'DKGT-OLD');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 1000, 800);
+        UpdateEntryItemTotals(POSEntry);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate - 10, 180000T), ZReport);
+
+        // [GIVEN] In the export period: a sale of 200 and a Z report, then a credit sale of 300, a return of 50 and a Z report
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKGT-SALE', 200);
+        FindFiscalEntry(POSEntry, 'DKGT-SALE');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 200, 160);
+        UpdateEntryItemTotals(POSEntry);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 120000T), ZReport);
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKGT-CREDIT', 300);
+        FindFiscalEntry(POSEntry, 'DKGT-CREDIT');
+        POSEntry."Starting Time" := 130000T;
+        POSEntry.Modify();
+        POSEntry."Entry Type" := POSEntry."Entry Type"::"Credit Sale";
+        POSEntry.Modify();
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 300, 240);
+        UpdateEntryItemTotals(POSEntry);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKGT-RET', -50);
+        FindFiscalEntry(POSEntry, 'DKGT-RET');
+        POSEntry."Starting Time" := 130000T;
+        POSEntry.Modify();
+        AddItemLine(POSEntry, 10000, CreateItemNo(), -1, -50, -40);
+        UpdateEntryItemTotals(POSEntry);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported for the period
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The first Z report in the file carries the grand total of all earlier sales
+        FirstReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        SecondReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''3'']';
+        _Assert.AreEqual('1200', SelectText(Document, NamespaceManager, FirstReportXPath + '/s:reportGrandTotalSales'), 'Grand total since the first sale of the register.');
+
+        // [THEN] The second adds its own total, credit sale included, and the chain SKAT checks holds
+        _Assert.AreEqual('1500', SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportGrandTotalSales'), '1200 + 300 - 50 + 50.');
+        _Assert.AreEqual('-50', SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportGrandTotalReturn'), 'Grand total of returns.');
+        _Assert.AreEqual('1450', SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportGrandTotalSalesNet'), 'Grand total net is sales less returns.');
+        Evaluate(FirstGrandTotal, SelectText(Document, NamespaceManager, FirstReportXPath + '/s:reportGrandTotalSales'), 9);
+        Evaluate(SecondGrandTotal, SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportGrandTotalSales'), 9);
+        Evaluate(SecondTotal, SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 9);
+        _Assert.AreEqual(FirstGrandTotal, SecondGrandTotal - SecondTotal, 'Grand total minus total must be the previous grand total.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportTimeIsTheTimeOfItsBalancingEntry()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        BalancingPOSEntry: Record "NPR POS Entry";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EventXPath: Text;
+    begin
+        // [SCENARIO] SKAT's validator matches transactions to a Z report by transDate/transTime, which are the POS unit's local time.
+        // The Z report must use the same clock: the date and time of its balancing entry, not the server timestamp of the checkpoint.
+        Initialize();
+
+        // [GIVEN] A Z report whose balancing entry was created at 17:55 local time
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+        BalancingPOSEntry.Get(ZReport."POS Entry No.");
+        BalancingPOSEntry."Starting Time" := 175500T;
+        BalancingPOSEntry.Modify();
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The event and the report are dated by the balancing entry
+        EventXPath := CashRegisterXPath(POSUnit."No.") + '/s:event';
+        _Assert.AreEqual('17:55:00', SelectText(Document, NamespaceManager, EventXPath + '/s:eventTime'), 'eventTime is the local time of the Z report.');
+        _Assert.AreEqual('17:55:00', SelectText(Document, NamespaceManager, EventXPath + '/s:eventReport/s:reportTime'), 'reportTime is the local time of the Z report.');
+        _Assert.AreEqual(Format(_TestDate, 0, 9), SelectText(Document, NamespaceManager, EventXPath + '/s:eventReport/s:reportDate'), 'reportDate is the local date of the Z report.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PlaceholderZReportWithoutBalancingEntryIsNotExported()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSEntry: Record "NPR POS Entry";
+        PlaceholderZReport: Record "NPR POS Workshift Checkpoint";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] PR review: starting a POS unit for the first time, or setting a float on the Payment Bins page, inserts a closed Z report
+        // checkpoint with no balancing entry (POS Entry No. = 0). It is not a Z report. Exported, it had no upper bound, and the next Z report
+        // started from entry 1, so the register's sales were counted twice in the grand total.
+        Initialize();
+
+        // [GIVEN] A placeholder Z report checkpoint, a sale of 200, a Z report, and a later sale of 300 that no Z report covers yet
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        PlaceholderZReport.Init();
+        PlaceholderZReport."POS Unit No." := POSUnit."No.";
+        PlaceholderZReport.Type := PlaceholderZReport.Type::ZREPORT;
+        PlaceholderZReport.Open := false;
+        PlaceholderZReport."Created At" := CreateDateTime(_TestDate, 080000T);
+        PlaceholderZReport."POS Entry No." := 0;
+        PlaceholderZReport.Insert();
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKPH-SALE', 200);
+        FindFiscalEntry(POSEntry, 'DKPH-SALE');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 200, 160);
+        UpdateEntryItemTotals(POSEntry);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKPH-LATER', 300);
+        FindFiscalEntry(POSEntry, 'DKPH-LATER');
+        POSEntry."Starting Time" := 190000T;
+        POSEntry.Modify();
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 300, 240);
+        UpdateEntryItemTotals(POSEntry);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Only the real Z report is exported, as the register's first, covering only the sale before it
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event'), 'The placeholder checkpoint must not be exported as a Z report.');
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport';
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportID'), 'The placeholder does not count as a Z report.');
+        _Assert.AreEqual('200', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 'The Z report covers the sale before it, not the later one.');
+        _Assert.AreEqual('200', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportGrandTotalSales'), 'Each sale is counted once in the grand total.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PayoutFromTheDrawerIsNotAReturnReceiptEvent()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        SalesLine: Record "NPR POS Entry Sales Line";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review: a payout from the drawer ends with DIRECT_SALE_END and a negative total, but its transaction is 11010 Out payment,
+        // so its event must not claim it is 13013 Return receipt.
+        Initialize();
+
+        // [GIVEN] A payout of 40 from the drawer, logged as the end of a direct sale
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKEV-PAYOUT', -40);
+        FindFiscalEntry(POSEntry, 'DKEV-PAYOUT');
+        AddSalesLine(POSEntry, 10000, SalesLine.Type::Payout, 'DKEVPAY', 1, -40, -40, 'Payout');
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::DIRECT_SALE_END, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The event is a finished receipt, 13012
+        AssertBasic(
+            Document, NamespaceManager,
+            SelectText(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventType'), '13', '13012');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportCorrectedLinesCarryTheirAmount()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        CorrLineXPath: Text;
+    begin
+        // [SCENARIO] PR review: the DK audit handler logs the amount of cancelled sales and deleted lines in the audit log's additional information.
+        // A deleted line is a line correction (corrLineAmnt, SKAT technical description v2.0 section 5.18). A cancelled sale is a voided transaction (reportVoidTransAmnt).
+        Initialize();
+
+        // [GIVEN] Two cancelled sales of 450 and 50.5 and one deleted line of 25 before a Z report
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateCancelledSale(POSUnit, '450', CreateDateTime(_TestDate, 120000T));
+        CreateCancelledSale(POSUnit, '50.5', CreateDateTime(_TestDate, 123000T));
+        InsertAuditLogWithInfo(POSUnit."No.", POSAuditLog."Action Type"::DELETE_POS_SALE_LINE, '25', CreateDateTime(_TestDate, 130000T));
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The cancelled sales are reported as voided transactions and only the deleted line as a line correction
+        _Assert.AreEqual('500.5', SelectText(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport/s:reportVoidTransAmnt'), 'Amount of the cancelled sales.');
+        CorrLineXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport/s:reportCorrLines/s:reportCorrLine';
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CorrLineXPath), 'Only the deleted line is a line correction.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, CorrLineXPath + '[s:corrLineType=''Deleted line'']/s:corrLineNum'), 'One deletion.');
+        _Assert.AreEqual('25', SelectText(Document, NamespaceManager, CorrLineXPath + '[s:corrLineType=''Deleted line'']/s:corrLineAmnt'), 'Amount of the deletion.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletedSaleLineIsLoggedWithItsAmount()
+    var
+        DKPOSUnit: Record "NPR POS Unit";
+        Item: Record Item;
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        DeletePOSLineAction: Codeunit "NPR POSAction: Delete POS Line";
+        LibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Context: Codeunit "NPR POS JSON Helper";
+        FrontEnd: Codeunit "NPR POS Front End Management";
+        POSPaymentLine: Codeunit "NPR POS Payment Line";
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+        POSSession: Codeunit "NPR POS Session";
+        POSSetup: Codeunit "NPR POS Setup";
+        Initialized: Boolean;
+        IsLogged: Boolean;
+        LineDeleted: Boolean;
+        LineAmount: Decimal;
+        LoggedAmount: Decimal;
+        LoggedInformation: Text;
+    begin
+        // [SCENARIO] PR review: the Z report's corrLineAmnt for deleted lines needs the deleted amount, which the DK audit handler did not log.
+        Initialize();
+
+        // [GIVEN] A sale with one item line on a POS unit with the DK audit handler, in the sale view
+        LibraryPOSMock.InitializeData(Initialized, POSUnit, POSStore);
+        LibraryPOSMock.InitializePOSSessionAndStartSale(POSSession, POSUnit, POSSale);
+        _LibraryPOSMasterData.CreateItemForPOSSaleUsage(Item, POSUnit, POSStore);
+        LibraryPOSMock.CreateItemLine(POSSession, Item."No.", 1);
+        POSSession.GetSaleLine(POSSaleLine);
+        POSSaleLine.GetCurrentSaleLine(SaleLinePOS);
+        LineAmount := SaleLinePOS."Amount Including VAT";
+        _LibraryDKFiscal.CreateDKAuditSetup(DKPOSUnit);
+        POSUnit.Get(POSUnit."No.");
+        POSUnit."POS Audit Profile" := DKPOSUnit."POS Audit Profile";
+        POSUnit.Modify();
+        POSSession.ChangeViewSale();
+
+        // [WHEN] The Delete POS Line workflow deletes the line
+        POSSession.GetFrontEnd(FrontEnd, true);
+        POSSession.GetSale(POSSale);
+        POSSession.GetSaleLine(POSSaleLine);
+        POSSession.GetPaymentLine(POSPaymentLine);
+        POSSession.GetSetup(POSSetup);
+        POSSaleLine.SetPosition(SaleLinePOS.GetPosition());
+        DeletePOSLineAction.RunWorkflow('deleteLineAfterPreWorkflows', Context, FrontEnd, POSSale, POSSaleLine, POSPaymentLine, POSSetup);
+
+        // Read the results and close the POS session before asserting, so a failed assert does not leave the session open for later tests.
+        LineDeleted := not SaleLinePOS.Find();
+        POSAuditLog.SetRange("Acted on POS Unit No.", POSUnit."No.");
+        POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::DELETE_POS_SALE_LINE);
+        IsLogged := POSAuditLog.FindLast();
+        LoggedInformation := POSAuditLog."Additional Information";
+        POSSession.ClearAll();
+
+        // [THEN] The line is deleted and the audit log records the deleted amount
+        _Assert.AreNotEqual(0, LineAmount, 'The item line must have an amount.');
+        _Assert.IsTrue(LineDeleted, 'The Delete POS Line workflow must delete the line.');
+        _Assert.IsTrue(IsLogged, 'The deletion must be logged in the audit log.');
+        // Read back the way the SAF-T export reads it. Format(Decimal, 0, 9) keeps the trailing zeros the value carries, so 692.7 can be logged as 692.70.
+        _Assert.IsTrue(Evaluate(LoggedAmount, LoggedInformation, 9), 'The logged amount must be an XML decimal.');
+        _Assert.AreEqual(LineAmount, LoggedAmount, 'The deleted amount must be logged.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UnitBalancedByAMasterUnitIsReportedBeforeTheExport()
+    var
+        MasterPOSUnit: Record "NPR POS Unit";
+        POSEndOfDayProfile: Record "NPR POS End of Day Profile";
+        POSStore: Record "NPR POS Store";
+        SlavePOSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        ExportDate: Date;
+    begin
+        // [SCENARIO] PR review: with a master/slave end of day profile, a slave unit never gets a Z report of its own. Its sales are on the master's Z report,
+        // which the export builds from the master's sales only. So the file has no Z report for the slave, which SKAT requires for every register.
+        Initialize();
+
+        // [GIVEN] A DK POS unit balanced by a master POS unit, with a sale on a day no other test uses
+        ExportDate := CalcDate('<-100D>', WorkDate());
+        _LibraryDKFiscal.CreateDKAuditSetup(SlavePOSUnit);
+        POSStore.Get(SlavePOSUnit."POS Store Code");
+        _LibraryPOSMasterData.CreatePOSUnit(MasterPOSUnit, POSStore.Code, POSStore."POS Posting Profile");
+        POSEndOfDayProfile.Init();
+        POSEndOfDayProfile.Code := _LibraryUtility.GenerateRandomCode20(POSEndOfDayProfile.FieldNo(Code), Database::"NPR POS End of Day Profile");
+        POSEndOfDayProfile."End of Day Type" := POSEndOfDayProfile."End of Day Type"::MASTER_SLAVE;
+        POSEndOfDayProfile."Master POS Unit No." := MasterPOSUnit."No.";
+        POSEndOfDayProfile.Insert();
+        SlavePOSUnit."POS End of Day Profile" := POSEndOfDayProfile.Code;
+        SlavePOSUnit.Modify();
+        MasterPOSUnit."POS End of Day Profile" := POSEndOfDayProfile.Code;
+        MasterPOSUnit.Modify();
+        CreateFiscalPOSEntry(SlavePOSUnit."POS Store Code", SlavePOSUnit."No.", ExportDate, 'DKCT-SLAVE', 125);
+
+        // [WHEN] The export is started and the user declines to export a file that will not pass SKAT's validation
+        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        EnqueueConfirm(StrSubstNo('%1 %2 is balanced by master', SlavePOSUnit.TableCaption(), SlavePOSUnit."No."), false);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The user was warned that the slave unit has no Z report of its own
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UnitWithZReportsButNoSalesIsReportedBeforeTheExport()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        ExportDate: Date;
+    begin
+        // [SCENARIO] PR review: SKAT's ufst-xml-validation v1.0.9 skips only the first Z report of a register and raises EVENT_REPORT_NO_CASH_TRANS
+        // for every later Z report when the register has no cash transactions in the file. Z reports are mandatory, so the export keeps them and warns.
+        Initialize();
+
+        // [GIVEN] A spare POS unit that ran end of day twice without selling anything, on a day no other test uses
+        ExportDate := CalcDate('<-101D>', WorkDate());
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(ExportDate, 100000T), ZReport);
+        CreateZReport(POSUnit, CreateDateTime(ExportDate, 180000T), ZReport);
+
+        // [WHEN] The export is started and the user declines to export a file that will not pass SKAT's validation
+        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        EnqueueConfirm(StrSubstNo('%1 %2 has 2 Z reports', POSUnit.TableCaption(), POSUnit."No."), false);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The user was warned about the Z reports without sales
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UnitWithOneZReportAndNoSalesIsNotReportedBeforeTheExport()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ExportDate: Date;
+    begin
+        // [SCENARIO] PR review: the validator only uses a register's first Z report as its starting point, so one Z report without sales passes.
+        Initialize();
+
+        // [GIVEN] A spare POS unit that ran end of day once without selling anything, on a day no other test uses
+        ExportDate := CalcDate('<-102D>', WorkDate());
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(ExportDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExportForPeriod(ExportDate, ExportDate, Document, NamespaceManager);
+
+        // [THEN] No warning was raised before the export and the Z report is exported
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport'), 'The Z report is exported.');
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EmployeesFollowTheSchemaSequence()
+    var
+        Employee: Record Employee;
+        EmployeeSalesperson: Record "Salesperson/Purchaser";
+        Salesperson: Record "Salesperson/Purchaser";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        EmployeeXPath: Text;
+    begin
+        // [SCENARIO] PR review: SKAT XSD v1.0.4 and ufst-xml-validation v1.0.9 key employees on empID, and employee is a sequence of
+        // empID, dateOfEntry, timeOfEntry, firstName and surName, all mandatory and not empty. The export wrote emplID, and for an
+        // employee without a last name it wrote firstName twice and no surName.
+        Initialize();
+
+        // [GIVEN] A salesperson without an employee, and a salesperson whose employee has a first name but no last name
+        _LibraryPOSMasterData.CreateSalespersonForPOSUsage(Salesperson);
+        Salesperson.Name := 'DK SAF-T Seller';
+        Salesperson.Modify();
+        _LibraryPOSMasterData.CreateSalespersonForPOSUsage(EmployeeSalesperson);
+        EmployeeSalesperson.Name := 'DK SAF-T Employee';
+        EmployeeSalesperson.Modify();
+        Employee.Init();
+        Employee."No." := CopyStr(EmployeeSalesperson.Code, 1, MaxStrLen(Employee."No."));
+        Employee."First Name" := 'Jens';
+        Employee."Last Name" := '';
+        Employee."Salespers./Purch. Code" := EmployeeSalesperson.Code;
+        Employee.Insert();
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Each employee has every mandatory element, in schema order, keyed on empID
+        EmployeeXPath := StrSubstNo('/s:auditfile/s:company/s:employees/s:employee[s:empID=''%1'']', Salesperson.Code);
+        _Assert.AreEqual(
+            'empID,dateOfEntry,timeOfEntry,firstName,surName', ChildNames(Document, NamespaceManager, EmployeeXPath),
+            'An employee without an Employee record must follow the XSD sequence.');
+        _Assert.AreEqual(Salesperson.Name, SelectText(Document, NamespaceManager, EmployeeXPath + '/s:firstName'), 'Without an employee, firstName is the salesperson name.');
+        _Assert.AreEqual(Salesperson.Name, SelectText(Document, NamespaceManager, EmployeeXPath + '/s:surName'), 'Without an employee, surName is the salesperson name.');
+
+        EmployeeXPath := StrSubstNo('/s:auditfile/s:company/s:employees/s:employee[s:empID=''%1'']', EmployeeSalesperson.Code);
+        _Assert.AreEqual(
+            'empID,dateOfEntry,timeOfEntry,firstName,surName', ChildNames(Document, NamespaceManager, EmployeeXPath),
+            'An employee without a last name must follow the XSD sequence.');
+        _Assert.AreEqual('Jens', SelectText(Document, NamespaceManager, EmployeeXPath + '/s:firstName'), 'firstName is the employee''s first name.');
+        _Assert.AreEqual(EmployeeSalesperson.Name, SelectText(Document, NamespaceManager, EmployeeXPath + '/s:surName'), 'Without a last name, surName is the salesperson name.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleDatedBeforeAnEarlierZReportIsReportedBeforeTheExport()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+    begin
+        // [SCENARIO] PR review: the export splits sales between Z reports by POS entry no., as the Z reports were printed, while SKAT's
+        // ufst-xml-validation v1.0.9 splits them by transDate and transTime. A sale synced late (external or emergency POS) gets a POS entry
+        // no. after a Z report but keeps its original, earlier date and time, so the validator counts it in the wrong Z report. The export warns.
+        Initialize();
+
+        // [GIVEN] A Z report at 10:00, and then a sale registered after it but dated 09:00 the same day
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKLS-LATE', 125);
+        FindFiscalEntry(POSEntry, 'DKLS-LATE');
+        POSEntry."Starting Time" := 090000T;
+        POSEntry.Modify();
+
+        // [WHEN] The export is started and the user declines to export a file that will not pass SKAT's validation
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
+        EnqueueConfirm(StrSubstNo('DKLS-LATE on %1 %2', POSUnit.TableCaption(), POSUnit."No."), false);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The user was warned about the sale dated before the earlier Z report
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZReportVATBreakdownLeavesOutPayInsAndPayOuts()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SalesLine: Record "NPR POS Entry Sales Line";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        ReportXPath: Text;
+    begin
+        // [SCENARIO] PR review: pay-ins and payouts (11011, 11010) are left out of totalCashSaleAmnt, so reportCashSalesVat must leave them out too.
+        Initialize();
+
+        // [GIVEN] Between two Z reports: a sale of 125 at 25 % VAT and a payout of 40 from the drawer
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 080000T), ZReport);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKVP-SALE', 125);
+        FindFiscalEntry(POSEntry, 'DKVP-SALE');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
+        UpdateEntryItemTotals(POSEntry);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKVP-OUT', -40);
+        FindFiscalEntry(POSEntry, 'DKVP-OUT');
+        AddSalesLine(POSEntry, 10000, SalesLine.Type::Payout, 'DKVPPAY', 1, -40, -40, 'Payout');
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The second Z report's VAT breakdown holds only the sale
+        ReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        _Assert.AreEqual('125', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportTotalCashSales/s:totalCashSaleAmnt'), 'The payout is not a cash sale.');
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, ReportXPath + '/s:reportCashSalesVat/s:reportCashSaleVat'), 'The payout must not be in the VAT breakdown.');
+        _Assert.AreEqual('100', SelectText(Document, NamespaceManager, ReportXPath + '/s:reportCashSalesVat/s:reportCashSaleVat/s:cashSaleAmnt'), 'Only the sale is in the VAT breakdown.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ExchangeReceiptIsASalesReceiptEvent()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review: an exchange (a sold and a returned item) is transaction 11016 Cash sale and return, so its receipt event is
+        // 13012 Sales receipt, not 13013 Return receipt. Only a receipt that returns goods without selling any is a return receipt.
+        Initialize();
+
+        // [GIVEN] A finished sale of one item and return of another
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKEV-EXCH', 150);
+        FindFiscalEntry(POSEntry, 'DKEV-EXCH');
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 200, 160);
+        AddItemLine(POSEntry, 20000, CreateItemNo(), -1, -50, -40);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::DIRECT_SALE_END, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 120000T));
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The transaction is a sale and return, and its receipt event a sales receipt
+        AssertBasic(Document, NamespaceManager, SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:transType'), '11', '11016');
+        AssertBasic(
+            Document, NamespaceManager,
+            SelectText(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventType'), '13', '13012');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoidedSaleIsCountedAndAmountedInTheSameZReport()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        FirstReportXPath: Text;
+        SecondReportXPath: Text;
+    begin
+        // [SCENARIO] PR review: reportVoidTransNum counted the cancelled sales between the Z reports' POS entries, but reportVoidTransAmnt summed
+        // the cancel log entries between the Z reports' timestamps. A cancellation logged on one side of a Z report's timestamp and registered
+        // on the other side of its POS entry was counted in one Z report and amounted in another. Both now follow the POS entries.
+        Initialize();
+
+        // [GIVEN] A Z report created at 10:00, and then a cancelled sale of 30 registered after it, whose cancellation was logged at 09:59,
+        // and a sale, since SKAT's validator rejects a second Z report on a register without sales
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateCancelledSale(POSUnit, '30', CreateDateTime(_TestDate, 095900T));
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKVD-SALE', 125);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The second Z report both counts the voided sale and carries its amount, and the first neither
+        FirstReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''1'']';
+        SecondReportXPath := CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport[s:reportID=''2'']';
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, FirstReportXPath + '/s:reportVoidTransNum'), 'The first Z report has no voided sale.');
+        _Assert.AreEqual('0', SelectText(Document, NamespaceManager, FirstReportXPath + '/s:reportVoidTransAmnt'), 'The first Z report has no voided amount.');
+        _Assert.AreEqual('1', SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportVoidTransNum'), 'The second Z report counts the voided sale.');
+        _Assert.AreEqual('30', SelectText(Document, NamespaceManager, SecondReportXPath + '/s:reportVoidTransAmnt'), 'The second Z report carries the voided amount.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RegisterWithoutActivityInThePeriodIsNotExported()
+    var
+        ActivePOSStore: Record "NPR POS Store";
+        ActivePOSUnit: Record "NPR POS Unit";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLog: Record "NPR POS Audit Log";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review: every POS unit with any history got a cashregister element, also with nothing in the export period.
+        // An empty cashregister passes the XSD but says nothing, and makes the file grow with every register ever used.
+        Initialize();
+
+        // [GIVEN] A POS unit with a sale and an audit log entry 10 days before the export period, and nothing in it
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate - 10, 'DKCR-OLD', 125);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::SIGN_IN, 0, '', CreateDateTime(_TestDate - 10, 090000T));
+
+        // [GIVEN] Another POS unit with a sale in the period, so the file has a register with activity
+        CreatePOSStoreAndUnit(ActivePOSStore, ActivePOSUnit);
+        CreateFiscalPOSEntry(ActivePOSStore.Code, ActivePOSUnit."No.", _TestDate, 'DKCR-ACTIVE', 125);
+
+        // [WHEN] The SAF-T file is exported for the period
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The POS unit has no cashregister element
+        _Assert.AreEqual(0, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.")), 'A register without activity in the period must not be exported.');
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(ActivePOSUnit."No.")), 'The register with activity in the period must be exported.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PeriodWithoutActivityStillExportsALocationWithACashRegister()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review round 2: SAF-T.xsd v1.0.4 requires at least one location and one cashregister in it (no minOccurs="0").
+        // A period without any activity (a closed or seasonal shop, or before go-live) must still give a valid file, so the registers
+        // with any history are exported, as before only registers with activity in the period were.
+        Initialize();
+
+        // [GIVEN] A POS unit with a sale 10 days before the export period, and no activity on any POS unit in the period
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate - 10, 'DKCR-QUIET', 125);
+
+        // [WHEN] The SAF-T file is exported for the period
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The file has locations, each with a cashregister, and the POS unit is one of them
+        _Assert.AreNotEqual(0, CountNodes(Document, NamespaceManager, '/s:auditfile/s:company/s:location'), 'The XSD requires at least one location.');
+        _Assert.AreEqual(0, CountNodes(Document, NamespaceManager, '/s:auditfile/s:company/s:location[not(s:cashregister)]'), 'The XSD requires a cashregister in every location.');
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.")), 'The register with history is exported when no register has activity in the period.');
+        _Assert.AreEqual(0, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:cashtransaction'), 'The sale before the period is not exported.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RegisterWithOnlyAZReportInThePeriodIsExported()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review round 2: a register whose only activity in the period is a Z report is exported with it, since Z reports are mandatory.
+        Initialize();
+
+        // [GIVEN] A POS unit with a Z report in the period and no sales or audit log entries
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
+
+        // [WHEN] The SAF-T file is exported for the period
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The register is exported with its Z report
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.")), 'The register with a Z report in the period must be exported.');
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport'), 'The Z report must be exported.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleAtTheTimeOfAnEarlierZReportIsReportedBeforeTheExport()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+    begin
+        // [SCENARIO] PR review round 2: ufst-xml-validation v1.0.9 counts a sale in a Z report when previous Z time < sale time <= Z time,
+        // so a sale registered after a Z report but stamped with exactly its time is counted in that Z report by the validator.
+        Initialize();
+
+        // [GIVEN] A Z report at 10:00, and then a sale registered after it, dated 10:00 the same day
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKLS-SAMETIME', 125);
+        FindFiscalEntry(POSEntry, 'DKLS-SAMETIME');
+        POSEntry."Starting Time" := 100000T;
+        POSEntry.Modify();
+
+        // [WHEN] The export is started and the user declines
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
+        EnqueueConfirm(StrSubstNo('DKLS-SAMETIME on %1 %2', POSUnit.TableCaption(), POSUnit."No."), false);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The user was warned about the sale
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleAfterTheZReportIsNotReportedBeforeTheExport()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review round 2: a sale registered and dated after a Z report belongs to the next Z report for both the export and the validator.
+        Initialize();
+
+        // [GIVEN] A Z report at 10:00, and then a sale dated one second later
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKLS-AFTER', 125);
+        FindFiscalEntry(POSEntry, 'DKLS-AFTER');
+        POSEntry."Starting Time" := 100001T;
+        POSEntry.Modify();
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] No warning was raised before the export, and the sale is exported
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, TransactionXPathFor(POSEntry)), 'The sale must be exported.');
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PayoutDatedBeforeAnEarlierZReportIsNotReportedBeforeTheExport()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        SalesLine: Record "NPR POS Entry Sales Line";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] PR review round 2: ufst-xml-validation v1.0.9 leaves pay-ins and payouts (11011, 11010) out of the Z report totals,
+        // so a payout dated before an earlier Z report cannot make the totals mismatch and needs no warning.
+        Initialize();
+
+        // [GIVEN] A Z report at 10:00, and then a payout registered after it but dated 09:00 the same day
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, 'DKLS-PAYOUT', -40);
+        FindFiscalEntry(POSEntry, 'DKLS-PAYOUT');
+        AddSalesLine(POSEntry, 10000, SalesLine.Type::Payout, 'DKLSPAY', 1, -40, -40, 'Payout');
+        POSEntry."Starting Time" := 090000T;
+        POSEntry.Modify();
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] No warning was raised before the export, and the payout is exported
+        _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, TransactionXPathFor(POSEntry)), 'The payout must be exported.');
+        AssertAllConfirmsRaised();
+    end;
+
+    local procedure FormatValidatorTotal(Document: XmlDocument; NamespaceManager: XmlNamespaceManager; POSUnitNo: Code[10]; ReportXPath: Text): Text
+    var
+        Nodes: XmlNodeList;
+        Node: XmlNode;
+        TransactionNode: XmlNode;
+        Amount: Decimal;
+        ReturnAmount: Decimal;
+        Total: Decimal;
+        PredefinedBasicID: Text;
+    begin
+        // Mirrors EventReport and CashTrans in SKAT's ufst-xml-validation v1.0.9 (validate_value_test.py).
+        Document.SelectNodes(CashRegisterXPath(POSUnitNo) + '/s:cashtransaction', NamespaceManager, Nodes);
+        foreach TransactionNode in Nodes do begin
+            TransactionNode.SelectSingleNode('s:transType', NamespaceManager, Node);
+            PredefinedBasicID := SelectText(
+                Document, NamespaceManager, StrSubstNo('/s:auditfile/s:company/s:basics/s:basic[s:basicID=''%1'']/s:predefinedBasicID', Node.AsXmlElement().InnerText()));
+            if PredefinedBasicID in ['11001', '11002', '11004', '11005', '11006', '11009', '11012', '11013', '11015', '11016', '11017'] then begin
+                TransactionNode.SelectSingleNode('s:transAmntIn', NamespaceManager, Node);
+                Evaluate(Amount, Node.AsXmlElement().InnerText(), 9);
+                TransactionNode.SelectSingleNode('s:amntTp', NamespaceManager, Node);
+                if Node.AsXmlElement().InnerText() = 'D' then
+                    Total -= Abs(Amount)
+                else
+                    Total += Abs(Amount);
+            end;
+        end;
+        Evaluate(ReturnAmount, SelectText(Document, NamespaceManager, ReportXPath + '/s:reportReturnAmnt'), 9);
+        exit(Format(Total + Abs(ReturnAmount), 0, 9));
+    end;
+
+    local procedure UpdateEntryItemTotals(var POSEntry: Record "NPR POS Entry")
+    var
+        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
+    begin
+        // As POS Entry Management RecalculatePOSEntry stores them when a sale ends.
+        POSEntry.Get(POSEntry."Entry No.");
+        POSEntrySalesLine.SetRange("POS Entry No.", POSEntry."Entry No.");
+        POSEntrySalesLine.SetRange(Type, POSEntrySalesLine.Type::Item);
+        POSEntrySalesLine.SetFilter(Quantity, '>0');
+        POSEntrySalesLine.CalcSums("Amount Incl. VAT (LCY)");
+        POSEntry."Item Sales (LCY)" := POSEntrySalesLine."Amount Incl. VAT (LCY)";
+        POSEntrySalesLine.SetFilter(Quantity, '<0');
+        POSEntrySalesLine.CalcSums("Amount Incl. VAT (LCY)");
+        POSEntry."Item Returns (LCY)" := POSEntrySalesLine."Amount Incl. VAT (LCY)";
+        POSEntry.Modify();
+    end;
+
+    local procedure CreateTwoZReportsWithSales(var POSUnit: Record "NPR POS Unit"; var CashPaymentMethod: Record "NPR POS Payment Method"; var ItemCategoryCode: Code[20])
+    var
+        POSStore: Record "NPR POS Store";
+        POSAuditLog: Record "NPR POS Audit Log";
+        Salesperson: Record "Salesperson/Purchaser";
+        EarlierPOSEntry: Record "NPR POS Entry";
+        POSEntry: Record "NPR POS Entry";
+        CancelledPOSEntry: Record "NPR POS Entry";
+        EFTPaymentMethod: Record "NPR POS Payment Method";
+        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
+        FirstZReport: Record "NPR POS Workshift Checkpoint";
+        SecondZReport: Record "NPR POS Workshift Checkpoint";
+        FiscalNoPrefix: Code[10];
+    begin
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        CreatePaymentMethod(CashPaymentMethod, Enum::"NPR Payment Processing Type"::CASH);
+        _LibraryPOSMasterData.CreateSalespersonForPOSUsage(Salesperson);
+        ItemCategoryCode := CopyStr(_LibraryUtility.GenerateRandomCode20(POSEntrySalesLine.FieldNo("Item Category Code"), Database::"NPR POS Entry Sales Line"), 1, MaxStrLen(ItemCategoryCode));
+        FiscalNoPrefix := CopyStr(POSUnit."No.", 1, MaxStrLen(FiscalNoPrefix));
+
+        // Before the first Z report: a sale, a drawer opening and a receipt copy, none of which belong to the second Z report
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, FiscalNoPrefix + '-1', 999);
+        FindFiscalEntry(EarlierPOSEntry, FiscalNoPrefix + '-1');
+        AddItemLine(EarlierPOSEntry, 10000, CreateItemNo(), 1, 999, 799.2);
+        AddPaymentLine(EarlierPOSEntry, 10000, CashPaymentMethod.Code, 999);
+        UpdateEntryItemTotals(EarlierPOSEntry);
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::MANUAL_DRAWER_OPEN, 0, '', CreateDateTime(_TestDate, 090000T));
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::RECEIPT_COPY, EarlierPOSEntry."Entry No.", EarlierPOSEntry."Fiscal No.", CreateDateTime(_TestDate, 093000T));
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), FirstZReport);
+
+        // Between the Z reports: 2 items sold and 1 returned, paid 200 in cash, and a cancelled sale of 30.
+        // Both lines have a discount of 3.33 excl. VAT, which a customer without Prices Including VAT stores incl. VAT as 4.1625 (POSCreateEntry).
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, FiscalNoPrefix + '-2', 200);
+        FindFiscalEntry(POSEntry, FiscalNoPrefix + '-2');
+        POSEntry."Salesperson Code" := Salesperson.Code;
+        POSEntry.Modify();
+        AddItemLine(POSEntry, 10000, CreateItemNo(), 2, 250, 200);
+        AddItemLine(POSEntry, 20000, CreateItemNo(), -1, -50, -40);
+        POSEntrySalesLine.Get(POSEntry."Entry No.", 10000);
+        POSEntrySalesLine."Item Category Code" := ItemCategoryCode;
+        POSEntrySalesLine."Line Discount Amount Incl. VAT" := 4.1625;
+        POSEntrySalesLine.Modify();
+        POSEntrySalesLine.Get(POSEntry."Entry No.", 20000);
+        POSEntrySalesLine."Item Category Code" := ItemCategoryCode;
+        POSEntrySalesLine."Line Discount Amount Incl. VAT" := 4.1625;
+        POSEntrySalesLine.Modify();
+        AddPaymentLine(POSEntry, 10000, CashPaymentMethod.Code, 200);
+        UpdateEntryItemTotals(POSEntry);
+
+        // A copy of a sales order line, as POSCreateEntry adds them when a deposit is paid with Post with Job Queue on. It is not part of this sale.
+        AddItemLine(POSEntry, 30000, CreateItemNo(), 1, 1000, 800);
+        POSEntrySalesLine.Get(POSEntry."Entry No.", 30000);
+        POSEntrySalesLine."Item Category Code" := ItemCategoryCode;
+        POSEntrySalesLine."Line Discount Amount Incl. VAT" := 5;
+        POSEntrySalesLine."Exclude from Posting" := true;
+        POSEntrySalesLine.Modify();
+
+        // Cancel Sale deletes the lines before it ends the sale, so the cancelled entry has no amount. The DK audit handler logs the cancelled amount.
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, FiscalNoPrefix + '-3', 0);
+        FindFiscalEntry(CancelledPOSEntry, FiscalNoPrefix + '-3');
+        CancelledPOSEntry."Entry Type" := CancelledPOSEntry."Entry Type"::"Cancelled Sale";
+        CancelledPOSEntry.Modify();
+        InsertCancelledSaleLog(CancelledPOSEntry, '30', CreateDateTime(_TestDate, 110000T));
+
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::MANUAL_DRAWER_OPEN, 0, '', CreateDateTime(_TestDate, 120000T));
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::AUTO_DRAWER_OPEN, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 130000T));
+        InsertAuditLog(POSUnit."No.", POSAuditLog."Action Type"::RECEIPT_COPY, POSEntry."Entry No.", POSEntry."Fiscal No.", CreateDateTime(_TestDate, 140000T));
+
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), SecondZReport);
+
+        // End of day stores the opening float on the Z report's payment bin checkpoints, never on the Z report itself.
+        // Only the local currency cash counts: the foreign currency cash and the EFT bin must be left out.
+        CreatePaymentMethod(EFTPaymentMethod, Enum::"NPR Payment Processing Type"::EFT);
+        CreateBinCheckpoint(SecondZReport, CashPaymentMethod.Code, '', 500);
+        CreateBinCheckpoint(SecondZReport, CashPaymentMethod.Code, 'EUR', 100);
+        CreateBinCheckpoint(SecondZReport, EFTPaymentMethod.Code, '', 70);
+    end;
+
+    local procedure CreateBinCheckpoint(ZReport: Record "NPR POS Workshift Checkpoint"; PaymentMethodCode: Code[10]; CurrencyCode: Code[10]; FloatAmount: Decimal)
+    var
+        PaymentBinCheckpoint: Record "NPR POS Payment Bin Checkp.";
+    begin
+        PaymentBinCheckpoint.Init();
+        PaymentBinCheckpoint."Workshift Checkpoint Entry No." := ZReport."Entry No.";
+        PaymentBinCheckpoint."Payment Method No." := PaymentMethodCode;
+        PaymentBinCheckpoint."Payment Type No." := PaymentMethodCode;
+        PaymentBinCheckpoint."Currency Code" := CurrencyCode;
+        PaymentBinCheckpoint."Float Amount" := FloatAmount;
+        PaymentBinCheckpoint.Insert();
+    end;
+
+    local procedure CreateZReport(POSUnit: Record "NPR POS Unit"; CreatedAt: DateTime; var ZReport: Record "NPR POS Workshift Checkpoint")
+    var
+        BalancingPOSEntry: Record "NPR POS Entry";
+    begin
+        // No library helper takes a Z report without running the end-of-day POS workflow.
+        BalancingPOSEntry.Init();
+        BalancingPOSEntry."POS Store Code" := POSUnit."POS Store Code";
+        BalancingPOSEntry."POS Unit No." := POSUnit."No.";
+        BalancingPOSEntry."Entry Type" := BalancingPOSEntry."Entry Type"::Balancing;
+        BalancingPOSEntry."Entry Date" := DT2Date(CreatedAt);
+        BalancingPOSEntry."Starting Time" := DT2Time(CreatedAt);
+        BalancingPOSEntry.Insert();
+
+        Clear(ZReport);
+        ZReport.Init();
+        ZReport."POS Unit No." := POSUnit."No.";
+        ZReport.Type := ZReport.Type::ZREPORT;
+        ZReport.Open := false;
+        ZReport."Created At" := CreatedAt;
+        ZReport."POS Entry No." := BalancingPOSEntry."Entry No.";
+        ZReport.Insert();
+    end;
+
+    local procedure InsertAuditLog(POSUnitNo: Code[10]; ActionType: Option; POSEntryNo: Integer; FiscalNo: Code[20]; LogTimestamp: DateTime)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        // Inserted directly, because the audit log manager only logs on units with an enabled audit profile.
+        POSAuditLog.Init();
+        POSAuditLog."Action Type" := ActionType;
+        POSAuditLog."Acted on POS Unit No." := POSUnitNo;
+        POSAuditLog."Active POS Unit No." := POSUnitNo;
+        POSAuditLog."Acted on POS Entry No." := POSEntryNo;
+        POSAuditLog."Acted on POS Entry Fiscal No." := FiscalNo;
+        POSAuditLog."Log Timestamp" := LogTimestamp;
+        POSAuditLog.Insert();
+    end;
+
+    local procedure InsertAuditLogWithInfo(POSUnitNo: Code[10]; ActionType: Option; AdditionalInformation: Text[250]; LogTimestamp: DateTime)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        InsertAuditLog(POSUnitNo, ActionType, 0, '', LogTimestamp);
+        POSAuditLog.SetRange("Acted on POS Unit No.", POSUnitNo);
+        POSAuditLog.FindLast();
+        POSAuditLog."Additional Information" := AdditionalInformation;
+        POSAuditLog.Modify();
+    end;
+
+    local procedure CreateCancelledSale(POSUnit: Record "NPR POS Unit"; CancelledAmount: Text[250]; LogTimestamp: DateTime)
+    var
+        CancelledPOSEntry: Record "NPR POS Entry";
+    begin
+        CancelledPOSEntry.Init();
+        CancelledPOSEntry."POS Store Code" := POSUnit."POS Store Code";
+        CancelledPOSEntry."POS Unit No." := POSUnit."No.";
+        CancelledPOSEntry."Entry Type" := CancelledPOSEntry."Entry Type"::"Cancelled Sale";
+        CancelledPOSEntry."Entry Date" := DT2Date(LogTimestamp);
+        CancelledPOSEntry."Starting Time" := DT2Time(LogTimestamp);
+        CancelledPOSEntry.Insert();
+        InsertCancelledSaleLog(CancelledPOSEntry, CancelledAmount, LogTimestamp);
+    end;
+
+    local procedure InsertCancelledSaleLog(CancelledPOSEntry: Record "NPR POS Entry"; CancelledAmount: Text[250]; LogTimestamp: DateTime)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        // As the DK audit handler logs Cancel Sale: on the POS sale, which the cancelled POS entry keeps the SystemId of, with the cancelled amount.
+        InsertAuditLogWithInfo(CancelledPOSEntry."POS Unit No.", POSAuditLog."Action Type"::CANCEL_POS_SALE_LINE, CancelledAmount, LogTimestamp);
+        POSAuditLog.SetRange("Acted on POS Unit No.", CancelledPOSEntry."POS Unit No.");
+        POSAuditLog.FindLast();
+        POSAuditLog."Active POS Sale SystemId" := CancelledPOSEntry.SystemId;
+        POSAuditLog.Modify();
+    end;
+
+    local procedure CashRegisterXPath(POSUnitNo: Code[10]): Text
+    begin
+        exit(StrSubstNo('//s:cashregister[s:registerID=''%1'']', POSUnitNo));
     end;
 
     local procedure FindFiscalEntry(var POSEntry: Record "NPR POS Entry"; FiscalNo: Code[20])
@@ -1578,7 +3061,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
     begin
         CreatePOSStoreAndUnit(POSStore, POSUnit);
-        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", WorkDate(), FiscalNo, AmountInclTax);
+        CreateFiscalPOSEntry(POSStore.Code, POSUnit."No.", _TestDate, FiscalNo, AmountInclTax);
         POSEntry.SetRange("Fiscal No.", FiscalNo);
         POSEntry.FindLast();
         POSEntry."Document No." := FiscalNo;
@@ -1596,7 +3079,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSSession.ClearAll();
         Clear(POSSession);
 
-        CreateFiscalPOSEntry(POSUnit."POS Store Code", POSUnit."No.", WorkDate(), FiscalNo, 125);
+        CreateFiscalPOSEntry(POSUnit."POS Store Code", POSUnit."No.", _TestDate, FiscalNo, 125);
         POSEntry.SetRange("Fiscal No.", FiscalNo);
         POSEntry.FindLast();
         POSEntry."Document No." := FiscalNo;
@@ -1703,7 +3186,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
     local procedure RunExport(var Document: XmlDocument; var NamespaceManager: XmlNamespaceManager)
     begin
-        RunExportForPeriod(WorkDate(), WorkDate(), Document, NamespaceManager);
+        RunExportForPeriod(_TestDate, _TestDate, Document, NamespaceManager);
     end;
 
     local procedure RunExportForPeriod(StartingDate: Date; EndingDate: Date; var Document: XmlDocument; var NamespaceManager: XmlNamespaceManager)
@@ -1770,6 +3253,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Clear(_ExpectedConfirmQuestions);
         Clear(_ConfirmReplies);
         EnsureDKFiscalizationSetup();
+        // The export check and the export read every POS unit, so each test works on a day of its own, away from the other tests' data.
+        // The days are 20 days apart, so a test can also use the days just before its own.
+        _TestDateNo += 1;
+        _TestDate := CalcDate(StrSubstNo('<-%1D>', 1000 + 20 * _TestDateNo), WorkDate());
     end;
 
     local procedure EnsureDKFiscalizationSetup()
@@ -1810,7 +3297,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     var
         LineNo: Integer;
     begin
-        CreateExportHeader(SAFTExportHeader, WorkDate(), WorkDate(), false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         for LineNo := 1 to NoOfLines do
             InsertLegacyLine(SAFTExportHeader, LineNo, LineNo = 1);
         SAFTExportHeader.Status := SAFTExportHeader.Status::Completed;

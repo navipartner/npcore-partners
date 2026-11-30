@@ -46,6 +46,12 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
             POSEntry.SetRange("Entry Date", SAFTExportHeader."Starting Date", SAFTExportHeader."Ending Date");
             POSEntry.SetFilter("Entry Type", '%1|%2', POSEntry."Entry Type"::"Credit Sale", POSEntry."Entry Type"::"Direct Sale");
             POSEntry.SetFilter("Fiscal No.", '<>%1', '');
+            if POSEntry.IsEmpty() then
+                CheckZReportsWithoutSales(POSUnit, SAFTExportHeader, Warnings)
+            else begin
+                CheckBalancedByMasterUnit(POSUnit, Warnings);
+                CheckSalesDatedBeforeAnEarlierZReport(POSUnit, POSEntry, GenSAFTCashFile, Warnings);
+            end;
             if POSEntry.FindSet() then
                 repeat
                     if IsDKAudited then begin
@@ -55,6 +61,83 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
                     CheckVATCodes(POSEntry, VATCodeIsZeroRated, ReportedVATCodes, ReportedVATSetups, Warnings);
                 until POSEntry.Next() = 0;
         until POSUnit.Next() = 0;
+    end;
+
+    local procedure CheckBalancedByMasterUnit(POSUnit: Record "NPR POS Unit"; var Warnings: List of [Text])
+    var
+        POSEndOfDayProfile: Record "NPR POS End of Day Profile";
+        BalancedByMasterLbl: Label '%1 %2 is balanced by master %1 %3 (%4 %5). The SAF-T file has no Z report for %2, and the Z report of %3 leaves out the sales of %2.', Comment = '%1 = POS Unit table caption, %2 = POS unit no., %3 = master POS unit no., %4 = POS End of Day Profile table caption, %5 = end of day profile code';
+    begin
+        if POSUnit."POS End of Day Profile" = '' then
+            exit;
+        POSEndOfDayProfile.SetLoadFields("End of Day Type", "Master POS Unit No.");
+        if not POSEndOfDayProfile.Get(POSUnit."POS End of Day Profile") then
+            exit;
+        if POSEndOfDayProfile."End of Day Type" <> POSEndOfDayProfile."End of Day Type"::MASTER_SLAVE then
+            exit;
+        if POSEndOfDayProfile."Master POS Unit No." in ['', POSUnit."No."] then
+            exit;
+        Warnings.Add(StrSubstNo(BalancedByMasterLbl, POSUnit.TableCaption(), POSUnit."No.", POSEndOfDayProfile."Master POS Unit No.", POSEndOfDayProfile.TableCaption(), POSEndOfDayProfile.Code));
+    end;
+
+    local procedure CheckSalesDatedBeforeAnEarlierZReport(POSUnit: Record "NPR POS Unit"; var POSEntry: Record "NPR POS Entry"; var GenSAFTCashFile: Codeunit "NPR DK Gen. SAF-T Cash File"; var Warnings: List of [Text])
+    var
+        LatePOSEntry: Record "NPR POS Entry";
+        LastPOSEntry: Record "NPR POS Entry";
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        ReportedEntries: List of [Integer];
+        ReportDate: Date;
+        ReportTime: Time;
+        SaleDatedBeforeZReportLbl: Label '%1 %2 on %3 %4 is dated %5 %6 but was registered after the Z report of %7 %8. SKAT''s validator counts a sale in the Z report its date and time fall under, so the Z report totals in the SAF-T file will not match the cash transactions.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = POS Unit table caption, %4 = POS unit no., %5 = sale date, %6 = sale time, %7 = Z report date, %8 = Z report time';
+    begin
+        LastPOSEntry.CopyFilters(POSEntry);
+        LastPOSEntry.SetLoadFields("Entry No.");
+        if not LastPOSEntry.FindLast() then
+            exit;
+
+        GenSAFTCashFile.SetClosedZReportFilters(ZReport, POSUnit."No.");
+        ZReport.SetFilter("POS Entry No.", '<>%1&<%2', 0, LastPOSEntry."Entry No.");
+        ZReport.SetFilter("Created At", '>=%1', CreateDateTime(POSEntry.GetRangeMin("Entry Date") - 1, 0T));
+        ZReport.SetLoadFields("POS Entry No.", "Created At");
+        if not ZReport.FindSet() then
+            exit;
+
+        LatePOSEntry.CopyFilters(POSEntry);
+        LatePOSEntry.SetCurrentKey("POS Store Code", "POS Unit No.");
+        LatePOSEntry.SetLoadFields("Entry No.", "Entry Type", "Fiscal No.", "Entry Date", "Starting Time");
+        repeat
+            GenSAFTCashFile.GetZReportDateTime(ZReport, ReportDate, ReportTime);
+            LatePOSEntry.SetRange("Entry No.", ZReport."POS Entry No." + 1, LastPOSEntry."Entry No.");
+            LatePOSEntry.SetFilter("Entry Date", '%1..%2', POSEntry.GetRangeMin("Entry Date"), ReportDate);
+            if LatePOSEntry.FindSet() then
+                repeat
+                    if (LatePOSEntry."Entry Date" < ReportDate) or (LatePOSEntry."Starting Time" <= ReportTime) then
+                        if not ReportedEntries.Contains(LatePOSEntry."Entry No.") and not GenSAFTCashFile.IsPayInOrPayOutEntry(LatePOSEntry) then begin
+                            ReportedEntries.Add(LatePOSEntry."Entry No.");
+                            Warnings.Add(StrSubstNo(SaleDatedBeforeZReportLbl,
+                                LatePOSEntry.TableCaption(), LatePOSEntry."Fiscal No.", POSUnit.TableCaption(), POSUnit."No.",
+                                LatePOSEntry."Entry Date", LatePOSEntry."Starting Time", ReportDate, ReportTime));
+                        end;
+                until LatePOSEntry.Next() = 0;
+        until ZReport.Next() = 0;
+    end;
+
+    local procedure CheckZReportsWithoutSales(POSUnit: Record "NPR POS Unit"; SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header"; var Warnings: List of [Text])
+    var
+        ZReport: Record "NPR POS Workshift Checkpoint";
+        ZReportsWithoutSalesLbl: Label '%1 %2 has %3 Z reports between %4 and %5 but no sales. SKAT''s validator rejects every Z report after the first one on a %1 without cash transactions.', Comment = '%1 = POS Unit table caption, %2 = POS unit no., %3 = number of Z reports, %4 = starting date, %5 = ending date';
+        ZReportCount: Integer;
+    begin
+        ZReport.SetCurrentKey("POS Unit No.", Open, Type);
+        ZReport.SetRange("POS Unit No.", POSUnit."No.");
+        ZReport.SetRange(Open, false);
+        ZReport.SetRange(Type, ZReport.Type::ZREPORT);
+        ZReport.SetFilter("POS Entry No.", '<>%1', 0);
+        ZReport.SetRange("Created At", CreateDateTime(SAFTExportHeader."Starting Date", 0T), CreateDateTime(SAFTExportHeader."Ending Date", 235959T));
+        ZReportCount := ZReport.Count();
+        if ZReportCount < 2 then
+            exit;
+        Warnings.Add(StrSubstNo(ZReportsWithoutSalesLbl, POSUnit.TableCaption(), POSUnit."No.", ZReportCount, SAFTExportHeader."Starting Date", SAFTExportHeader."Ending Date"));
     end;
 
     local procedure CheckSignature(POSEntry: Record "NPR POS Entry"; DKFiscalizationSetup: Record "NPR DK Fiscalization Setup"; var Warnings: List of [Text])
