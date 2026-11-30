@@ -403,7 +403,7 @@ codeunit 6151497 "NPR CRO Tax Communication Mgt."
         OnBeforeSendHttpRequestForNormalSale(ResponseText, CROPOSAuditLogAuxInfo, IsHandled);
         if IsHandled then
             exit(true);
-        if CROAuditMgt.SendHttpRequest(RequestMessage, ResponseText, false) then
+        if CROAuditMgt.SendHttpRequest(RequestMessage, ResponseText, false, true) then
             exit(true);
     end;
 

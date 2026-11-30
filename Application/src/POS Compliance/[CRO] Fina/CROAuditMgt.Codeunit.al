@@ -46,7 +46,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         ErrorOnRenameOfPOSUnitIfAlreadyUsed(xRec);
     end;
 
-#if not (BC17 or BC18 or BC19)
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Environment Cleanup", 'OnClearCompanyConfig', '', false, false)]
     local procedure OnClearCompanyConfig(CompanyName: Text; SourceEnv: Enum "Environment Type"; DestinationEnv: Enum "Environment Type")
     var
@@ -65,7 +64,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         Clear(CROFiscalizationSetup."Environment URL");
         CROFiscalizationSetup.Modify();
     end;
-#endif
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale", 'OnBeforeInitSale', '', false, false)]
     local procedure OnBeforeInitSale(SaleHeader: Record "NPR POS Sale"; FrontEnd: Codeunit "NPR POS Front End Management")
@@ -190,7 +188,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         CROAuxSalesCrMemoHeader.SaveCROAuxSalesCrMemoHeaderFields();
     end;
 
-#if not BC17
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Correct Posted Sales Invoice", 'OnAfterCreateCopyDocument', '', false, false)]
     local procedure OnAfterCreateCopyDocument(var SalesHeader: Record "Sales Header"; var SalesInvoiceHeader: Record "Sales Invoice Header")
     var
@@ -205,7 +202,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         CROAuxSalesHeader.TransferFields(CROAuxSalesInvHeader, false);
         CROAuxSalesHeader.SaveCROAuxSalesHeaderFields();
     end;
-#endif
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnBeforePostSalesDoc', '', false, false)]
     local procedure OnBeforePostSalesDoc(var SalesHeader: Record "Sales Header");
@@ -338,7 +334,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
 
     #region CRO Fiscal - Custom Localization Fields
 
-#if not (BC17 or BC18 or BC19)
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Post Entries", 'OnBeforeCheckAndPostGenJournal', '', false, false)]
     local procedure UpdateDSXVATDateFieldOnGenJournalLine(var GenJournalLine: Record "Gen. Journal Line"; var POSEntry: Record "NPR POS Entry")
     var
@@ -364,7 +359,6 @@ codeunit 6151547 "NPR CRO Audit Mgt."
             RecordRef.Modify();
         until RecordRef.Next() = 0;
     end;
-#endif
 
     #endregion
 
@@ -1119,7 +1113,7 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         RequestMessage.Method('POST');
         RequestMessage.Content(Content);
         RequestMessage.GetHeaders(Headers);
-        if SendHttpRequest(RequestMessage, ResponseText, false) then
+        if SendHttpRequest(RequestMessage, ResponseText, false, false) then
             exit(true)
     end;
 
@@ -1170,7 +1164,7 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         RequestMessage.Method('POST');
         RequestMessage.Content(Content);
         RequestMessage.GetHeaders(Headers);
-        exit(SendHttpRequest(RequestMessage, ResponseText, true));
+        exit(SendHttpRequest(RequestMessage, ResponseText, true, false));
     end;
 
     internal procedure SetHeader(var Headers: HttpHeaders; HeaderName: Text; HeaderValue: Text)
@@ -1181,7 +1175,7 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         Headers.Add(HeaderName, HeaderValue);
     end;
 
-    internal procedure SendHttpRequest(var RequestMessage: HttpRequestMessage; var ResponseText: Text; SkipErrorMessage: Boolean): Boolean
+    internal procedure SendHttpRequest(var RequestMessage: HttpRequestMessage; var ResponseText: Text; SkipErrorMessage: Boolean; SkipServerCertificateValidation: Boolean): Boolean
     var
         IsResponseSuccess: Boolean;
         Client: HttpClient;
@@ -1189,9 +1183,8 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         ErrorText: Text;
     begin
         Clear(ResponseMessage);
-#if not (BC17 or BC18 or BC19 or BC20 or BC21 or BC22 or BC23 or BC24 or BC25)
-        if Client.UseServerCertificateValidation(false) then;
-#endif
+        if SkipServerCertificateValidation then
+            if Client.UseServerCertificateValidation(false) then;
         IsResponseSuccess := Client.Send(RequestMessage, ResponseMessage);
         if (not IsResponseSuccess) then begin
             if SkipErrorMessage then
@@ -1219,28 +1212,18 @@ codeunit 6151547 "NPR CRO Audit Mgt."
 
     #region CRO Fiscal - Certificate Handling
 
-#if not (BC17 or BC1800 or BC1801 or BC1802 or BC1803 or BC1804)
 
     procedure ImportCertificate()
     var
         Base64Convert: Codeunit "Base64 Convert";
         FileMgt: Codeunit "File Management";
         TempBlob: Codeunit "Temp Blob";
-        X509Certificate2: Codeunit X509Certificate2;
         IStream: InStream;
-        StartPosition: Integer;
         DialCaption: Label 'Upload Certificate';
         ExtFilter: Label 'p12', Locked = true;
         FileFilter: Label 'Certificate File (*.P12)|*.P12', Locked = true;
-        OStream: OutStream;
         Base64Cert: Text;
-        Base64Cert2: Text;
-        CertificateSubject: Text;
-        CertificateThumbprint: Text;
         FileName: Text;
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        PasswordSecretText: SecretText;
-#ENDIF
     begin
         CROFiscalSetup.Get();
         if CROFiscalSetup."Signing Certificate".HasValue() then begin
@@ -1255,93 +1238,53 @@ codeunit 6151547 "NPR CRO Audit Mgt."
 
         TempBlob.CreateInStream(IStream, TextEncoding::UTF16);
         Base64Cert := Base64Convert.ToBase64(IStream);
-        Base64Cert2 := Base64Cert;
 
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        PasswordSecretText := CROFiscalSetup."Signing Certificate Password";
-        X509Certificate2.VerifyCertificate(Base64Cert2, PasswordSecretText, Enum::"X509 Content Type"::Cert);
-        if (not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText)) then
-#ELSE
-        X509Certificate2.VerifyCertificate(Base64Cert2, CROFiscalSetup."Signing Certificate Password", Enum::"X509 Content Type"::Cert);
-        if (not X509Certificate2.HasPrivateKey(Base64Cert, CROFiscalSetup."Signing Certificate Password")) then
-#ENDIF
-        Error(ERROR_MISSING_KEY);
-
-        CROFiscalSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
-        OStream.Write(Base64Cert);
-
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        X509Certificate2.GetCertificateSubject(Base64Cert, PasswordSecretText, CertificateSubject);
-#ELSE
-        X509Certificate2.GetCertificateSubject(Base64Cert, CROFiscalSetup."Signing Certificate Password", CertificateSubject);
-#ENDIF
-        StartPosition := StrPos(CertificateSubject, 'HR');
-        CertificateSubject := CopyStr(CertificateSubject, StartPosition, 100);
-        CertificateSubject := DelChr(CertificateSubject, '=', 'HR, C=');
-
-        CROFiscalSetup."Certificate Subject OIB" := CopyStr(CertificateSubject, 1, MaxStrLen(CROFiscalSetup."Certificate Subject OIB"));
-        CertificateThumbprint := CROFiscalSetup."Signing Certificate Thumbprint";
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        X509Certificate2.GetCertificateThumbprint(Base64Cert, PasswordSecretText, CertificateThumbprint);
-#ELSE
-        X509Certificate2.GetCertificateThumbprint(Base64Cert, CROFiscalSetup."Signing Certificate Password", CertificateThumbprint);
-#ENDIF
-#pragma warning disable AA0139
-        CROFiscalSetup."Signing Certificate Thumbprint" := CertificateThumbprint;
-#pragma warning restore AA0139
+        ApplyCertificate(CROFiscalSetup, Base64Cert);
         CROFiscalSetup.Modify(true);
 
         Message(CAPTION_CERT_SUCCESS, CROFiscalSetup."Signing Certificate Thumbprint");
     end;
-#else
-    procedure ImportCertificate()
+
+    internal procedure GetOIBFromCertificateSubject(CertificateSubject: Text): Text
     var
-        IStream: InStream;
-        OStream: OutStream;
-        Base64Cert: Text;
-        Base64Cert2: Text;
-        X509Certificate2: Codeunit X509Certificate2;
-        Base64Convert: Codeunit "Base64 Convert";
-        FileMgt: Codeunit "File Management";
-        TempBlob: Codeunit "Temp Blob";
-        DialCaption: Label 'Upload Certificate';
-        FileFilter: Label 'Certificate File (*.P12)|*.P12', Locked = true;
-        ExtFilter: Label 'p12', Locked = true;
-        FileName: Text;
-        CertificateThumbprint: Text;
+        TempMatches: Record Matches temporary;
+        Regex: Codeunit Regex;
+        SubjectWithoutOIBErr: Label 'The certificate subject does not contain an OIB.';
+        OIBPatternTok: Label '(?<=HR)\d{11}(?!\d)', Locked = true;
     begin
-        CROFiscalSetup.Get();
-        if CROFiscalSetup."Signing Certificate".HasValue() then begin
-            if not Confirm(CAPTION_OVERWRITE_CERT) then
-                exit;
-            Clear(CROFiscalSetup."Signing Certificate");
-        end;
-        FileName := FileMgt.BLOBImportWithFilter(TempBlob, DialCaption, '', FileFilter, ExtFilter);
+        Regex.Match(CertificateSubject, OIBPatternTok, TempMatches);
+        if not TempMatches.FindLast() then
+            Error(SubjectWithoutOIBErr);
+        exit(TempMatches.ReadValue());
+    end;
 
-        if FileName = '' then
-            exit;
-
-        TempBlob.CreateInStream(IStream);
-        Base64Cert := Base64Convert.ToBase64(IStream);
+    internal procedure ApplyCertificate(var CROFiscalizationSetup: Record "NPR CRO Fiscalization Setup"; Base64Cert: Text)
+    var
+        X509Certificate2: Codeunit X509Certificate2;
+        OStream: OutStream;
+        Base64Cert2: Text;
+        CertificateSubject: Text;
+        CertificateThumbprint: Text;
+        PasswordSecretText: SecretText;
+    begin
         Base64Cert2 := Base64Cert;
 
-        X509Certificate2.VerifyCertificate(Base64Cert2, CROFiscalSetup."Signing Certificate Password", Enum::"X509 Content Type"::Cert);
-        if (not X509Certificate2.HasPrivateKey(Base64Cert, CROFiscalSetup."Signing Certificate Password")) then
+        PasswordSecretText := CROFiscalizationSetup."Signing Certificate Password";
+        X509Certificate2.VerifyCertificate(Base64Cert2, PasswordSecretText, Enum::"X509 Content Type"::Cert);
+        if not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText) then
             Error(ERROR_MISSING_KEY);
 
-        CROFiscalSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
+        CROFiscalizationSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
         OStream.Write(Base64Cert);
 
-        CertificateThumbprint := CROFiscalSetup."Signing Certificate Thumbprint";
-        X509Certificate2.GetCertificateThumbprint(Base64Cert, CROFiscalSetup."Signing Certificate Password", CertificateThumbprint);
+        X509Certificate2.GetCertificateSubject(Base64Cert, PasswordSecretText, CertificateSubject);
+        CROFiscalizationSetup."Certificate Subject OIB" := CopyStr(GetOIBFromCertificateSubject(CertificateSubject), 1, MaxStrLen(CROFiscalizationSetup."Certificate Subject OIB"));
+        CertificateThumbprint := CROFiscalizationSetup."Signing Certificate Thumbprint";
+        X509Certificate2.GetCertificateThumbprint(Base64Cert, PasswordSecretText, CertificateThumbprint);
 #pragma warning disable AA0139
-        CROFiscalSetup."Signing Certificate Thumbprint" := CertificateThumbprint;
+        CROFiscalizationSetup."Signing Certificate Thumbprint" := CertificateThumbprint;
 #pragma warning restore AA0139
-        CROFiscalSetup.Modify(true);
-
-        Message(CAPTION_CERT_SUCCESS, CROFiscalSetup."Signing Certificate Thumbprint");
     end;
-#endif
     #endregion
 
     #region CRO Audit Mgt - Test Procedures

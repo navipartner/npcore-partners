@@ -775,6 +775,133 @@ codeunit 85163 "NPR CRO Compliance Tests"
         UnbindSubscription(LibraryCROFiscal);
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CertificateImportPopulatesSubjectOIB()
+    var
+        TempCROFiscalizationSetup: Record "NPR CRO Fiscalization Setup" temporary;
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+        LibraryCROFiscal: Codeunit "NPR Library CRO Fiscal";
+    begin
+        // [Scenario] COM-1881: importing a signing certificate into a fresh setup fills in the issuer OIB from the certificate subject.
+        // [Given] A setup with only the certificate password filled in
+        TempCROFiscalizationSetup.Init();
+        TempCROFiscalizationSetup."Signing Certificate Password" := LibraryCROFiscal.GetTestCertPassword();
+        TempCROFiscalizationSetup.Insert();
+
+        // [When] The FINA demo P12 is applied to the setup
+        CROAuditMgt.ApplyCertificate(TempCROFiscalizationSetup, LibraryCROFiscal.GetTestCertBase64());
+
+        // [Then] Certificate Subject OIB and thumbprint come from the certificate
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertCertificateOib(), TempCROFiscalizationSetup."Certificate Subject OIB", 'Certificate Subject OIB must be taken from the imported certificate.');
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertThumbprint(), TempCROFiscalizationSetup."Signing Certificate Thumbprint", 'Signing Certificate Thumbprint must be taken from the imported certificate.');
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertBase64(), GetStoredCertificate(TempCROFiscalizationSetup), 'Signing Certificate must store the imported P12 including the private key.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CertificateReplacementOverwritesPreviousSubjectOIB()
+    var
+        TempCROFiscalizationSetup: Record "NPR CRO Fiscalization Setup" temporary;
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+        LibraryCROFiscal: Codeunit "NPR Library CRO Fiscal";
+    begin
+        // [Scenario] COM-1881: replacing a certificate must not keep the previous issuer's OIB.
+        // [Given] A setup that still holds another issuer's OIB and thumbprint
+        TempCROFiscalizationSetup.Init();
+        TempCROFiscalizationSetup."Signing Certificate Password" := LibraryCROFiscal.GetTestCertPassword();
+        TempCROFiscalizationSetup."Certificate Subject OIB" := '99999999999';
+        TempCROFiscalizationSetup."Signing Certificate Thumbprint" := 'PREVIOUSTHUMBPRINT';
+        TempCROFiscalizationSetup.Insert();
+
+        // [When] The FINA demo P12 is applied to the setup
+        CROAuditMgt.ApplyCertificate(TempCROFiscalizationSetup, LibraryCROFiscal.GetTestCertBase64());
+
+        // [Then] The previous issuer's OIB is replaced by the new certificate's OIB
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertCertificateOib(), TempCROFiscalizationSetup."Certificate Subject OIB", 'Certificate Subject OIB must be replaced by the new certificate''s OIB.');
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertThumbprint(), TempCROFiscalizationSetup."Signing Certificate Thumbprint", 'Signing Certificate Thumbprint must be replaced by the new certificate''s thumbprint.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CertificateImportFindsOIBWhenSubjectHasHRBeforeIt()
+    var
+        TempCROFiscalizationSetup: Record "NPR CRO Fiscalization Setup" temporary;
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+        LibraryCROFiscal: Codeunit "NPR Library CRO Fiscal";
+    begin
+        // [Scenario] COM-1881: a P12 whose subject has "HR" in the organization name before the OIB, and an OIB starting with 0
+        // [Given] A setup with only the certificate password filled in
+        TempCROFiscalizationSetup.Init();
+        TempCROFiscalizationSetup."Signing Certificate Password" := LibraryCROFiscal.GetTestCertWithHRInSubjectPassword();
+        TempCROFiscalizationSetup.Insert();
+
+        // [When] The P12 with subject "CN=FISKAL 1, O=HRVATSKA POSTA D.D. HR07311810356, L=HRVATSKA KOSTAJNICA, C=HR" is applied
+        CROAuditMgt.ApplyCertificate(TempCROFiscalizationSetup, LibraryCROFiscal.GetTestCertWithHRInSubjectBase64());
+
+        // [Then] The OIB is the 11 digits after "HR", leading zero kept
+        _Assert.AreEqual(LibraryCROFiscal.GetTestCertWithHRInSubjectOib(), TempCROFiscalizationSetup."Certificate Subject OIB", 'Certificate Subject OIB must be the 11 digits following HR in the certificate subject.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OIBFromSubjectIgnoresHRInOrganizationName()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] COM-1881: organization name starting with HR before the OIB
+        _Assert.AreEqual('87311810356', CROAuditMgt.GetOIBFromCertificateSubject('CN=FISKAL 1, O=HRVATSKA POSTA D.D. HR87311810356, L=ZAGREB, C=HR'), 'OIB must be taken from HR followed by 11 digits, not from the organization name.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OIBFromSubjectIgnoresHRInsideOrganizationName()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] COM-1881: organization name containing HR in the middle of a word
+        _Assert.AreEqual('31049485535', CROAuditMgt.GetOIBFromCertificateSubject('CN=FISKAL 1, O=CHROMOS D.D. HR31049485535, L=ZAGREB, C=HR'), 'OIB must be taken from HR followed by 11 digits, not from a word containing HR.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OIBFromSubjectIgnoresHRInCity()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] COM-1881: city starting with HR placed before the organization
+        _Assert.AreEqual('31049485535', CROAuditMgt.GetOIBFromCertificateSubject('CN=FISKAL 1, L=HRVATSKA KOSTAJNICA, O=FIRMA D.O.O. HR31049485535, C=HR'), 'OIB must be taken from HR followed by 11 digits, not from the city.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OIBFromSubjectKeepsLeadingZero()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] COM-1881: an OIB may start with 0 and must be kept as text
+        _Assert.AreEqual('01234567896', CROAuditMgt.GetOIBFromCertificateSubject('CN=FISKAL 1, O=FIRMA D.O.O. HR01234567896, L=ZAGREB, C=HR'), 'OIB starting with 0 must keep its leading zero.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OIBFromSubjectWithoutOIBRaisesError()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] COM-1881: a subject without HR followed by exactly 11 digits is rejected
+        asserterror CROAuditMgt.GetOIBFromCertificateSubject('CN=FISKAL 1, O=HRVATSKA POSTA D.D. HR873118103561, L=ZAGREB, C=HR');
+        _Assert.ExpectedError('The certificate subject does not contain an OIB');
+    end;
+
+    local procedure GetStoredCertificate(var CROFiscalizationSetup: Record "NPR CRO Fiscalization Setup") StoredCertificate: Text
+    var
+        IStream: InStream;
+    begin
+        CROFiscalizationSetup."Signing Certificate".CreateInStream(IStream, TextEncoding::UTF8);
+        IStream.Read(StoredCertificate);
+    end;
+
     internal procedure InitializeData()
     var
         ObjectOutputSelection: Record "NPR Object Output Selection";
