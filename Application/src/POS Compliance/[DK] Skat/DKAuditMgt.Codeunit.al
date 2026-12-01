@@ -75,6 +75,39 @@ codeunit 6184669 "NPR DK Audit Mgt."
     #endregion
 
     #region Subscribers - POS Audit Logging
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Sales Doc. Exp. Mgt Public", 'CreateSalesHeaderOnBeforeSalesHeaderModify', '', false, false)]
+    local procedure SalesDocExpMgt_CreateSalesHeaderOnBeforeSalesHeaderModify(var SalesHeader: Record "Sales Header"; var SalePOS: Record "NPR POS Sale")
+    begin
+        CheckCanSignCreditSale(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POSActionEFTDocPayRsrvB", 'OnAfterValidatePOSSale', '', false, false)]
+    local procedure POSActionEFTDocPayRsrvB_OnAfterValidatePOSSale(SalePOS: Record "NPR POS Sale")
+    begin
+        CheckCanSignCreditSale(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Action: Doc. ExportB", 'OnAfterValidateSaleBeforeReservation', '', false, false)]
+    local procedure POSActionDocExportB_OnAfterValidateSaleBeforeReservation(SalePOS: Record "NPR POS Sale")
+    begin
+        CheckCanSignCreditSale(SalePOS."Register No.");
+    end;
+
+    local procedure CheckCanSignCreditSale(POSUnitNo: Code[10])
+    var
+        POSUnit: Record "NPR POS Unit";
+        POSAuditLogMgt: Codeunit "NPR POS Audit Log Mgt.";
+    begin
+        POSUnit.SetLoadFields("POS Audit Profile");
+        if not POSUnit.Get(POSUnitNo) then
+            exit;
+        if not IsDKAuditEnabled(POSUnit."POS Audit Profile") then
+            exit;
+        if not POSAuditLogMgt.IsEnabled(POSUnit."POS Audit Profile") then
+            exit;
+        LoadCertificate();
+    end;
+
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Action: Run Page", 'OnBeforeRunPage', '', false, false)]
     local procedure NPRPOSActionRunPage_OnBeforeRunPage(PageId: Integer; RunModal: Boolean; Sale: Codeunit "NPR POS Sale");
     var
@@ -170,7 +203,7 @@ codeunit 6184669 "NPR DK Audit Mgt."
     var
         POSUnit: Record "NPR POS Unit";
     begin
-        if POSEntry."Entry Type" <> POSEntry."Entry Type"::"Direct Sale" then
+        if not (POSEntry."Entry Type" in [POSEntry."Entry Type"::"Direct Sale", POSEntry."Entry Type"::"Credit Sale"]) then
             exit;
 
         if SaleLinePOS."Line Type" <> SaleLinePOS."Line Type"::Item then
@@ -229,11 +262,11 @@ codeunit 6184669 "NPR DK Audit Mgt."
             exit;
         if not POSStore.Get(POSUnit."POS Store Code") then
             exit;
-        if not (POSAuditLog."Action Type" in [POSAuditLog."Action Type"::DIRECT_SALE_END]) then
+        if not (POSAuditLog."Action Type" in [POSAuditLog."Action Type"::DIRECT_SALE_END, POSAuditLog."Action Type"::CREDIT_SALE_END]) then
             exit;
 
         POSEntry.Get(POSAuditLog."Record ID");
-        if not (POSEntry."Post Item Entry Status" in [POSEntry."Post Item Entry Status"::"Not To Be Posted"]) then
+        if ShouldRecordAuxInfo(POSEntry) then
             InsertDKPOSAuditLogAuxInfo(POSEntry, POSStore, POSUnit);
 
         LoadCertificate();
@@ -241,9 +274,17 @@ codeunit 6184669 "NPR DK Audit Mgt."
         Evaluate(POSAuditLog."Log Timestamp", CopyStr(Format(POSAuditLog."Log Timestamp", 0, 9), 1, 19) + '.000Z', 9);
 
         case POSAuditLog."Action Type" of
-            POSAuditLog."Action Type"::DIRECT_SALE_END:
+            POSAuditLog."Action Type"::DIRECT_SALE_END,
+            POSAuditLog."Action Type"::CREDIT_SALE_END:
                 SignTicket(POSAuditLog);
         end;
+    end;
+
+    local procedure ShouldRecordAuxInfo(POSEntry: Record "NPR POS Entry"): Boolean
+    begin
+        if POSEntry."Entry Type" = POSEntry."Entry Type"::"Credit Sale" then
+            exit(true);
+        exit(POSEntry."Post Item Entry Status" <> POSEntry."Post Item Entry Status"::"Not To Be Posted");
     end;
 
     local procedure SignTicket(var POSAuditLog: Record "NPR POS Audit Log")

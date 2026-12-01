@@ -147,6 +147,12 @@
     begin
         ValidatePOSaleEmpty(SalePOS);
         ValidateReservationMethod(SalePOS, POSPaymentReservationMethod);
+        OnAfterValidatePOSSale(SalePOS);
+    end;
+
+    [IntegrationEvent(false, false)]
+    internal procedure OnAfterValidatePOSSale(SalePOS: Record "NPR POS Sale")
+    begin
     end;
 
     local procedure GetEFTDocumentReservationTypeFromPOSPaymentMethod(POSPaymentMethodCode: Code[10]; POSUnitNo: Code[10]) EFTDocPayRsrvType: Enum "NPR EFT Doc Pay Rsrv Type";

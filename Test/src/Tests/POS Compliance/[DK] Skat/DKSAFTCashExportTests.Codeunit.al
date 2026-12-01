@@ -905,6 +905,43 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     [Test]
     [HandlerFunctions('ConfirmHandler')]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure SignedCreditSaleIsExportedWithItsSignature()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        Signature: Text;
+    begin
+        // [SCENARIO] COM-1863: a credit sale is a cashtransaction, so it is signed when it ends and the export must carry that signature without warning about it.
+        Initialize();
+
+        // [GIVEN] DK fiscalization with a signing certificate and a credit sale whose end was logged on the DK POS unit
+        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-CREDSIGN', POSAuditLog."Action Type"::CREDIT_SALE_END);
+
+        // [WHEN] The SAF-T file is exported, and no unsigned-transaction warning is expected before it
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The credit sale carries the signature of its sale end and the signing certificate
+        POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
+        POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::CREDIT_SALE_END);
+        POSAuditLog.SetAutoCalcFields("Electronic Signature");
+        POSAuditLog.FindFirst();
+        _Assert.IsTrue(POSAuditLog."Electronic Signature".HasValue(), 'The credit sale end must be signed.');
+        Signature := SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:signature');
+        _Assert.AreEqual(ReadSignature(POSAuditLog), Signature, 'The credit sale must carry the signature of its sale end.');
+        _Assert.IsTrue(
+            SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:certificateData').StartsWith('-----BEGIN CERTIFICATE-----'),
+            'The signed credit sale must carry the signing certificate.');
+
+        AssertAllConfirmsRaised();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure CashTransactionElementsFollowTheSchemaSequence()
     var
         CashPaymentMethod: Record "NPR POS Payment Method";
@@ -1329,7 +1366,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ExportDate: Date;
     begin
         // [SCENARIO] PR review: signature guideline v1.5.2 section 2.3 requires a signature on every exported cashtransaction, and the XSD makes signature mandatory.
-        // A fiscal sale on a DK unit without a signature (e.g. a credit sale) made the export complete with a file SKAT rejects.
+        // A fiscal sale on a DK unit without a signature (e.g. one from before DK fiscalization was set up) made the export complete with a file SKAT rejects.
         Initialize();
 
         // [GIVEN] A fiscal sale on a DK fiscal POS unit that was never signed, on a day no other test uses
@@ -3072,6 +3109,13 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     local procedure CreateSignedFiscalSale(POSUnit: Record "NPR POS Unit"; var POSEntry: Record "NPR POS Entry"; FiscalNo: Code[20])
     var
         POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        CreateSignedFiscalSale(POSUnit, POSEntry, FiscalNo, POSAuditLog."Action Type"::DIRECT_SALE_END);
+    end;
+
+    local procedure CreateSignedFiscalSale(POSUnit: Record "NPR POS Unit"; var POSEntry: Record "NPR POS Entry"; FiscalNo: Code[20]; SaleEndActionType: Option)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
         POSAuditLogMgt: Codeunit "NPR POS Audit Log Mgt.";
         POSSession: Codeunit "NPR POS Session";
     begin
@@ -3084,9 +3128,24 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSEntry.FindLast();
         POSEntry."Document No." := FiscalNo;
         POSEntry."Post Item Entry Status" := POSEntry."Post Item Entry Status"::"Not To Be Posted";
+        if SaleEndActionType = POSAuditLog."Action Type"::CREDIT_SALE_END then
+            POSEntry."Entry Type" := POSEntry."Entry Type"::"Credit Sale";
         POSEntry.Modify();
 
-        POSAuditLogMgt.CreateEntryExtended(POSEntry.RecordId(), POSAuditLog."Action Type"::DIRECT_SALE_END, POSEntry."Entry No.", POSEntry."Fiscal No.", POSUnit."No.", '', '');
+        POSAuditLogMgt.CreateEntryExtended(POSEntry.RecordId(), SaleEndActionType, POSEntry."Entry No.", POSEntry."Fiscal No.", POSUnit."No.", '', '');
+    end;
+
+    local procedure ReadSignature(POSAuditLog: Record "NPR POS Audit Log") Signature: Text
+    var
+        InStr: InStream;
+        Chunk: Text;
+    begin
+        POSAuditLog.CalcFields("Electronic Signature");
+        POSAuditLog."Electronic Signature".CreateInStream(InStr, TextEncoding::UTF8);
+        while not InStr.EOS() do begin
+            InStr.ReadText(Chunk);
+            Signature += Chunk;
+        end;
     end;
 
     local procedure AddItemLine(POSEntry: Record "NPR POS Entry"; LineNo: Integer; ItemNo: Code[20]; Qty: Decimal; AmountInclVAT: Decimal; AmountExclVAT: Decimal)

@@ -147,7 +147,7 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
         ReplacedCertificateLbl: Label '%1 %2 was signed with a certificate that is no longer in %3, so the certificate cannot be exported with it.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = DK Fiscalization Setup table caption';
     begin
         POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
-        POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::DIRECT_SALE_END);
+        POSAuditLog.SetFilter("Action Type", '%1|%2', POSAuditLog."Action Type"::DIRECT_SALE_END, POSAuditLog."Action Type"::CREDIT_SALE_END);
         POSAuditLog.SetLoadFields("Certificate Thumbprint");
         POSAuditLog.SetAutoCalcFields("Electronic Signature");
         if not POSAuditLog.FindFirst() then begin

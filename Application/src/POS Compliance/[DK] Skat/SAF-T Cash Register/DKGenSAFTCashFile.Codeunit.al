@@ -682,7 +682,7 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
                                     ExportPayments(POSEntry);
 
                                     SigningPOSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
-                                    SigningPOSAuditLog.SetRange("Action Type", SigningPOSAuditLog."Action Type"::DIRECT_SALE_END);
+                                    SigningPOSAuditLog.SetFilter("Action Type", '%1|%2', SigningPOSAuditLog."Action Type"::DIRECT_SALE_END, SigningPOSAuditLog."Action Type"::CREDIT_SALE_END);
                                     IsSigned := SigningPOSAuditLog.FindFirst();
                                     if IsSigned then begin
                                         Clear(InStream);

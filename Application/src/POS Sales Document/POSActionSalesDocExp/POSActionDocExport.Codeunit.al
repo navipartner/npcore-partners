@@ -592,10 +592,8 @@ codeunit 6150859 "NPR POS Action: Doc. Export" implements "NPR IPOS Workflow"
         if PrepaymentManualLineControl then
             PrepaymentIsAmount := false;
 
-        if POSPaymentReservation then begin
-            POSActionDocExportB.CheckVATSetupsExist(SalePOS);
-            POSActionDocExportB.CheckPaymentLinesReadyForReservation(SalePOS);
-        end;
+        if POSPaymentReservation then
+            POSActionDocExportB.ValidateSaleBeforeReservation(SalePOS);
 
         if not Context.GetStringParameter('POSPaymentMethodCode', POSPaymentMethodCode) then
             Clear(POSPaymentMethodCode);

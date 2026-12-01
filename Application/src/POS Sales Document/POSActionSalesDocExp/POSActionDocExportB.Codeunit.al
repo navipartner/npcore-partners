@@ -157,6 +157,18 @@ codeunit 6059913 "NPR POS Action: Doc. ExportB"
             Message(ERR_PAY, GetLastErrorText);
     end;
 
+    internal procedure ValidateSaleBeforeReservation(SalePOS: Record "NPR POS Sale")
+    begin
+        CheckVATSetupsExist(SalePOS);
+        CheckPaymentLinesReadyForReservation(SalePOS);
+        OnAfterValidateSaleBeforeReservation(SalePOS);
+    end;
+
+    [IntegrationEvent(false, false)]
+    internal procedure OnAfterValidateSaleBeforeReservation(SalePOS: Record "NPR POS Sale")
+    begin
+    end;
+
     internal procedure CheckPaymentLinesReadyForReservation(SalePOS: Record "NPR POS Sale")
     var
         POSPaymentMethod: Record "NPR POS Payment Method";
