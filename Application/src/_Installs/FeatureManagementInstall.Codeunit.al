@@ -57,6 +57,7 @@ codeunit 6151434 "NPR Feature Management Install"
         AddFeature(Feature::HeyLoyalty);
 #if not BC17
         AddFeature(Feature::Shopify);
+        AddFeature(Feature::"Shopify Description UTF8");
 #endif
         AddFeature(Feature::"Shopify RowVersion Change Detection");
         AddFeature(Feature::"Shopify Task List");

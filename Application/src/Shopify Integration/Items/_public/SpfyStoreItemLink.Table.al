@@ -168,6 +168,7 @@ table 6150811 "NPR Spfy Store-Item Link"
 
     internal procedure SetShopifyDescription(NewShopifyDescription: Text)
     var
+        SpfyDescriptionEncoding: Codeunit "NPR Spfy Description Encoding";
         OStream: OutStream;
     begin
         if "Shopify Description".HasValue() then
@@ -175,8 +176,27 @@ table 6150811 "NPR Spfy Store-Item Link"
         if NewShopifyDescription = '' then
             exit;
 
-        "Shopify Description".CreateOutStream(OStream);
+        if SpfyDescriptionEncoding.IsUTF8Storage() then
+            "Shopify Description".CreateOutStream(OStream, TextEncoding::UTF8)
+        else
+            "Shopify Description".CreateOutStream(OStream);
         OStream.WriteText(NewShopifyDescription);
+    end;
+
+    internal procedure GetShopifyDescription(): Text
+    var
+        SpfyDescriptionEncoding: Codeunit "NPR Spfy Description Encoding";
+        TypeHelper: Codeunit "Type Helper";
+        IStream: InStream;
+    begin
+        CalcFields("Shopify Description");
+        if not "Shopify Description".HasValue() then
+            exit('');
+        if SpfyDescriptionEncoding.IsUTF8Storage() then
+            "Shopify Description".CreateInStream(IStream, TextEncoding::UTF8)
+        else
+            "Shopify Description".CreateInStream(IStream);
+        exit(TypeHelper.ReadAsTextWithSeparator(IStream, TypeHelper.CRLFSeparator()));
     end;
 }
 #endif

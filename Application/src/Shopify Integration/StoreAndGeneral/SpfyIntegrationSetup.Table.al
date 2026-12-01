@@ -316,6 +316,12 @@ table 6150807 "NPR Spfy Integration Setup"
             DataClassification = SystemMetadata;
             Editable = false;
         }
+        field(183; "Description Encoding UTF8"; Boolean)
+        {
+            Caption = 'UTF-8 Descriptions Enabled';
+            DataClassification = SystemMetadata;
+            Editable = false;
+        }
     }
 
     keys

@@ -19,6 +19,13 @@ page 6184553 "NPR Spfy Integration Setup"
             {
                 Caption = 'General';
 
+                field("Description Encoding UTF8"; Rec."Description Encoding UTF8")
+                {
+                    ToolTip = 'Specifies whether Shopify descriptions are currently stored in UTF-8. Change the encoding through NaviPartner Feature Management.';
+                    ApplicationArea = NPRShopify;
+                    Editable = false;
+                }
+
                 field("Enable Integration"; Rec."Enable Integration")
                 {
                     ToolTip = 'Specifies whether the integration is enabled. This is the master on/off switch for the integration.';

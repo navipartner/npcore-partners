@@ -84,22 +84,21 @@ page 6184557 "NPR Spfy Store-Item Links Subp"
 
                     trigger OnAssistEdit()
                     var
-                        MagentoFunctions: Codeunit "NPR Magento Functions";
-                        TempBlob: Codeunit "Temp Blob";
-                        OutStr: OutStream;
-                        InStr: InStream;
+                        SpfyDescriptionEncoding: Codeunit "NPR Spfy Description Encoding";
+                        TextEditorDialog: Page "NPR Text Editor Dialog";
+                        HtmlText: Text;
                     begin
-                        TempBlob.CreateOutStream(OutStr);
-                        Rec.CalcFields("Shopify Description");
-                        Rec."Shopify Description".CreateInStream(InStr);
-                        CopyStream(OutStr, InStr);
-                        if MagentoFunctions.NaviEditorEditTempBlob(TempBlob) then begin
-                            if TempBlob.HasValue() then begin
-                                TempBlob.CreateInStream(InStr);
-                                Rec."Shopify Description".CreateOutStream(OutStr);
-                                CopyStream(OutStr, InStr);
-                            end else
-                                Clear(Rec."Shopify Description");
+                        if not SpfyDescriptionEncoding.IsUTF8Storage() then begin
+                            EditLegacyShopifyDescription();
+                            exit;
+                        end;
+
+                        HtmlText := Rec.GetShopifyDescription();
+                        TextEditorDialog.InitTextEditorOptionKeyAndValueBuffer();
+                        if TextEditorDialog.EditText(HtmlText) then begin
+                            if HtmlText in ['<p></p>', '<p><br data-mce-bogus="1"></p>'] then
+                                HtmlText := '';
+                            Rec.SetShopifyDescription(HtmlText);
                             Rec.Modify(true);
                         end;
                     end;
@@ -435,6 +434,29 @@ page 6184557 "NPR Spfy Store-Item Links Subp"
     begin
         Clear(SpfyStoreItemLink);
         Clear(SpfyStoreItemVariantLink);
+    end;
+
+    local procedure EditLegacyShopifyDescription()
+    var
+        MagentoFunctions: Codeunit "NPR Magento Functions";
+        TempBlob: Codeunit "Temp Blob";
+        OutStr: OutStream;
+        InStr: InStream;
+    begin
+        // Keep the original editor and byte-copy path until this company has migrated.
+        TempBlob.CreateOutStream(OutStr);
+        Rec.CalcFields("Shopify Description");
+        Rec."Shopify Description".CreateInStream(InStr);
+        CopyStream(OutStr, InStr);
+        if MagentoFunctions.NaviEditorEditTempBlob(TempBlob) then begin
+            if TempBlob.HasValue() then begin
+                TempBlob.CreateInStream(InStr);
+                Rec."Shopify Description".CreateOutStream(OutStr);
+                CopyStream(OutStr, InStr);
+            end else
+                Clear(Rec."Shopify Description");
+            Rec.Modify(true);
+        end;
     end;
 
     local procedure CheckIntegrationIsEnabled()

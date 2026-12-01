@@ -997,10 +997,8 @@ codeunit 6184819 "NPR Spfy Send Items&Inventory"
         NcTask: Record "NPR Nc Task";
         SpfyItemMgt: Codeunit "NPR Spfy Item Mgt.";
         SpfyMetafieldMgt: Codeunit "NPR Spfy Metafield Mgt.";
-        TypeHelper: Codeunit "Type Helper";
         RemoveMetafields: JsonArray;
         UpdateMetafields: JsonArray;
-        IStream: InStream;
         LongDescription: Text;
     begin
         if ShopifyProductID <> '' then
@@ -1015,9 +1013,7 @@ codeunit 6184819 "NPR Spfy Send Items&Inventory"
                 if NcTaskType = NcTask.Type::Insert then
                     ProductJObject.Add('title', GetItemTitle(Item, SpfyStoreItemLink."Shopify Store Code"));
             if SpfyStoreItemLink."Shopify Description".HasValue() then begin
-                SpfyStoreItemLink.CalcFields("Shopify Description");
-                SpfyStoreItemLink."Shopify Description".CreateInStream(IStream);
-                LongDescription := TypeHelper.ReadAsTextWithSeparator(IStream, TypeHelper.CRLFSeparator());
+                LongDescription := SpfyStoreItemLink.GetShopifyDescription();
                 if LongDescription <> '' then
                     ProductJObject.Add('descriptionHtml', LongDescription);
             end;

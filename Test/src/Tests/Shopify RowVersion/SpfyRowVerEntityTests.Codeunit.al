@@ -997,6 +997,93 @@ codeunit 85284 "NPR Spfy RowVer Entity Tests"
     end;
     #endregion
 
+    [Test]
+    procedure DescriptionMigrationDoesNotQueueEncodingOnlyChanges()
+    var
+        Item: Record Item;
+        SpfyStoreItemLink: Record "NPR Spfy Store-Item Link";
+        SpfyIntegrationSetup: Record "NPR Spfy Integration Setup";
+        Feature: Record "NPR Feature";
+        SpfyDescriptionEncoding: Codeunit "NPR Spfy Description Encoding";
+        SpfyDescriptionFeature: Codeunit "NPR Spfy Description Feature";
+        SpfySyncStateMgt: Codeunit "NPR Spfy Sync State Mgt";
+        Baseline: JsonObject;
+        Output: OutStream;
+        StoreCode: Code[20];
+    begin
+        // [GIVEN] A synced item link with a legacy-encoded description and a seeded baseline, with the feature flag off and the UTF-8 migration not yet run.
+        Initialize();
+        StoreCode := _Lib.CreateStore(true, false, false, false, false);
+        _Lib.CreateSyncedItemWithLink(Item, SpfyStoreItemLink, StoreCode);
+        Feature.SetRange(Feature, Feature.Feature::"Shopify Description UTF8");
+        Feature.DeleteAll(false);
+        SpfyIntegrationSetup.Get();
+        SpfyIntegrationSetup."Description Encoding UTF8" := false;
+        SpfyIntegrationSetup.Modify(false);
+        SpfyDescriptionFeature.AddFeature();
+        SpfyStoreItemLink."Shopify Description".CreateOutStream(Output, TextEncoding::MSDos);
+        Output.WriteText('æøå');
+        Clear(Output);
+        SpfyStoreItemLink.Modify(false);
+        SpfySyncStateMgt.SeedStoreItemLinkBaseline(SpfyStoreItemLink);
+        SpfySyncStateMgt.GetBaseline(Database::"NPR Spfy Store-Item Link", SpfyStoreItemLink.SystemId, StoreCode, Baseline);
+        SpfySyncStateMgt.SetFacet(Baseline, 'unrelated', 'preserve');
+        SpfySyncStateMgt.SaveBaseline(Database::"NPR Spfy Store-Item Link", SpfyStoreItemLink.SystemId, StoreCode, Baseline);
+
+        // [WHEN] The migration runs. [THEN] it completes.
+        SpfyDescriptionFeature.SetFeatureEnabled(true);
+        _Assert.IsTrue(SpfyDescriptionEncoding.IsUTF8Storage(), 'Migration must complete before checking encoding-only change detection');
+        // [WHEN] The converted link is dispatched. [THEN] the encoding-only change creates no product task.
+        SpfyStoreItemLink.Get(SpfyStoreItemLink.Type, SpfyStoreItemLink."Item No.", SpfyStoreItemLink."Variant Code", SpfyStoreItemLink."Shopify Store Code");
+        _Lib.DispatchModify(SpfyStoreItemLink);
+        _Assert.AreEqual(0, _Lib.TaskCount(Database::Item), 'A conversion alone must not enqueue a product update');
+        SpfySyncStateMgt.GetBaseline(Database::"NPR Spfy Store-Item Link", SpfyStoreItemLink.SystemId, StoreCode, Baseline);
+        _Assert.AreEqual('preserve', SpfySyncStateMgt.Facet(Baseline, 'unrelated'), 'Migration must preserve unrelated baseline facets');
+
+        // [WHEN] A real field changes after the conversion and the link is dispatched. [THEN] a product task is created.
+        SpfyStoreItemLink."Shopify Name" := 'Pending name after conversion';
+        SpfyStoreItemLink.Modify(false);
+        _Lib.DispatchModify(SpfyStoreItemLink);
+        _Assert.AreEqual(1, _Lib.TaskCount(Database::Item), 'A subsequent real edit must still enqueue a product update');
+    end;
+
+    [Test]
+    procedure DescriptionMigrationKeepsPendingProductTask()
+    var
+        Item: Record Item;
+        SpfyStoreItemLink: Record "NPR Spfy Store-Item Link";
+        SpfyIntegrationSetup: Record "NPR Spfy Integration Setup";
+        Feature: Record "NPR Feature";
+        SpfyDescriptionEncoding: Codeunit "NPR Spfy Description Encoding";
+        SpfyDescriptionFeature: Codeunit "NPR Spfy Description Feature";
+        SpfySyncStateMgt: Codeunit "NPR Spfy Sync State Mgt";
+        StoreCode: Code[20];
+    begin
+        // [GIVEN] A synced item link whose baseline was seeded with the original description and that has an unsent description change, with the feature flag off and the UTF-8 migration not yet run.
+        Initialize();
+        StoreCode := _Lib.CreateStore(true, false, false, false, false);
+        _Lib.CreateSyncedItemWithLink(Item, SpfyStoreItemLink, StoreCode);
+        Feature.SetRange(Feature, Feature.Feature::"Shopify Description UTF8");
+        Feature.DeleteAll(false);
+        SpfyIntegrationSetup.Get();
+        SpfyIntegrationSetup."Description Encoding UTF8" := false;
+        SpfyIntegrationSetup.Modify(false);
+        SpfyDescriptionFeature.AddFeature();
+        SpfyStoreItemLink.SetShopifyDescription('original');
+        SpfyStoreItemLink.Modify(false);
+        SpfySyncStateMgt.SeedStoreItemLinkBaseline(SpfyStoreItemLink);
+        SpfyStoreItemLink.SetShopifyDescription('pending æøå');
+        SpfyStoreItemLink.Modify(false);
+
+        // [WHEN] The migration runs. [THEN] it completes.
+        SpfyDescriptionFeature.SetFeatureEnabled(true);
+        _Assert.IsTrue(SpfyDescriptionEncoding.IsUTF8Storage(), 'Migration must complete before checking pending product changes');
+        // [WHEN] The converted link is dispatched. [THEN] the unsent description change still creates a product task.
+        SpfyStoreItemLink.Get(SpfyStoreItemLink.Type, SpfyStoreItemLink."Item No.", SpfyStoreItemLink."Variant Code", SpfyStoreItemLink."Shopify Store Code");
+        _Lib.DispatchModify(SpfyStoreItemLink);
+        _Assert.AreEqual(1, _Lib.TaskCount(Database::Item), 'Migration must not acknowledge an unsent description');
+    end;
+
     [ConfirmHandler]
     procedure ConfirmYesHandler(Question: Text[1024]; var Reply: Boolean)
     begin
