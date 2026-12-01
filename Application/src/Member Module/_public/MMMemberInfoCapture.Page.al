@@ -900,16 +900,19 @@
                     ToolTip = 'Specifies the value of the First Name field';
                     ApplicationArea = NPRMembershipEssential, NPRMembershipAdvanced;
                 }
-                field(PhoneNo3; Rec."Phone No.")
+                field(PhoneNo3; _SignUpPhoneNo)
                 {
+                    Caption = 'Phone No.';
                     ShowMandatory = _ShowAzureSection;
                     ToolTip = 'Specifies the value of the Phone No. field';
                     ApplicationArea = NPRMembershipEssential, NPRMembershipAdvanced;
 
                     trigger OnValidate()
+                    var
+                        MemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
                     begin
-                        if ((StrLen(Rec."Phone No.") >= 1) and (CopyStr(Rec."Phone No.", 1, 1) <> '+')) then
-                            Error('Phone number must be in international format (starting with a +) for the SMS Service to work correctly.');
+                        Rec.Validate("Phone No.", MemberRegistration.NormalizeSignUpPhoneNo(_SignUpPhoneNo));
+                        _SignUpPhoneNo := Rec."Phone No.";
                     end;
 
                     trigger OnDrillDown()
@@ -979,6 +982,7 @@
         SetDefaultValues();
         SetMandatoryVisualQue();
         GetMasterDataAttributeValue();
+        _SignUpPhoneNo := Rec."Phone No.";
 
         CurrPage.Update(false);
     end;
@@ -1064,6 +1068,7 @@
         EditMemberCardType: Boolean;
         _ShowAutoRenew: Boolean;
         _ShowAzureSection: Boolean;
+        _SignUpPhoneNo: Text[30];
         ExternalMembershipNoEditable: Boolean;
         AutoRenewPaymentMethodMandatory: Boolean;
         SetAddGuardianMode: Boolean;

@@ -516,4 +516,170 @@ codeunit 6151383 "NPR MM AzureMemberRegistration"
     begin
         exit(AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(LabelPrefix, StorageAccountName)));
     end;
+
+    internal procedure NormalizeSignUpPhoneNo(PhoneNoParam: Text): Text[30]
+    var
+        MemberInfoCapture: Record "NPR MM Member Info Capture";
+        SMSSetup: Record "NPR SMS Setup";
+        DomesticPhonePrefix: Text;
+        PhoneNo: Text;
+        CountryCodeMissingErr: Label '%1 ''%2'' has no country code. Start it with + and the country code. If %5 is %6, you can also set %3 on %4 to your country code, for example +45, to add it automatically.', Comment = '%1 = Phone No. field caption, %2 = the phone number that was entered, %3 = Domestic Phone Prefix field caption, %4 = SMS Setup table caption, %5 = SMS Provider field caption, %6 = NaviPartner provider caption';
+        LeadingZeroErr: Label '%1 ''%2'' starts with 0, so the country code cannot be added automatically. Start it with + and the country code.', Comment = '%1 = Phone No. field caption, %2 = the phone number that was entered';
+        InvalidPhoneNoErr: Label '%1 ''%2'' is not a valid phone number. Use digits only, with an optional + and country code in front.', Comment = '%1 = Phone No. field caption, %2 = the phone number that was entered';
+    begin
+        PhoneNo := DelChr(PhoneNoParam, '=', ' ');
+        if PhoneNo = '' then
+            exit('');
+
+        if CopyStr(PhoneNo, 1, 2) = '00' then
+            PhoneNo := '+' + CopyStr(PhoneNo, 3);
+
+        if CopyStr(PhoneNo, 1, 1) <> '+' then begin
+            DomesticPhonePrefix := GetDomesticPhonePrefix();
+            if DomesticPhonePrefix = '' then
+                Error(CountryCodeMissingErr, MemberInfoCapture.FieldCaption("Phone No."), PhoneNoParam, SMSSetup.FieldCaption("Domestic Phone Prefix"), SMSSetup.TableCaption(), SMSSetup.FieldCaption("SMS Provider"), Format(SMSSetup."SMS Provider"::NaviPartner));
+            PhoneNo := RemoveNationalPrefix(PhoneNo, DomesticPhonePrefix);
+            if PhoneNo.StartsWith('0') and not NumberCanStartWithZero(DomesticPhonePrefix) then
+                Error(LeadingZeroErr, MemberInfoCapture.FieldCaption("Phone No."), PhoneNoParam);
+            PhoneNo := DomesticPhonePrefix + PhoneNo;
+        end;
+
+        if (DelChr(CopyStr(PhoneNo, 2), '=', '0123456789') <> '') or (StrLen(PhoneNo) > MaxStrLen(MemberInfoCapture."Phone No.")) then
+            Error(InvalidPhoneNoErr, MemberInfoCapture.FieldCaption("Phone No."), PhoneNoParam);
+
+        exit(CopyStr(PhoneNo, 1, MaxStrLen(MemberInfoCapture."Phone No.")));
+    end;
+
+    local procedure GetDomesticPhonePrefix() DomesticPhonePrefix: Text
+    var
+        SMSSetup: Record "NPR SMS Setup";
+    begin
+        if not SMSSetup.ReadPermission() then
+            exit('');
+        if not SMSSetup.Get() then
+            exit('');
+
+        DomesticPhonePrefix := SMSSetup."Domestic Phone Prefix";
+        if (StrLen(DomesticPhonePrefix) < 2) or (CopyStr(DomesticPhonePrefix, 1, 2) = '+0') then
+            exit('');
+        if (CopyStr(DomesticPhonePrefix, 1, 1) <> '+') or (DelChr(CopyStr(DomesticPhonePrefix, 2), '=', '0123456789') <> '') then
+            exit('');
+    end;
+
+    local procedure RemoveNationalPrefix(PhoneNo: Text; DomesticPhonePrefix: Text): Text
+    var
+        TempMatches: Record Matches temporary;
+        TempGroups: Record Groups temporary;
+        Regex: Codeunit Regex;
+        Pattern: Text;
+        Replacement: Text;
+    begin
+        GetNationalPrefixRule(DomesticPhonePrefix, Pattern, Replacement);
+        if Pattern = '' then
+            exit(PhoneNo);
+        Regex.Match(PhoneNo, '^(?:' + Pattern + ')', TempMatches);
+        if not TempMatches.FindFirst() then
+            exit(PhoneNo);
+        if Replacement <> '' then begin
+            Regex.Groups(TempMatches, TempGroups);
+            if TempGroups.FindLast() and (TempGroups.Length > 0) then
+                exit(Regex.Replace(PhoneNo, '^(?:' + Pattern + ')', Replacement));
+        end;
+        exit(CopyStr(PhoneNo, TempMatches.Length + 1));
+    end;
+
+    local procedure GetNationalPrefixRule(DomesticPhonePrefix: Text; var Pattern: Text; var Replacement: Text)
+    begin
+        Pattern := '';
+        Replacement := '';
+        case DomesticPhonePrefix of
+            '+36':
+                Pattern := '06';
+            '+7', '+993':
+                Pattern := '8';
+            '+1', '+692':
+                Pattern := '1';
+            '+20', '+27', '+31', '+32', '+33', '+40', '+41', '+43', '+46', '+49', '+51', '+53',
+            '+58', '+60', '+62', '+63', '+64', '+66', '+84', '+90', '+91', '+92', '+93', '+94',
+            '+95', '+98', '+211', '+212', '+213', '+218', '+231', '+232', '+233', '+234', '+243', '+249',
+            '+250', '+251', '+252', '+254', '+255', '+256', '+260', '+262', '+263', '+264', '+265', '+291',
+            '+353', '+355', '+358', '+359', '+373', '+374', '+377', '+380', '+381', '+382', '+383', '+385',
+            '+386', '+387', '+389', '+421', '+508', '+590', '+593', '+594', '+595', '+596', '+598', '+686',
+            '+850', '+855', '+856', '+880', '+886', '+961', '+962', '+963', '+964', '+966', '+967', '+970',
+            '+971', '+972', '+976', '+977', '+994', '+995', '+996':
+                Pattern := '0';
+            '+44':
+                Pattern := '0|180020';
+            '+54':
+                begin
+                    Pattern := '0?(?:(11|2(?:2(?:02?|[13]|2[13-79]|4[1-6]|5[2457]|6[124-8]|7[1-4]|8[13-6]|9[1267])|3(?:02?|1[467]|2[03-6]|3[13-8]|[49][2' +
+                        '-6]|5[2-8]|[67])|4(?:7[3-578]|9)|6(?:[0136]|2[24-6]|4[6-8]?|5[15-8])|80|9(?:0[1-3]|[19]|2\d|3[1-6]|4[02568]?|5[2-4]|6[2-' +
+                        '46]|72?|8[23]?))|3(?:3(?:2[79]|6|8[2578])|4(?:0[0-24-9]|[12]|3[5-8]?|4[24-7]|5[4-68]?|6[02-9]|7[126]|8[2379]?|9[1-36-8])' +
+                        '|5(?:1|2[1245]|3[237]?|4[1-46-9]|6[2-4]|7[1-6]|8[2-5]?)|6[24]|7(?:[069]|1[1568]|2[15]|3[145]|4[13]|5[14-8]|7[2-57]|8[126' +
+                        '])|8(?:[01]|2[15-7]|3[2578]?|4[13-6]|5[4-8]?|6[1-357-9]|7[36-8]?|8[5-8]?|9[124])))15)?';
+                    Replacement := '9$1';
+                end;
+            '+55':
+                begin
+                    Pattern := '(?:0|90)(?:(1[245]|2[1-35]|31|4[13]|[56]5|99)(\d{10,11}))?';
+                    Replacement := '$2';
+                end;
+            '+57':
+                Pattern := '0([3579]|4(?:[14]4|56))?';
+            '+61':
+                Pattern := '(183[12])|0';
+            '+81':
+                begin
+                    Pattern := '(000[2569]\d{4,6})$|(?:(?:003768)0?)|0';
+                    Replacement := '$1';
+                end;
+            '+82':
+                Pattern := '0(8(?:[1-46-8]|5\d\d))?';
+            '+86':
+                Pattern := '(1(?:[12]\d|79)\d\d)|0';
+            '+241':
+                begin
+                    Pattern := '0(11\d{6}|60\d{6}|61\d{6}|6[256]\d{6}|7[467]\d{6})';
+                    Replacement := '$1';
+                end;
+            '+261':
+                begin
+                    Pattern := '([24-9]\d{6})$|0';
+                    Replacement := '20$1';
+                end;
+            '+298':
+                Pattern := '(10(?:01|[12]0|88))';
+            '+352':
+                Pattern := '(15(?:0[06]|1[12]|[35]5|4[04]|6[26]|77|88|99)\d)';
+            '+370':
+                Pattern := '[08]';
+            '+375':
+                Pattern := '0|80?';
+            '+378':
+                begin
+                    Pattern := '([89]\d{5})$';
+                    Replacement := '0549$1';
+                end;
+            '+423':
+                Pattern := '(1001)|0';
+            '+506':
+                Pattern := '(19(?:0[0-2468]|1[09]|20|66|77|99))';
+            '+591':
+                Pattern := '0(1\d)?';
+            '+672':
+                begin
+                    Pattern := '([0-258]\d{4})$';
+                    Replacement := '3$1';
+                end;
+        end;
+    end;
+
+    local procedure NumberCanStartWithZero(DomesticPhonePrefix: Text): Boolean
+    begin
+        case DomesticPhonePrefix of
+            '+39', '+225', '+226', '+229', '+241', '+242', '+250', '+378', '+992':
+                exit(true);
+        end;
+        exit(false);
+    end;
 }

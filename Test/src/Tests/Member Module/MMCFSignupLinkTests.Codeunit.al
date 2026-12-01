@@ -66,6 +66,120 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
     end;
 
     [Test]
+    procedure SignUpPhoneNoGetsCountryCodeFromSmsSetup()
+    var
+        AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
+    begin
+        // [GIVEN] SMS Setup with Domestic Phone Prefix +46
+        SetDomesticPhonePrefix('+46');
+
+        // [THEN] Only numbers without a country code get the prefix
+        _Assert.AreEqual('+4612345678', AzureMemberRegistration.NormalizeSignUpPhoneNo('12 34 56 78'), 'A number without a country code must get the Domestic Phone Prefix.');
+        _Assert.AreEqual('+4512345678', AzureMemberRegistration.NormalizeSignUpPhoneNo('0045 12345678'), 'A leading 00 must become + and keep its own country code.');
+        _Assert.AreEqual('+4512345678', AzureMemberRegistration.NormalizeSignUpPhoneNo('+45 12 34 56 78'), 'A number with + must only lose its spaces.');
+        _Assert.AreEqual('+46701740605', AzureMemberRegistration.NormalizeSignUpPhoneNo('070 174 06 05'), 'Sweden dials the 0 only inside the country, so it must be removed before +46.');
+
+        // [GIVEN] Domestic Phone Prefix +39, where the 0 is part of the number
+        SetDomesticPhonePrefix('+39');
+
+        // [THEN] The 0 stays
+        _Assert.AreEqual('+390612345678', AzureMemberRegistration.NormalizeSignUpPhoneNo('06 1234 5678'), 'Italy keeps the 0 when dialed from abroad, so it must not be removed.');
+
+        // [GIVEN] Domestic Phone Prefix +36, where local numbers start with 06
+        SetDomesticPhonePrefix('+36');
+
+        // [THEN] Both digits are removed
+        _Assert.AreEqual('+36201234567', AzureMemberRegistration.NormalizeSignUpPhoneNo('06 20 123 4567'), 'Hungary dials 06 only inside the country, so both digits must be removed before +36.');
+
+        // [GIVEN] Domestic Phone Prefix +375, where local numbers start with 8 0
+        SetDomesticPhonePrefix('+375');
+
+        // [THEN] Both digits are removed
+        _Assert.AreEqual('+375291234567', AzureMemberRegistration.NormalizeSignUpPhoneNo('8 029 123 45 67'), 'Belarus dials 8 0 only inside the country, so both digits must be removed before +375.');
+
+        // [GIVEN] Domestic Phone Prefix +54, where a local mobile number has 0 in front and 15 after the area code
+        SetDomesticPhonePrefix('+54');
+
+        // [THEN] The number gets the international mobile form with 9
+        _Assert.AreEqual('+5491123456789', AzureMemberRegistration.NormalizeSignUpPhoneNo('011 15 2345 6789'), 'An Argentine mobile must lose 0 and 15 and get 9 in front of the area code.');
+
+        // [GIVEN] Domestic Phone Prefix +45, where no number starts with 0
+        SetDomesticPhonePrefix('+45');
+
+        // [WHEN] A number without a country code starts with 0
+        ClearLastError();
+        asserterror AzureMemberRegistration.NormalizeSignUpPhoneNo('070 174 06 05');
+
+        // [THEN] It is refused, because it cannot be a Danish number
+        _Assert.IsTrue(GetLastErrorText().Contains('070 174 06 05'), StrSubstNo('The error must name the number. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    procedure SignUpPhoneNoWithoutCountryCodeNeedsDomesticPrefix()
+    var
+        SMSSetup: Record "NPR SMS Setup";
+        AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
+    begin
+        // [GIVEN] SMS Setup without a Domestic Phone Prefix
+        SetDomesticPhonePrefix('');
+
+        // [THEN] A number with a country code is accepted as before
+        _Assert.AreEqual('+4512345678', AzureMemberRegistration.NormalizeSignUpPhoneNo('+4512345678'), 'A number with + must not need the Domestic Phone Prefix.');
+
+        // [WHEN] The number has no country code
+        ClearLastError();
+        asserterror AzureMemberRegistration.NormalizeSignUpPhoneNo('12345678');
+
+        // [THEN] No country code is guessed and the error names the setup field
+        _Assert.IsTrue(GetLastErrorText().Contains(SMSSetup.FieldCaption("Domestic Phone Prefix")), StrSubstNo('The error must name the setup field. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    procedure SignUpPhoneNoIgnoresPrefixWithoutPlus()
+    var
+        SMSSetup: Record "NPR SMS Setup";
+        AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
+    begin
+        // [GIVEN] SMS Setup with a Domestic Phone Prefix written without +, which the SMS sender does not read as +45
+        SetDomesticPhonePrefix('45');
+
+        // [WHEN] The number has no country code
+        ClearLastError();
+        asserterror AzureMemberRegistration.NormalizeSignUpPhoneNo('12345678');
+
+        // [THEN] The prefix is not used, and the error names the setup field
+        _Assert.IsTrue(GetLastErrorText().Contains(SMSSetup.FieldCaption("Domestic Phone Prefix")), StrSubstNo('The error must name the setup field. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    procedure SignUpPhoneNoWithOtherCharactersIsRejected()
+    var
+        AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
+    begin
+        // [GIVEN] SMS Setup with Domestic Phone Prefix +46
+        SetDomesticPhonePrefix('+46');
+
+        // [WHEN] The number has a character that is not a digit
+        ClearLastError();
+        asserterror AzureMemberRegistration.NormalizeSignUpPhoneNo('12-34-56-78');
+
+        // [THEN] The error names the number
+        _Assert.IsTrue(GetLastErrorText().Contains('12-34-56-78'), StrSubstNo('The error must name the number. Got: %1', GetLastErrorText()));
+    end;
+
+    local procedure SetDomesticPhonePrefix(DomesticPhonePrefix: Text[20])
+    var
+        SMSSetup: Record "NPR SMS Setup";
+    begin
+        if not SMSSetup.Get() then begin
+            SMSSetup.Init();
+            SMSSetup.Insert();
+        end;
+        SMSSetup."Domestic Phone Prefix" := DomesticPhonePrefix;
+        SMSSetup.Modify();
+    end;
+
+    [Test]
     [HandlerFunctions('AnswerSignupRequest')]
     procedure RegistrationWithNullLinkFallsBackToLegacyLink()
     var
