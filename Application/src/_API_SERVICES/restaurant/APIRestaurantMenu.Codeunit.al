@@ -86,6 +86,8 @@ codeunit 6248644 "NPR API Restaurant Menu"
         if VATBusPostingGroup <> '' then
             if not VATBusPostingGroupRec.Get(VATBusPostingGroup) then
                 exit(Response.RespondBadRequest(StrSubstNo('Unknown VAT Business Posting Group ''%1''.', VATBusPostingGroup)));
+        if VATBusPostingGroup = '' then
+            VATBusPostingGroup := GetPosStoreVATBusPostingGroup(PosUnitCode);
 
         Json.StartObject('')
             .AddProperty('id', Format(Menu.SystemId, 0, 4).ToLower())
@@ -558,6 +560,23 @@ codeunit 6248644 "NPR API Restaurant Menu"
         exit(UserSetup."NPR POS Unit No.");
     end;
 
+    local procedure GetPosStoreVATBusPostingGroup(PosUnitCode: Code[10]): Code[20]
+    var
+        POSUnit: Record "NPR POS Unit";
+        POSStore: Record "NPR POS Store";
+        POSPostingProfile: Record "NPR POS Posting Profile";
+    begin
+        POSUnit.SetLoadFields("POS Store Code");
+        if not POSUnit.Get(PosUnitCode) then
+            exit('');
+        POSStore.SetLoadFields("POS Posting Profile");
+        if not POSStore.Get(POSUnit."POS Store Code") then
+            exit('');
+        if not POSStore.GetProfile(POSPostingProfile) then
+            exit('');
+        exit(POSPostingProfile."VAT Bus. Posting Group");
+    end;
+
 
     local procedure GetTableIds() TableIds: List of [Integer]
     begin
@@ -579,6 +598,9 @@ codeunit 6248644 "NPR API Restaurant Menu"
         TableIds.Add(Database::Item);
         TableIds.Add(Database::"Price List Line");
         TableIds.Add(Database::"VAT Posting Setup");
+        TableIds.Add(Database::"NPR POS Unit");
+        TableIds.Add(Database::"NPR POS Store");
+        TableIds.Add(Database::"NPR POS Posting Profile");
     end;
 }
 #endif

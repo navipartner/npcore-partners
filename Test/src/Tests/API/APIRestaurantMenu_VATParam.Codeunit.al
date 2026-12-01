@@ -39,16 +39,18 @@ codeunit 85198 "NPR APIRestMenu VATParam"
     procedure BlankQueryParamUsesDefault()
     var
         Assert: Codeunit Assert;
+        POSPostingProfile: Record "NPR POS Posting Profile";
         PriceNoParam: Decimal;
         PriceBlankParam: Decimal;
     begin
-        // [SCENARIO] Blank ?vatBusinessPostingGroup= is equivalent to not specifying the parameter.
         Initialize();
         SetItemPriceAndAddToMenu(125.00);
+        SetPostingProfileVATBusGroup(POSPostingProfile, _AltVATBusGroupCode);
 
         PriceNoParam := GetUnitPrice('');
         PriceBlankParam := GetUnitPriceWithRawQueryParam('');
 
+        Assert.AreNotEqual(GetUnitPrice(_PostingProfileVATBusGroupCode), PriceNoParam, 'Test setup: the store VAT group should give a different price than the item price VAT group');
         Assert.AreEqual(PriceNoParam, PriceBlankParam, 'Blank query param should match no-param behavior');
     end;
 
@@ -126,42 +128,163 @@ codeunit 85198 "NPR APIRestMenu VATParam"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
-    procedure NoQueryParamUsesItemPriceVatGroupNotStorePostingProfile()
+    procedure NoQueryParamUsesStorePostingProfileVatGroup()
     var
         Assert: Codeunit Assert;
         POSPostingProfile: Record "NPR POS Posting Profile";
-        OriginalVATBusPostingGroup: Code[20];
         PriceNoParam: Decimal;
         PriceItemGroup: Decimal;
         PriceStoreGroup: Decimal;
     begin
-        // [SCENARIO] Without ?vatBusinessPostingGroup the menu prices with the item's "VAT Bus. Posting Gr. (Price)",
-        //            not with the VAT Bus. Posting Group of the POS Store's POS Posting Profile (which a POS sale uses).
         Initialize();
         SetItemPriceAndAddToMenu(125.00);
+        SetPostingProfileVATBusGroup(POSPostingProfile, _AltVATBusGroupCode);
 
+        PriceNoParam := GetUnitPrice('');
+        PriceItemGroup := GetUnitPrice(_PostingProfileVATBusGroupCode);
+        PriceStoreGroup := GetUnitPrice(_AltVATBusGroupCode);
+
+        Assert.AreEqual(_PostingProfileVATBusGroupCode, _Item."VAT Bus. Posting Gr. (Price)", 'Test setup: the item price VAT group should be the original posting profile group');
+        Assert.AreNotEqual(PriceItemGroup, PriceStoreGroup, 'Test setup: the two VAT groups should give different prices');
+        Assert.AreEqual(PriceStoreGroup, PriceNoParam, 'Without the query param the price should follow the store posting profile VAT group');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure NoQueryParamFallsBackToItemPriceVatGroupWhenProfileHasNoVatGroup()
+    var
+        Assert: Codeunit Assert;
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        PriceNoParam: Decimal;
+        PriceItemGroup: Decimal;
+    begin
+        Initialize();
+        SetItemPriceAndAddToMenu(125.00);
+        SetPostingProfileVATBusGroup(POSPostingProfile, '');
+
+        PriceNoParam := GetUnitPrice('');
+        PriceItemGroup := GetUnitPrice(_Item."VAT Bus. Posting Gr. (Price)");
+
+        Assert.AreEqual(PriceItemGroup, PriceNoParam, 'With no VAT group on the posting profile the price should follow the item price VAT group');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure QueryParamOverridesStorePostingProfileVatGroup()
+    var
+        Assert: Codeunit Assert;
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        PriceNoParam: Decimal;
+        PriceItemGroup: Decimal;
+    begin
+        Initialize();
+        SetItemPriceAndAddToMenu(125.00);
+        SetPostingProfileVATBusGroup(POSPostingProfile, _AltVATBusGroupCode);
+
+        PriceNoParam := GetUnitPrice('');
+        PriceItemGroup := GetUnitPrice(_PostingProfileVATBusGroupCode);
+
+        Assert.AreNotEqual(PriceNoParam, PriceItemGroup, 'An explicit VAT group should override the store posting profile VAT group');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure NoQueryParamMatchesPosSaleUnitPrice()
+    var
+        Assert: Codeunit Assert;
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        MenuUnitPrice: Decimal;
+        SaleUnitPrice: Decimal;
+    begin
+        Initialize();
+        SetItemPriceAndAddToMenu(125.00);
+        SetPostingProfileVATBusGroup(POSPostingProfile, _AltVATBusGroupCode);
+
+        MenuUnitPrice := GetUnitPrice('');
+        SaleUnitPrice := GetPosSaleUnitPrice();
+
+        Assert.AreNotEqual(GetUnitPrice(_PostingProfileVATBusGroupCode), SaleUnitPrice, 'Test setup: the POS sale should price with the store VAT group, not the item price VAT group');
+        Assert.AreEqual(SaleUnitPrice, MenuUnitPrice, 'The menu without the query param should return the same unit price as a POS sale on the same POS unit');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure NoQueryParamMissingVATPostingSetupForStoreGroupReturns400()
+    var
+        Assert: Codeunit Assert;
+        LibraryERM: Codeunit "Library - ERM";
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        VATBusGroupNoSetup: Record "VAT Business Posting Group";
+        Response: JsonObject;
+        ResponseBody: JsonObject;
+        Body: JsonObject;
+        QueryParams: Dictionary of [Text, Text];
+        Headers: Dictionary of [Text, Text];
+        JToken: JsonToken;
+        Path: Text;
+        ErrorText: Text;
+    begin
+        Initialize();
+        SetItemPriceAndAddToMenu(125.00);
+        LibraryERM.CreateVATBusinessPostingGroup(VATBusGroupNoSetup);
+        SetPostingProfileVATBusGroup(POSPostingProfile, VATBusGroupNoSetup.Code);
+
+        Path := '/restaurant/' + FormatGuid(_Restaurant.SystemId) + '/menu/' + FormatGuid(_Menu.SystemId);
+        Response := LibraryNPRetailAPI.CallApi('GET', Path, Body, QueryParams, Headers);
+
+        Assert.IsFalse(LibraryNPRetailAPI.IsSuccessStatusCode(Response), 'A store VAT group without VAT Posting Setup should fail without the query param');
+        Response.Get('statusCode', JToken);
+        Assert.AreEqual(400, JToken.AsValue().AsInteger(), 'A store VAT group without VAT Posting Setup should return 400');
+        ResponseBody := LibraryNPRetailAPI.GetResponseBody(Response);
+        if ResponseBody.Get('message', JToken) then
+            ErrorText := JToken.AsValue().AsText();
+        Assert.IsTrue(StrPos(ErrorText, _Item."No.") > 0, StrSubstNo('Error text should name the offending item (%1), got: %2', _Item."No.", ErrorText));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PostingProfileVatGroupChangeRefreshesMenuLastUpdated()
+    var
+        Assert: Codeunit Assert;
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        LastUpdatedBefore: DateTime;
+    begin
+        Initialize();
+        SetItemPriceAndAddToMenu(125.00);
+        _Menu.Find();
+        LastUpdatedBefore := _Menu."Last Updated";
+
+        Sleep(100);
+        SetPostingProfileVATBusGroup(POSPostingProfile, _AltVATBusGroupCode);
+
+        _Menu.Find();
+        Assert.IsTrue(_Menu."Last Updated" > LastUpdatedBefore, 'Last Updated should be refreshed after the posting profile VAT group changes');
+    end;
+
+    local procedure SetPostingProfileVATBusGroup(var POSPostingProfile: Record "NPR POS Posting Profile"; VATBusGroupCode: Code[20])
+    begin
         _Item.Find();
         _POSStore.Find();
         POSPostingProfile.Get(_POSStore."POS Posting Profile");
-        OriginalVATBusPostingGroup := POSPostingProfile."VAT Bus. Posting Group";
-        Assert.AreEqual(OriginalVATBusPostingGroup, _Item."VAT Bus. Posting Gr. (Price)", 'Test setup: the item price VAT group should start out equal to the store posting profile group');
-
-        POSPostingProfile."VAT Bus. Posting Group" := _AltVATBusGroupCode;
+        POSPostingProfile."VAT Bus. Posting Group" := VATBusGroupCode;
         POSPostingProfile.Modify();
         Commit();
+    end;
 
-        PriceNoParam := GetUnitPrice('');
-        PriceItemGroup := GetUnitPrice(OriginalVATBusPostingGroup);
-        PriceStoreGroup := GetUnitPrice(_AltVATBusGroupCode);
-
-        // Restore before asserting: the posting profile is shared by the other tests in this codeunit
-        POSPostingProfile."VAT Bus. Posting Group" := OriginalVATBusPostingGroup;
-        POSPostingProfile.Modify();
-        Commit();
-
-        Assert.AreNotEqual(PriceItemGroup, PriceStoreGroup, 'Test setup: the two VAT groups should give different prices');
-        Assert.AreEqual(PriceItemGroup, PriceNoParam, 'Without the query param the price should follow the item price VAT group');
-        Assert.AreNotEqual(PriceStoreGroup, PriceNoParam, 'Without the query param the price should not follow the store posting profile VAT group');
+    local procedure GetPosSaleUnitPrice(): Decimal
+    var
+        SaleLinePOS: Record "NPR POS Sale Line";
+        LibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        POSSession: Codeunit "NPR POS Session";
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+    begin
+        LibraryPOSMock.InitializePOSSessionAndStartSale(POSSession, _POSUnit, POSSale);
+        LibraryPOSMock.CreateItemLine(POSSession, _Item."No.", 1);
+        POSSession.GetSaleLine(POSSaleLine);
+        POSSaleLine.GetCurrentSaleLine(SaleLinePOS);
+        exit(SaleLinePOS."Unit Price");
     end;
 
     local procedure Initialize()
@@ -241,7 +364,6 @@ codeunit 85198 "NPR APIRestMenu VATParam"
     var
         POSPostingProfile: Record "NPR POS Posting Profile";
     begin
-        // Tests that change the shared posting profile restore it themselves, but not when the API call fails first
         _POSStore.Find();
         POSPostingProfile.Get(_POSStore."POS Posting Profile");
         if POSPostingProfile."VAT Bus. Posting Group" = _PostingProfileVATBusGroupCode then

@@ -195,6 +195,51 @@ codeunit 6151026 "NPR NPRE Menu Last Updated Sub"
         UpdateAllMenusLastUpdated();
     end;
 
+    [EventSubscriber(ObjectType::Table, Database::"NPR POS Unit", OnBeforeModifyEvent, '', false, false)]
+    local procedure POSUnitOnBeforeModify(var Rec: Record "NPR POS Unit")
+    var
+        OldPOSUnit: Record "NPR POS Unit";
+    begin
+        if Rec.IsTemporary() then
+            exit;
+        OldPOSUnit.SetLoadFields("POS Store Code");
+        if not OldPOSUnit.Get(Rec."No.") then
+            exit;
+        if OldPOSUnit."POS Store Code" = Rec."POS Store Code" then
+            exit;
+        UpdateAllMenusLastUpdated();
+    end;
+
+    [EventSubscriber(ObjectType::Table, Database::"NPR POS Store", OnBeforeModifyEvent, '', false, false)]
+    local procedure POSStoreOnBeforeModify(var Rec: Record "NPR POS Store")
+    var
+        OldPOSStore: Record "NPR POS Store";
+    begin
+        if Rec.IsTemporary() then
+            exit;
+        OldPOSStore.SetLoadFields("POS Posting Profile");
+        if not OldPOSStore.Get(Rec.Code) then
+            exit;
+        if OldPOSStore."POS Posting Profile" = Rec."POS Posting Profile" then
+            exit;
+        UpdateAllMenusLastUpdated();
+    end;
+
+    [EventSubscriber(ObjectType::Table, Database::"NPR POS Posting Profile", OnBeforeModifyEvent, '', false, false)]
+    local procedure POSPostingProfileOnBeforeModify(var Rec: Record "NPR POS Posting Profile")
+    var
+        OldPOSPostingProfile: Record "NPR POS Posting Profile";
+    begin
+        if Rec.IsTemporary() then
+            exit;
+        OldPOSPostingProfile.SetLoadFields("VAT Bus. Posting Group");
+        if not OldPOSPostingProfile.Get(Rec.Code) then
+            exit;
+        if OldPOSPostingProfile."VAT Bus. Posting Group" = Rec."VAT Bus. Posting Group" then
+            exit;
+        UpdateAllMenusLastUpdated();
+    end;
+
     [EventSubscriber(ObjectType::Table, Database::"NPR NpIa Item AddOn Line", OnAfterInsertEvent, '', false, false)]
     local procedure ItemAddOnLineOnAfterInsert(var Rec: Record "NPR NpIa Item AddOn Line")
     begin
