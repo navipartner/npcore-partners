@@ -32,10 +32,12 @@ page 6151224 "NPR NO Fiscalization Setup"
             group(SignCertificate)
             {
                 Caption = 'Sign Certificate';
-                field("Signing Certificate Password"; Rec."Signing Certificate Password")
+                field("Signing Certificate Password"; _SigningCertificatePassword)
                 {
                     ApplicationArea = NPRRetail;
-                    ToolTip = 'Specifies the value of the Signing Certificate Password field.';
+                    Caption = 'Signing Certificate Password';
+                    ExtendedDatatype = Masked;
+                    ToolTip = 'Specifies the password of the certificate to upload. The password is only saved together with an uploaded certificate that it opens.';
                 }
                 field("Signing Certificate Thumbprint"; Rec."Signing Certificate Thumbprint")
                 {
@@ -104,7 +106,10 @@ page 6151224 "NPR NO Fiscalization Setup"
                 var
                     NOAuditMgt: Codeunit "NPR NO Audit Mgt.";
                 begin
-                    NOAuditMgt.ImportCertificate();
+                    if not NOAuditMgt.ImportCertificate(_SigningCertificatePassword) then
+                        exit;
+                    Clear(_SigningCertificatePassword);
+                    CurrPage.Update(false);
                 end;
             }
         }
@@ -147,4 +152,5 @@ page 6151224 "NPR NO Fiscalization Setup"
         CertificationModel: Text;
         CertificationVersion: Text;
         Manufacturer: Text;
+        _SigningCertificatePassword: Text[250];
 }

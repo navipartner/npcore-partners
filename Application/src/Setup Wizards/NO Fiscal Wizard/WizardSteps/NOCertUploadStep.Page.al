@@ -42,7 +42,8 @@ page 6184827 "NPR NO Cert Upload Step"
                 var
                     NOAuditMgt: Codeunit "NPR NO Audit Mgt.";
                 begin
-                    NOAuditMgt.ImportCertificate();
+                    if NOAuditMgt.ImportCertificate(Rec."Signing Certificate Password") then
+                        CopyRealToTemp();
                 end;
             }
         }
@@ -56,41 +57,25 @@ page 6184827 "NPR NO Cert Upload Step"
         end;
     end;
 
+    [NonDebuggable]
     internal procedure CopyRealToTemp()
+    var
+        TypedPassword: Text[250];
     begin
-        if not NOFiscalizationSetup.Get() then
+        if not _NOFiscalizationSetup.Get() then
             exit;
-        Rec.TransferFields(NOFiscalizationSetup);
+        TypedPassword := Rec."Signing Certificate Password";
+        Rec.TransferFields(_NOFiscalizationSetup);
+        Rec."Signing Certificate Password" := TypedPassword;
         if not Rec.Insert() then
             Rec.Modify();
     end;
 
-    internal procedure CreateCertificateData()
-    begin
-        if not Rec.FindFirst() then
-            exit;
-        if not NOFiscalizationSetup.Get() then
-            NOFiscalizationSetup.Init();
-        if Rec."Signing Certificate Password" <> xRec."Signing Certificate Password" then
-            NOFiscalizationSetup."Signing Certificate Password" := Rec."Signing Certificate Password";
-        if Rec."Signing Certificate Thumbprint" <> xRec."Signing Certificate Thumbprint" then
-            NOFiscalizationSetup."Signing Certificate Thumbprint" := Rec."Signing Certificate Thumbprint";
-        if not NOFiscalizationSetup.Insert() then
-            NOFiscalizationSetup.Modify();
-    end;
-
     local procedure CheckIsDataPopulated(): Boolean
+    var
+        NOAuditMgt: Codeunit "NPR NO Audit Mgt.";
     begin
-        if not Rec.FindSet() then
-            exit(false);
-
-        repeat
-            if (Format(Rec."Signing Certificate Password") <> '') or
-               (Format(Rec."Signing Certificate Thumbprint") <> '') then
-                exit(true);
-        until Rec.Next() = 0;
-
-        exit(false);
+        exit(NOAuditMgt.IsSigningCertificateUsable());
     end;
 
     internal procedure IsDataPopulated(): Boolean
@@ -99,5 +84,5 @@ page 6184827 "NPR NO Cert Upload Step"
     end;
 
     var
-        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        _NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
 }

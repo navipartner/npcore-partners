@@ -464,10 +464,10 @@ codeunit 6151548 "NPR NO Audit Mgt."
 #if not (BC17 or BC1800 or BC1801 or BC1802 or BC1803 or BC1804)
     local procedure LoadCertificate()
     var
-        X509Certificate2: Codeunit X509Certificate2;
         InStr: InStream;
         Base64Cert: Text;
         Base64Cert2: Text;
+        CertificateNotLoadedErr: Label 'The %1 could not be loaded with the %2 in %3. Upload the certificate again with its %2.', Comment = '%1 = Signing Certificate field caption, %2 = Signing Certificate Password field caption, %3 = NO Fiscalization Setup table caption';
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
         PasswordSecretText: SecretText;
 #ENDIF
@@ -483,12 +483,12 @@ codeunit 6151548 "NPR NO Audit Mgt."
 
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
             PasswordSecretText := _NOFiscalizationSetup."Signing Certificate Password";
-            if not X509Certificate2.VerifyCertificate(Base64Cert, PasswordSecretText, "X509 Content Type"::Cert) then
-                exit;
+            if not TryVerifyCertificate(Base64Cert, PasswordSecretText) then
+                Error(CertificateNotLoadedErr, _NOFiscalizationSetup.FieldCaption("Signing Certificate"), _NOFiscalizationSetup.FieldCaption("Signing Certificate Password"), _NOFiscalizationSetup.TableCaption());
             _SignatureKey.FromBase64String(Base64Cert2, PasswordSecretText, true);
 #ELSE
-            if not X509Certificate2.VerifyCertificate(Base64Cert, _NOFiscalizationSetup."Signing Certificate Password", "X509 Content Type"::Cert) then
-                exit;
+            if not TryVerifyCertificate(Base64Cert, _NOFiscalizationSetup."Signing Certificate Password") then
+                Error(CertificateNotLoadedErr, _NOFiscalizationSetup.FieldCaption("Signing Certificate"), _NOFiscalizationSetup.FieldCaption("Signing Certificate Password"), _NOFiscalizationSetup.TableCaption());
             _SignatureKey.FromBase64String(Base64Cert2, _NOFiscalizationSetup."Signing Certificate Password", true);
 #ENDIF
             _CertificateLoaded := true;
@@ -531,65 +531,155 @@ codeunit 6151548 "NPR NO Audit Mgt."
         exit(CryptoMgt.GenerateHashAsBase64String(BaseValue, 2));
     end;
 
-    procedure ImportCertificate()
+    [NonDebuggable]
+    internal procedure ImportCertificate(PasswordParam: Text[250]): Boolean
     var
+        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
         Base64Convert: Codeunit "Base64 Convert";
         FileMgt: Codeunit "File Management";
         TempBlob: Codeunit "Temp Blob";
-        X509Certificate2: Codeunit X509Certificate2;
         IStream: InStream;
         DialCaption: Label 'Upload Certificate';
         ExtFilter: Label 'pfx';
         FileFilter: Label 'Certificate File (*.PFX)|*.PFX';
-        OStream: OutStream;
-        Base64Cert: Text;
-        Base64Cert2: Text;
-        CertificateThumbprint: Text;
         FileName: Text;
+    begin
+        CheckCertificatePassword(PasswordParam);
+        if NOFiscalizationSetup.Get() then
+            if NOFiscalizationSetup."Signing Certificate".HasValue() then
+                if not Confirm(CAPTION_OVERWRITE_CERT) then
+                    exit(false);
+        FileName := FileMgt.BLOBImportWithFilter(TempBlob, DialCaption, '', FileFilter, ExtFilter);
+
+        if FileName = '' then
+            exit(false);
+
+        TempBlob.CreateInStream(IStream);
+        SetSigningCertificate(Base64Convert.ToBase64(IStream), PasswordParam);
+
+        NOFiscalizationSetup.Get();
+        Message(CAPTION_CERT_SUCCESS, NOFiscalizationSetup."Signing Certificate Thumbprint");
+        exit(true);
+    end;
+
+    [NonDebuggable]
+    internal procedure SetSigningCertificate(Base64Cert: Text; PasswordParam: Text[250])
+    var
+        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        X509Certificate2: Codeunit X509Certificate2;
+        OStream: OutStream;
+        Base64CertCopy: Text;
+        CertificateThumbprint: Text;
+        IsNewSetup: Boolean;
+        CertificateNotOpenedErr: Label 'The certificate could not be opened with the %1. Check the %1 and that the file is a PFX certificate.', Comment = '%1 = Signing Certificate Password field caption';
+        NotRSAKeyErr: Label 'The selected certificate does not have an RSA key. Norwegian fiscal signing requires a certificate with an RSA key.';
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
         PasswordSecretText: SecretText;
 #ENDIF
     begin
-        _NOFiscalizationSetup.Get();
-        if _NOFiscalizationSetup."Signing Certificate".HasValue() then begin
-            if not Confirm(CAPTION_OVERWRITE_CERT) then
-                exit;
-            Clear(_NOFiscalizationSetup."Signing Certificate");
-        end;
-        FileName := FileMgt.BLOBImportWithFilter(TempBlob, DialCaption, '', FileFilter, ExtFilter);
-
-        if FileName = '' then
-            exit;
-
-        TempBlob.CreateInStream(IStream);
-        Base64Cert := Base64Convert.ToBase64(IStream);
-        Base64Cert2 := Base64Cert;
+        CheckCertificatePassword(PasswordParam);
+        Base64CertCopy := Base64Cert;
 
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        PasswordSecretText := _NOFiscalizationSetup."Signing Certificate Password";
-        X509Certificate2.VerifyCertificate(Base64Cert2, PasswordSecretText, Enum::"X509 Content Type"::Cert);
-        if (not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText)) then
-#ELSE
-        X509Certificate2.VerifyCertificate(Base64Cert2, _NOFiscalizationSetup."Signing Certificate Password", Enum::"X509 Content Type"::Cert);
-        if (not X509Certificate2.HasPrivateKey(Base64Cert, _NOFiscalizationSetup."Signing Certificate Password")) then
-#ENDIF
-        Error(ERROR_MISSING_KEY);
-
-        _NOFiscalizationSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
-        OStream.Write(Base64Cert);
-
-        CertificateThumbprint := _NOFiscalizationSetup."Signing Certificate Thumbprint";
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
+        PasswordSecretText := PasswordParam;
+        if not TryVerifyCertificate(Base64CertCopy, PasswordSecretText) then
+            Error(CertificateNotOpenedErr, NOFiscalizationSetup.FieldCaption("Signing Certificate Password"));
+        if not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText) then
+            Error(ERROR_MISSING_KEY);
+        if not TryCheckRSAPublicKey(Base64Cert, PasswordSecretText) then
+            Error(NotRSAKeyErr);
         X509Certificate2.GetCertificateThumbprint(Base64Cert, PasswordSecretText, CertificateThumbprint);
 #ELSE
-        X509Certificate2.GetCertificateThumbprint(Base64Cert, _NOFiscalizationSetup."Signing Certificate Password", CertificateThumbprint);
+        if not TryVerifyCertificate(Base64CertCopy, PasswordParam) then
+            Error(CertificateNotOpenedErr, NOFiscalizationSetup.FieldCaption("Signing Certificate Password"));
+        if not X509Certificate2.HasPrivateKey(Base64Cert, PasswordParam) then
+            Error(ERROR_MISSING_KEY);
+        X509Certificate2.GetCertificateThumbprint(Base64Cert, PasswordParam, CertificateThumbprint);
 #ENDIF
-#pragma warning disable AA0139
-        _NOFiscalizationSetup."Signing Certificate Thumbprint" := CertificateThumbprint;
-#pragma warning restore AA0139
-        _NOFiscalizationSetup.Modify(true);
 
-        Message(CAPTION_CERT_SUCCESS, _NOFiscalizationSetup."Signing Certificate Thumbprint");
+        IsNewSetup := not NOFiscalizationSetup.Get();
+        if IsNewSetup then
+            NOFiscalizationSetup.Init();
+        NOFiscalizationSetup."Signing Certificate Password" := PasswordParam;
+        Clear(NOFiscalizationSetup."Signing Certificate");
+        NOFiscalizationSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
+        OStream.Write(Base64Cert);
+        NOFiscalizationSetup."Signing Certificate Thumbprint" := CopyStr(CertificateThumbprint, 1, MaxStrLen(NOFiscalizationSetup."Signing Certificate Thumbprint"));
+        if IsNewSetup then
+            NOFiscalizationSetup.Insert(true)
+        else
+            NOFiscalizationSetup.Modify(true);
+        _CertificateLoaded := false;
+    end;
+
+#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
+    [TryFunction]
+    [NonDebuggable]
+    local procedure TryVerifyCertificate(var Base64Cert: Text; Password: SecretText)
+#ELSE
+    [TryFunction]
+    [NonDebuggable]
+    local procedure TryVerifyCertificate(var Base64Cert: Text; Password: Text)
+#ENDIF
+    var
+        X509Certificate2: Codeunit X509Certificate2;
+    begin
+        if not X509Certificate2.VerifyCertificate(Base64Cert, Password, Enum::"X509 Content Type"::Cert) then
+            Error('');
+    end;
+
+#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
+    [TryFunction]
+    [NonDebuggable]
+    local procedure TryCheckRSAPublicKey(Base64Cert: Text; Password: SecretText)
+    var
+        X509Certificate2: Codeunit X509Certificate2;
+        PublicKey: XmlDocument;
+        PublicKeyRoot: XmlElement;
+    begin
+        XmlDocument.ReadFrom(X509Certificate2.GetCertificatePublicKey(Base64Cert, Password), PublicKey);
+        PublicKey.GetRoot(PublicKeyRoot);
+        if PublicKeyRoot.LocalName() <> 'RSAKeyValue' then
+            Error('');
+    end;
+
+    [NonDebuggable]
+    internal procedure IsSigningCertificateUsable(): Boolean
+    var
+        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        X509Certificate2: Codeunit X509Certificate2;
+        InStr: InStream;
+        Base64Cert: Text;
+        Base64CertCopy: Text;
+        PasswordSecretText: SecretText;
+    begin
+        NOFiscalizationSetup.SetAutoCalcFields("Signing Certificate");
+        if not NOFiscalizationSetup.Get() then
+            exit(false);
+        if (NOFiscalizationSetup."Signing Certificate Thumbprint" = '') or (NOFiscalizationSetup."Signing Certificate Password" = '') then
+            exit(false);
+        if not NOFiscalizationSetup."Signing Certificate".HasValue() then
+            exit(false);
+        NOFiscalizationSetup."Signing Certificate".CreateInStream(InStr, TextEncoding::UTF8);
+        InStr.ReadText(Base64Cert);
+        Base64CertCopy := Base64Cert;
+        PasswordSecretText := NOFiscalizationSetup."Signing Certificate Password";
+        if not TryVerifyCertificate(Base64CertCopy, PasswordSecretText) then
+            exit(false);
+        if not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText) then
+            exit(false);
+        exit(TryCheckRSAPublicKey(Base64Cert, PasswordSecretText));
+    end;
+#ENDIF
+
+    [NonDebuggable]
+    local procedure CheckCertificatePassword(PasswordParam: Text[250])
+    var
+        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        CertificatePasswordMissingErr: Label 'Enter the %1 before you upload the certificate.', Comment = '%1 = Signing Certificate Password field caption';
+    begin
+        if PasswordParam = '' then
+            Error(CertificatePasswordMissingErr, NOFiscalizationSetup.FieldCaption("Signing Certificate Password"));
     end;
 #else
     local procedure LoadCertificate()

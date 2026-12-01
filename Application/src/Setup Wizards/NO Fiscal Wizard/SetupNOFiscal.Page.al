@@ -88,7 +88,7 @@ page 6184793 "NPR Setup NO Fiscal"
                 group(UploadCertificateInstructions)
                 {
                     Caption = '';
-                    InstructionalText = 'Upload your Fiscal Certificate for secure signing and transmission of fiscal information to authorities.';
+                    InstructionalText = 'Upload your Fiscal Certificate for secure signing and transmission of fiscal information to authorities. The password is only saved together with an uploaded certificate.';
                 }
                 group(UploadFRCertificate)
                 {
@@ -291,7 +291,6 @@ page 6184793 "NPR Setup NO Fiscal"
     local procedure FinishAction();
     begin
         CurrPage.NOEnableFiscalPage.Page.CreateNOFiscalEnableData();
-        CurrPage.NOCertUploadPage.Page.CreateCertificateData();
         CurrPage.NOSAFTSetupPage.Page.CreateSAFTData();
         OnAfterFinishStep(DataPopulated);
         CurrPage.Close();

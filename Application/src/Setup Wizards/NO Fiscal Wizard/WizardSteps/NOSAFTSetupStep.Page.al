@@ -37,9 +37,12 @@ page 6184792 "NPR NO SAFT Setup Step"
 
     internal procedure CopyRealToTemp()
     begin
-        if not NOFiscalizationSetup.Get() then
+        if _RealCopied then
             exit;
-        Rec.TransferFields(NOFiscalizationSetup);
+        _RealCopied := true;
+        if not _NOFiscalizationSetup.Get() then
+            exit;
+        Rec.TransferFields(_NOFiscalizationSetup);
         if not Rec.Insert() then
             Rec.Modify();
     end;
@@ -48,14 +51,12 @@ page 6184792 "NPR NO SAFT Setup Step"
     begin
         if not Rec.FindFirst() then
             exit;
-        if not NOFiscalizationSetup.Get() then
-            NOFiscalizationSetup.Init();
-        if Rec."SAF-T Audit File Sender" <> xRec."SAF-T Audit File Sender" then
-            NOFiscalizationSetup."SAF-T Audit File Sender" := Rec."SAF-T Audit File Sender";
-        if Rec."SAF-T Contact No." <> xRec."SAF-T Contact No." then
-            NOFiscalizationSetup."SAF-T Contact No." := Rec."SAF-T Contact No.";
-        if not NOFiscalizationSetup.Insert() then
-            NOFiscalizationSetup.Modify();
+        if not _NOFiscalizationSetup.Get() then
+            _NOFiscalizationSetup.Init();
+        _NOFiscalizationSetup."SAF-T Audit File Sender" := Rec."SAF-T Audit File Sender";
+        _NOFiscalizationSetup."SAF-T Contact No." := Rec."SAF-T Contact No.";
+        if not _NOFiscalizationSetup.Insert() then
+            _NOFiscalizationSetup.Modify();
     end;
 
     local procedure CheckIsDataPopulated(): Boolean
@@ -71,5 +72,6 @@ page 6184792 "NPR NO SAFT Setup Step"
     end;
 
     var
-        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        _NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        _RealCopied: Boolean;
 }

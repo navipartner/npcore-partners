@@ -32,9 +32,12 @@ page 6184790 "NPR NO Enable Fiscal Step"
 
     internal procedure CopyRealToTemp()
     begin
-        if not NOFiscalizationSetup.Get() then
+        if _RealCopied then
             exit;
-        Rec.TransferFields(NOFiscalizationSetup);
+        _RealCopied := true;
+        if not _NOFiscalizationSetup.Get() then
+            exit;
+        Rec.TransferFields(_NOFiscalizationSetup);
         if not Rec.Insert() then
             Rec.Modify();
     end;
@@ -43,12 +46,11 @@ page 6184790 "NPR NO Enable Fiscal Step"
     begin
         if not Rec.FindFirst() then
             exit;
-        if not NOFiscalizationSetup.Get() then
-            NOFiscalizationSetup.Init();
-        if Rec."Enable NO Fiscal" <> xRec."Enable NO Fiscal" then
-            NOFiscalizationSetup."Enable NO Fiscal" := Rec."Enable NO Fiscal";
-        if not NOFiscalizationSetup.Insert() then
-            NOFiscalizationSetup.Modify();
+        if not _NOFiscalizationSetup.Get() then
+            _NOFiscalizationSetup.Init();
+        _NOFiscalizationSetup."Enable NO Fiscal" := Rec."Enable NO Fiscal";
+        if not _NOFiscalizationSetup.Insert() then
+            _NOFiscalizationSetup.Modify();
     end;
 
     local procedure CheckIsDataPopulated(): Boolean
@@ -64,5 +66,6 @@ page 6184790 "NPR NO Enable Fiscal Step"
     end;
 
     var
-        NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        _NOFiscalizationSetup: Record "NPR NO Fiscalization Setup";
+        _RealCopied: Boolean;
 }
