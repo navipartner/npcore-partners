@@ -11,6 +11,7 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
     var
         NPRESeating: Record "NPR NPRE Seating";
         POSDataMgt: Codeunit "NPR POS Data Management";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
         ActionDescription: Label 'This built-in action splits waiter pads (bills). It can be run from both Sale and Restaurant View';
         ParamInputType_OptionLbl: Label 'stringPad,intPad,List', locked = true;
         ParamInputType_CptLbl: Label 'Seating Selection Method';
@@ -26,6 +27,8 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
         ParamOpenWaiterPad_DescLbl: Label 'Open waiter pad after creation.';
         ParamAskForNumberOfGuests_CptLbl: Label 'Ask for number of guests';
         ParamAskForNumberOfGuests_DescLbl: Label 'Ask for number of guests before ne waiter pad is created.';
+        ParamNumberOfGuestsRequired_CptLbl: Label 'Number of guests required';
+        ParamNumberOfGuestsRequired_DescLbl: Label 'Asks for the number of guests and refuses to create the waiter pad with 0 guests.';
         ParamAskForCustomerEmail_CptLbl: Label 'Request customer email';
         ParamAskForCustomerEmail_DescLbl: Label 'Ask for customer email address.';
         ParamAskForCustomerName_CptLbl: Label 'Request customer name';
@@ -59,6 +62,7 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
         WorkflowConfig.AddTextParameter('LocationFilter', '', ParamLocationFilter_CptLbl, ParamLocationFilter_DescLbl);
         WorkflowConfig.AddBooleanParameter('OpenWaiterPad', false, ParamOpenWaiterPad_CptLbl, ParamOpenWaiterPad_DescLbl);
         WorkflowConfig.AddBooleanParameter('AskForNumberOfGuests', false, ParamAskForNumberOfGuests_CptLbl, ParamAskForNumberOfGuests_DescLbl);
+        WorkflowConfig.AddBooleanParameter('NumberOfGuestsRequired', false, ParamNumberOfGuestsRequired_CptLbl, ParamNumberOfGuestsRequired_DescLbl);
         WorkflowConfig.AddBooleanParameter('RequestCustomerName', false, ParamAskForCustomerName_CptLbl, ParamAskForCustomerName_DescLbl);
         WorkflowConfig.AddBooleanParameter('RequestCustomerPhone', false, ParamAskForCustomerPhoneNo_CptLbl, ParamAskForCustomerPhoneNo_DescLbl);
         WorkflowConfig.AddBooleanParameter('RequestCustomerEmail', false, ParamAskForCustomerEmail_CptLbl, ParamAskForCustomerEmail_DescLbl);
@@ -74,6 +78,7 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
         WorkflowConfig.AddLabel('InputTypeLabel', NPRESeating.TableCaption);
         WorkflowConfig.AddLabel('ConfirmLabel', ConfirmLbl);
         WorkflowConfig.AddLabel('ActionMessageLabel', ActionMessageLbl);
+        WorkflowConfig.AddLabel('NumberOfGuestsRequired', WaiterPadPOSMgt.NumberOfGuestsRequiredMsg());
     end;
 
     procedure RunWorkflow(Step: Text; Context: Codeunit "NPR POS JSON Helper"; FrontEnd: Codeunit "NPR POS Front End Management"; Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"; PaymentLine: Codeunit "NPR POS Payment Line"; Setup: Codeunit "NPR POS Setup")
@@ -83,6 +88,8 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
                 AddPresetValuesToContext(Context, Sale, Setup);
             'seatingInput':
                 SeatingInput(Context);
+            'prepareWaiterPadInfo':
+                PrepareWaiterPadInfo(Context);
             'setNumberOfGuests':
                 SetNumberOfGuests(Context);
             'newWaiterPad':
@@ -151,14 +158,17 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
         Seating: Record "NPR NPRE Seating";
         SeatingMgt: Codeunit "NPR NPRE Seating Mgt.";
         WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
-        WaiterpadInfoConfig: JsonObject;
         RestaurantCode: Code[20];
         AskForNumberOfGuests: Boolean;
-        HideCancel: Boolean;
+        GuestsRequired: Boolean;
         RequestCustomerName: Boolean;
         RequestCustomerPhone: Boolean;
         RequestCustomerEmail: Boolean;
     begin
+        // Lets the workflow skip the prepareWaiterPadInfo round trip when the popup would ask nothing.
+        GetWaiterPadInfoParameters(Context, AskForNumberOfGuests, GuestsRequired, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail);
+        Context.SetContext('waiterPadInfoRequested', WaiterPadPOSMgt.NewWaiterPadInfoRequested(AskForNumberOfGuests, GuestsRequired, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail));
+
         RestaurantCode := POSSetup.RestaurantCode();
         POSSale.GetCurrentSale(SalePOS);
         Context.SetContext('restaurantCode', RestaurantCode);
@@ -173,13 +183,27 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
                     Context.SetContext('seatingCode', Seating.Code);
                 end;
             end;
+    end;
 
-        if Context.GetBooleanParameter('AskForNumberOfGuests', AskForNumberOfGuests) then;
-        if Context.GetBooleanParameter('RequestCustomerName', RequestCustomerName) then;
-        if Context.GetBooleanParameter('RequestCustomerPhone', RequestCustomerPhone) then;
-        if Context.GetBooleanParameter('RequestCustomerEmail', RequestCustomerEmail) then;
+    /// <summary>
+    /// Runs once the seating is known, so the guest default comes from the seating the pad is created for.
+    /// </summary>
+    local procedure PrepareWaiterPadInfo(Context: Codeunit "NPR POS JSON Helper")
+    var
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        WaiterpadInfoConfig: JsonObject;
+        SeatingCode: Code[20];
+        AskForNumberOfGuests: Boolean;
+        GuestsRequired: Boolean;
+        HideCancel: Boolean;
+        RequestCustomerName: Boolean;
+        RequestCustomerPhone: Boolean;
+        RequestCustomerEmail: Boolean;
+    begin
+        SeatingCode := CopyStr(Context.GetString('seatingCode'), 1, MaxStrLen(SeatingCode));
         if Context.GetBooleanParameter('HideCancel', HideCancel) then;
-        if WaiterPadPOSMgt.GenerateNewWaiterPadConfig(SalePOS, AskForNumberOfGuests, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail, HideCancel, WaiterpadInfoConfig) then begin
+        GetWaiterPadInfoParameters(Context, AskForNumberOfGuests, GuestsRequired, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail);
+        if WaiterPadPOSMgt.GenerateNewWaiterPadConfig(SeatingCode, AskForNumberOfGuests, GuestsRequired, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail, HideCancel, WaiterpadInfoConfig) then begin
             Context.SetContext('requestCustomerInfo', true);
             Context.SetContext('waiterpadInfoConfig', WaiterpadInfoConfig);
         end else
@@ -203,11 +227,25 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
 
     local procedure PartySize(Context: Codeunit "NPR POS JSON Helper"): Integer
     var
-        NumberOfGuests: Integer;
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
     begin
-        if not Evaluate(NumberOfGuests, GetConfigurableOption(Context, 'waiterpadInfo', 'guests')) then
-            NumberOfGuests := 1;
-        exit(NumberOfGuests);
+        exit(WaiterPadPOSMgt.ParseNumberOfGuests(GetConfigurableOption(Context, 'waiterpadInfo', 'guests'), NumberOfGuestsRequired(Context)));
+    end;
+
+    local procedure GetWaiterPadInfoParameters(Context: Codeunit "NPR POS JSON Helper"; var AskForNumberOfGuests: Boolean; var GuestsRequired: Boolean; var RequestCustomerName: Boolean; var RequestCustomerPhone: Boolean; var RequestCustomerEmail: Boolean)
+    begin
+        if Context.GetBooleanParameter('AskForNumberOfGuests', AskForNumberOfGuests) then;
+        if Context.GetBooleanParameter('RequestCustomerName', RequestCustomerName) then;
+        if Context.GetBooleanParameter('RequestCustomerPhone', RequestCustomerPhone) then;
+        if Context.GetBooleanParameter('RequestCustomerEmail', RequestCustomerEmail) then;
+        GuestsRequired := NumberOfGuestsRequired(Context);
+    end;
+
+    local procedure NumberOfGuestsRequired(Context: Codeunit "NPR POS JSON Helper") Required: Boolean
+    begin
+        if not Context.GetBooleanParameter('NumberOfGuestsRequired', Required) then
+            Required := false;
+        Context.SetScopeRoot();
     end;
 
     local procedure GetConfigurableOption(Context: Codeunit "NPR POS JSON Helper"; Scope: Text; "Key": Text): Text
@@ -308,7 +346,7 @@ codeunit 6150665 "NPR POSAction: New Wa. Pad" implements "NPR IPOS Workflow"
     begin
         exit(
         //###NPR_INJECT_FROM_FILE:POSActionNewWaPad.js###
-'let main=async({workflow:e,popup:n,parameters:a,context:i,captions:s})=>{if(await e.respond("addPresetValuesToContext"),!i.seatingCode||!a.UseSeatingFromContext)if(i.seatingCode="",a.FixedSeatingCode)i.seatingCode=a.FixedSeatingCode;else switch(a.InputType+""){case"0":i.seatingCode=await n.input({caption:s.InputTypeLabel}),i.seatingCode&&a.SeatingLookupBy+""=="1"&&await e.respond("seatingInput");break;case"1":i.seatingCode=await n.numpad({caption:s.InputTypeLabel}),i.seatingCode&&a.SeatingLookupBy+""=="1"&&await e.respond("seatingInput");break;case"2":await e.respond("seatingInput");break}i.seatingCode&&(i.confirmString&&(result=await n.confirm({title:s.ConfirmLabel,caption:i.confirmString}),!result)||i.requestCustomerInfo&&(i.waiterpadInfo=await n.configuration(i.waiterpadInfoConfig),i.waiterpadInfo===null)||(i.seatingCode&&await e.respond("newWaiterPad"),i.actionMessage&&n.message({title:s.ActionMessageLabel,caption:i.actionMessage})))};'
+'let main=async({workflow:a,popup:s,parameters:n,context:e,captions:i})=>{if(await a.respond("addPresetValuesToContext"),!e.seatingCode||!n.UseSeatingFromContext)if(e.seatingCode="",n.FixedSeatingCode)e.seatingCode=n.FixedSeatingCode;else switch(n.InputType+""){case"0":e.seatingCode=await s.input({caption:i.InputTypeLabel}),e.seatingCode&&n.SeatingLookupBy+""=="1"&&await a.respond("seatingInput");break;case"1":e.seatingCode=await s.numpad({caption:i.InputTypeLabel}),e.seatingCode&&n.SeatingLookupBy+""=="1"&&await a.respond("seatingInput");break;case"2":await a.respond("seatingInput");break}!e.seatingCode||e.confirmString&&(result=await s.confirm({title:i.ConfirmLabel,caption:e.confirmString}),!result)||(e.waiterPadInfoRequested&&await a.respond("prepareWaiterPadInfo"),!(e.requestCustomerInfo&&(e.waiterpadInfo=await requestWaiterPadInfo(s,e.waiterpadInfoConfig,n.NumberOfGuestsRequired,i.NumberOfGuestsRequired),e.waiterpadInfo===null))&&(e.seatingCode&&await a.respond("newWaiterPad"),e.actionMessage&&s.message({title:i.ActionMessageLabel,caption:e.actionMessage})))};async function requestWaiterPadInfo(a,s,n,e){for(;;){const i=await a.configuration(s);if(!i||!n||Number(i.guests)>0)return i;await a.error(e),s.settings.forEach(d=>{i[d.id]!==void 0&&(d.value=i[d.id])})}}'
         );
     end;
 }

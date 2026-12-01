@@ -30,8 +30,11 @@ let main = async ({ workflow, popup, parameters, context, captions }) => {
     };
 
     //Ask for customer info
+    if (context.waiterPadInfoRequested) {
+        await workflow.respond("prepareWaiterPadInfo");
+    }
     if (context.requestCustomerInfo) {
-        context.waiterpadInfo = await popup.configuration(context.waiterpadInfoConfig);
+        context.waiterpadInfo = await requestWaiterPadInfo(popup, context.waiterpadInfoConfig, parameters.NumberOfGuestsRequired, captions.NumberOfGuestsRequired);
         if (context.waiterpadInfo === null) { return };
     }
 
@@ -44,4 +47,19 @@ let main = async ({ workflow, popup, parameters, context, captions }) => {
     if (context.actionMessage) {
         popup.message({ title: captions.ActionMessageLabel, caption: context.actionMessage });
     };
+}
+
+async function requestWaiterPadInfo(popup, config, guestsRequired, guestsRequiredMessage) {
+    for (;;) {
+        const info = await popup.configuration(config);
+        if (!info || !guestsRequired || Number(info.guests) > 0) {
+            return info;
+        }
+        await popup.error(guestsRequiredMessage);
+        config.settings.forEach((setting) => {
+            if (info[setting.id] !== undefined) {
+                setting.value = info[setting.id];
+            }
+        });
+    }
 }

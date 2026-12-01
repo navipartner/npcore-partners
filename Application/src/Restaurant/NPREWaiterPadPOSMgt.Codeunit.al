@@ -1299,11 +1299,16 @@
         exit(false);
     end;
 
-    procedure GenerateNewWaiterPadConfig(SalePOS: Record "NPR POS Sale"; RequestNumberOfGuests: Boolean; RequestCustomerName: Boolean; RequestCustomerPhone: Boolean; RequestCustomerEmail: Boolean; HideCancel: Boolean; var WaiterpadInfoConfig: JsonObject): Boolean
+    /// <summary>
+    /// Builds the new waiter pad popup. The guest default is resolved for SeatingCode, the seating the pad is created for.
+    /// NumberOfGuestsRequired implies asking for the number of guests.
+    /// </summary>
+    procedure GenerateNewWaiterPadConfig(SeatingCode: Code[20]; RequestNumberOfGuests: Boolean; NumberOfGuestsRequired: Boolean; RequestCustomerName: Boolean; RequestCustomerPhone: Boolean; RequestCustomerEmail: Boolean; HideCancel: Boolean; var WaiterpadInfoConfig: JsonObject): Boolean
     var
         WaiterpadInfoConfigOption: JsonObject;
         WaiterpadInfoConfigOptions: JsonArray;
         DefaultNumberOfGuests: Integer;
+        MinNumberOfGuests: Integer;
         EmailLbl: Label 'Email address';
         NameLbl: Label 'Name';
         NewWaiterpadLbl: Label 'New Waiterpad';
@@ -1312,18 +1317,23 @@
         WelcomeLbl: Label 'Please specify parameters for the new waiter pad';
     begin
         Clear(WaiterpadInfoConfig);
-        if not (RequestNumberOfGuests or RequestCustomerName or RequestCustomerPhone or RequestCustomerEmail) then
+        if not NewWaiterPadInfoRequested(RequestNumberOfGuests, NumberOfGuestsRequired, RequestCustomerName, RequestCustomerPhone, RequestCustomerEmail) then
             exit(false);
+        if NumberOfGuestsRequired then
+            RequestNumberOfGuests := true;
 
         if RequestNumberOfGuests then begin
-            if SalePOS."NPRE Pre-Set Seating Code" <> '' then
-                DefaultNumberOfGuests := GetDefaultNumberOfGuests(SalePOS."NPRE Pre-Set Seating Code");
+            if SeatingCode <> '' then
+                DefaultNumberOfGuests := GetDefaultNumberOfGuests(SeatingCode);
+            // Minimum 1 only for a prefilled count: the POS starts a 0 value at minValue, which would hide a Zero default.
+            if NumberOfGuestsRequired and (DefaultNumberOfGuests > 0) then
+                MinNumberOfGuests := 1;
             Clear(WaiterpadInfoConfigOption);
             WaiterpadInfoConfigOption.Add('type', 'plusminus');
             WaiterpadInfoConfigOption.Add('id', 'guests');
             WaiterpadInfoConfigOption.Add('caption', NumberOfGuestsLbl);
-            WaiterpadInfoConfigOption.Add('minvalue', 0);
-            WaiterpadInfoConfigOption.Add('maxvalue', 1000);
+            WaiterpadInfoConfigOption.Add('minValue', MinNumberOfGuests);
+            WaiterpadInfoConfigOption.Add('maxValue', 1000);
             WaiterpadInfoConfigOption.Add('value', DefaultNumberOfGuests);
             WaiterpadInfoConfigOptions.Add(WaiterpadInfoConfigOption);
         end;
@@ -1353,6 +1363,36 @@
         WaiterpadInfoConfig.Add('hideCancel', HideCancel);
         WaiterpadInfoConfig.Add('settings', WaiterpadInfoConfigOptions);
         exit(true);
+    end;
+
+    /// <summary>
+    /// Whether the new waiter pad popup has anything to ask; GenerateNewWaiterPadConfig builds no popup otherwise.
+    /// </summary>
+    procedure NewWaiterPadInfoRequested(RequestNumberOfGuests: Boolean; NumberOfGuestsRequired: Boolean; RequestCustomerName: Boolean; RequestCustomerPhone: Boolean; RequestCustomerEmail: Boolean): Boolean
+    begin
+        exit(RequestNumberOfGuests or NumberOfGuestsRequired or RequestCustomerName or RequestCustomerPhone or RequestCustomerEmail);
+    end;
+
+    /// <summary>
+    /// Turns the guest count entered in the new waiter pad popup into a party size.
+    /// With the requirement, a missing or non-positive count raises an error; without it, a missing entry gives one guest.
+    /// </summary>
+    procedure ParseNumberOfGuests(GuestsInput: Text; NumberOfGuestsRequired: Boolean) NumberOfGuests: Integer
+    begin
+        if not Evaluate(NumberOfGuests, GuestsInput) then begin
+            if not NumberOfGuestsRequired then
+                exit(1);
+            NumberOfGuests := 0;
+        end;
+        if NumberOfGuestsRequired and (NumberOfGuests < 1) then
+            Error(NumberOfGuestsRequiredMsg());
+    end;
+
+    procedure NumberOfGuestsRequiredMsg(): Text
+    var
+        NumberOfGuestsRequiredLbl: Label 'Enter the number of guests to create a new waiter pad.';
+    begin
+        exit(NumberOfGuestsRequiredLbl);
     end;
 
     procedure GetDefaultNumberOfGuests(SeatingCode: Code[20]): Integer
