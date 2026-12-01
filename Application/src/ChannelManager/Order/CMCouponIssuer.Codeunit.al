@@ -103,31 +103,30 @@ codeunit 6151057 "NPR CMCouponIssuer"
             end;
     end;
 
+    // What the booking sold, whichever wallet holds it. Its wallets also own any loose coupon scanned into them.
     internal procedure CollectCouponSystemIdsForOrder(var Order: Record "NPR CMOrder"; var CouponIds: List of [Guid])
     var
         OrderWallet: Record "NPR CMOrderWallet";
-        Ref: Record "NPR WalletAssetLineReference";
-        AssetLine: Record "NPR WalletAssetLine";
+        TempOwnedAsset: Record "NPR WalletAssetLine" temporary;
+        WalletAgent: Codeunit "NPR AttractionWallet";
     begin
         OrderWallet.SetFilter(OrderId, '=%1', Order.OrderId);
+        OrderWallet.SetFilter(WalletEntryNo, '<>%1', 0);
         OrderWallet.SetLoadFields(WalletEntryNo);
         if (not OrderWallet.FindSet()) then
             exit;
 
         repeat
-            if (OrderWallet.WalletEntryNo <> 0) then begin
-                Ref.SetCurrentKey(WalletEntryNo);
-                Ref.SetFilter(WalletEntryNo, '=%1', OrderWallet.WalletEntryNo);
-                Ref.SetFilter(SupersededBy, '=%1', 0);
-                if (Ref.FindSet()) then
-                    repeat
-                        if (AssetLine.Get(Ref.WalletAssetLineEntryNo)) then
-                            if (AssetLine.Type = AssetLine.Type::Coupon) then
-                                if (not CouponIds.Contains(AssetLine.LineTypeSystemId)) then
-                                    CouponIds.Add(AssetLine.LineTypeSystemId);
-                    until (Ref.Next() = 0);
-            end;
+            WalletAgent.GetOwnedAssetLines(OrderWallet.WalletEntryNo, TempOwnedAsset);
         until (OrderWallet.Next() = 0);
+
+        TempOwnedAsset.SetFilter(Type, '=%1', TempOwnedAsset.Type::COUPON);
+        TempOwnedAsset.SetFilter(DocumentNumber, '=%1', Order.DocumentNo);
+        if (TempOwnedAsset.FindSet()) then
+            repeat
+                if (not CouponIds.Contains(TempOwnedAsset.LineTypeSystemId)) then
+                    CouponIds.Add(TempOwnedAsset.LineTypeSystemId);
+            until (TempOwnedAsset.Next() = 0);
     end;
 
     internal procedure DeleteCoupons(CouponIds: List of [Guid])

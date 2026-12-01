@@ -37,9 +37,10 @@ codeunit 6150904 "NPR POSActionWalletAssetRefund" implements "NPR IPOS Workflow"
 
     local procedure RefundAllAssetsFromWallet(Context: Codeunit "NPR POS JSON Helper"): JsonObject
     var
-        WalletAssets: Query "NPR AttractionWalletAssets";
+        TempHolderAsset: Record "NPR WalletAssetLine" temporary;
         Wallet: Query "NPR FindAttractionWallets";
         WalletFacade: Codeunit "NPR AttractionWalletFacade";
+        WalletAgent: Codeunit "NPR AttractionWallet";
         ReferenceNumber: Text[50];
         WalletRelativeNumber: Integer;
         SaleSystemId: Guid;
@@ -54,18 +55,20 @@ codeunit 6150904 "NPR POSActionWalletAssetRefund" implements "NPR IPOS Workflow"
 
         WalletFacade.FindWalletByReferenceNumber(ReferenceNumber, Wallet);
         if (Wallet.Read()) then begin
-            WalletFacade.GetWalletAssets(Wallet.WalletReferenceNumber, WalletAssets);
+            // Only what the wallet holds can be refunded.
+            WalletAgent.GetHolderAssetLines(Wallet.WalletEntryNo, TempHolderAsset);
             CreateMainSalesLine(Wallet.WalletReferenceNumber, Wallet.WalletEntryNo, Wallet.WalletOriginatesFromItemNo, '', StrSubstNo('%1%2', _RefundPrefix, ReferenceNumber), -1, 0, SaleSystemId, WalletRelativeNumber);
 
-            while (WalletAssets.Read()) do begin
-                if (WalletAssets.AssetType = WalletAssets.AssetType::TICKET) then
-                    if (RefundOneTicket(SaleSystemId, WalletRelativeNumber, WalletAssets.AssetReferenceNumber, WalletAssets.AssetSystemId)) then
-                        RefundCounter += 1;
+            if (TempHolderAsset.FindSet()) then
+                repeat
+                    if (TempHolderAsset.Type = TempHolderAsset.Type::TICKET) then
+                        if (RefundOneTicket(SaleSystemId, WalletRelativeNumber, TempHolderAsset.LineTypeReference, TempHolderAsset.LineTypeSystemId)) then
+                            RefundCounter += 1;
 
-                if (WalletAssets.AssetType = WalletAssets.AssetType::COUPON) then
-                    if (RefundOneCoupon(SaleSystemId, WalletRelativeNumber, WalletAssets.AssetSystemId)) then
-                        RefundCounter += 1;
-            end;
+                    if (TempHolderAsset.Type = TempHolderAsset.Type::COUPON) then
+                        if (RefundOneCoupon(SaleSystemId, WalletRelativeNumber, TempHolderAsset.LineTypeSystemId)) then
+                            RefundCounter += 1;
+                until (TempHolderAsset.Next() = 0);
         end else begin
             exit(RespondFail(_WalletNotFound));
         end;

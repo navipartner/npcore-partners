@@ -30,11 +30,11 @@ page 6185039 "NPR AttractionWalletExtRefs"
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Expires At field.';
                 }
-                field(_WalletReferenceNumber; _WalletReferenceNumber)
+                field(WalletName; _WalletName)
                 {
-                    Caption = 'Wallet Reference Number';
+                    Caption = 'Wallet';
                     ApplicationArea = NPRRetail;
-                    ToolTip = 'Specifies the value of the Wallet Reference Number field.';
+                    ToolTip = 'Specifies the wallet that the external reference belongs to, by name or reference number.';
                 }
             }
         }
@@ -82,15 +82,15 @@ page 6185039 "NPR AttractionWalletExtRefs"
 
     var
         TempWallets: Record "NPR AttractionWallet" temporary;
-        _WalletReferenceNumber: Text;
+        _WalletName: Text;
 
     trigger OnAfterGetRecord()
     begin
-        Clear(_WalletReferenceNumber);
+        Clear(_WalletName);
         if (TempWallets.Get(Rec.WalletEntryNo)) then begin
-            _WalletReferenceNumber := TempWallets.ReferenceNumber;
+            _WalletName := TempWallets.ReferenceNumber;
             if (TempWallets.Description <> '') then
-                _WalletReferenceNumber := TempWallets.Description;
+                _WalletName := TempWallets.Description;
         end
     end;
 

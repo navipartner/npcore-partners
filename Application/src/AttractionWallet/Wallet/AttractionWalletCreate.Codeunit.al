@@ -365,6 +365,12 @@ codeunit 6185076 "NPR AttractionWalletCreate"
     end;
 
     internal procedure GetWalletByReferenceOrExtRef(ReferenceNumberParam: Code[50]; var ExistingWallet: Record "NPR AttractionWallet")
+    begin
+        GetWalletByReferenceOrExtRef(ReferenceNumberParam, ExistingWallet, true);
+    end;
+
+    // Without the validity checks, expired wallets and blocked or expired external references are found too.
+    internal procedure GetWalletByReferenceOrExtRef(ReferenceNumberParam: Code[50]; var ExistingWallet: Record "NPR AttractionWallet"; CheckValidity: Boolean)
     var
         WalletExtRef: Record "NPR AttractionWalletExtRef";
         InvalidReferenceErr: Label 'Invalid reference number %1.';
@@ -375,10 +381,12 @@ codeunit 6185076 "NPR AttractionWalletCreate"
 
         WalletExtRef.SetFilter(ExternalReference, '=%1', ReferenceNumberParam);
         if (WalletExtRef.FindFirst()) then begin
-            if (WalletExtRef.BlockedAt <> 0DT) then
-                Error(NumberIsBlockedErr, ReferenceNumberParam);
-            if ((WalletExtRef.ExpiresAt <= CurrentDateTime()) and (WalletExtRef.ExpiresAt <> 0DT)) then
-                Error(WalletHasExpiredErr, ReferenceNumberParam);
+            if (CheckValidity) then begin
+                if (WalletExtRef.BlockedAt <> 0DT) then
+                    Error(NumberIsBlockedErr, ReferenceNumberParam);
+                if ((WalletExtRef.ExpiresAt <= CurrentDateTime()) and (WalletExtRef.ExpiresAt <> 0DT)) then
+                    Error(WalletHasExpiredErr, ReferenceNumberParam);
+            end;
             ExistingWallet.SetFilter(EntryNo, '=%1', WalletExtRef.WalletEntryNo);
         end else begin
             ExistingWallet.SetCurrentKey(ReferenceNumber);
@@ -388,8 +396,9 @@ codeunit 6185076 "NPR AttractionWalletCreate"
         if (not ExistingWallet.FindFirst()) then
             Error(InvalidReferenceErr, ReferenceNumberParam);
 
-        if ((ExistingWallet.ExpirationDate <= CurrentDateTime()) and (ExistingWallet.ExpirationDate <> 0DT)) then
-            Error(WalletHasExpiredErr, ReferenceNumberParam);
+        if (CheckValidity) then
+            if ((ExistingWallet.ExpirationDate <= CurrentDateTime()) and (ExistingWallet.ExpirationDate <> 0DT)) then
+                Error(WalletHasExpiredErr, ReferenceNumberParam);
 
     end;
 }

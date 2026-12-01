@@ -425,7 +425,7 @@
         Voucher.GetBySystemId(VoucherId);
 
         WalletAssetLine.SetCurrentKey(Type, LineTypeSystemId);
-        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::COUPON);
+        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::VOUCHER);
         WalletAssetLine.SetFilter(LineTypeSystemId, '=%1', Voucher.SystemId);
         if (not WalletAssetLine.FindFirst()) then begin
             WalletAssetLine.Init();
@@ -898,7 +898,7 @@
         LocalTime: Time;
     begin
         Voucher.SetAutoCalcFields(Open);
-        Coupon.SetAutoCalcFields(Open);
+        Coupon.SetAutoCalcFields(Open, "Coupon Issued");
 
         case AssetType of
             AssetType::TICKET:
@@ -916,7 +916,8 @@
 
             AssetType::COUPON:
                 if (Coupon.GetBySystemId(AssetSystemId)) then begin
-                    if (not Coupon.Open) then
+                    // Open is read from the coupon entries, and an unissued coupon has none.
+                    if ((Coupon."Coupon Issued") and (not Coupon.Open)) then
                         exit(true);
 
                     if (Coupon."Ending Date" <> 0DT) then
@@ -1521,12 +1522,11 @@
         TicketManagement: Codeunit "NPR TM Ticket Management";
     begin
         WalletAssets.SetFilter(WalletAssets.WalletEntryNo, '=%1', WalletEntryNo);
+        WalletAssets.SetFilter(SupersededByEntryNo, '=%1', 0);
+        WalletAssets.SetFilter(AssetType, '=%1', WalletAssets.AssetType::TICKET);
         WalletAssets.Open();
-        while (WalletAssets.Read()) do begin
-            if (WalletAssets.AssetType = WalletAssets.AssetType::TICKET) then
-                TicketManagement.IncrementPrintCount(WalletAssets.AssetSystemId);
-
-        end;
+        while (WalletAssets.Read()) do
+            TicketManagement.IncrementPrintCount(WalletAssets.AssetSystemId);
     end;
 
     local procedure PrintWalletWorker(WalletEntryNo: Integer; PrintContext: Enum "NPR WalletPrintType")
@@ -1788,8 +1788,6 @@
         WalletAssetLineReference: Record "NPR WalletAssetLineReference";
     begin
         Clear(ListOfWallets);
-        if (not IsWalletEnabled()) then
-            exit(false);
 
         WalletAssetLine.SetCurrentKey(Type, LineTypeSystemId);
         WalletAssetLine.SetFilter(Type, '=%1', LineType);
@@ -1811,16 +1809,13 @@
         exit(ListOfWallets.Count() > 0);
     end;
 
-    // returns the assets of the requested type that the wallet holds via an active (non-superseded) reference;
-    // does not filter expired/blocked — caller applies validity
-    internal procedure GetAssetsInWallet(LineType: Enum "NPR WalletLineType"; WalletEntryNo: Integer; var ListOfAssetSystemIds: List of [Guid]): Boolean
+    // Validity is not checked; the caller does that.
+    internal procedure GetHolderAssets(LineType: Enum "NPR WalletLineType"; WalletEntryNo: Integer; var ListOfAssetSystemIds: List of [Guid]): Boolean
     var
         WalletAssetLine: Record "NPR WalletAssetLine";
         WalletAssetLineReference: Record "NPR WalletAssetLineReference";
     begin
         Clear(ListOfAssetSystemIds);
-        if (not IsWalletEnabled()) then
-            exit(false);
 
         WalletAssetLine.SetLoadFields(Type, LineTypeSystemId);
 
@@ -1838,6 +1833,251 @@
         end;
 
         exit(ListOfAssetSystemIds.Count() > 0);
+    end;
+
+    // Unlike GetWalletTransactionId, this never creates the wallet's asset header.
+    internal procedure IsAssetOwner(WalletEntryNo: Integer; LineType: Enum "NPR WalletLineType"; AssetSystemId: Guid): Boolean
+    var
+        Wallet: Record "NPR AttractionWallet";
+        WalletAssetHeaderRef: Record "NPR WalletAssetHeaderReference";
+        WalletAssetHeader: Record "NPR WalletAssetHeader";
+        WalletAssetLine: Record "NPR WalletAssetLine";
+    begin
+        if (not Wallet.Get(WalletEntryNo)) then
+            exit(false);
+
+        WalletAssetHeaderRef.SetLoadFields(WalletHeaderEntryNo);
+        WalletAssetHeaderRef.SetCurrentKey(LinkToTableId, LinkToSystemId);
+        WalletAssetHeaderRef.SetFilter(LinkToTableId, '=%1', Database::"NPR AttractionWallet");
+        WalletAssetHeaderRef.SetFilter(LinkToSystemId, '=%1', Wallet.SystemId);
+        if (not WalletAssetHeaderRef.FindFirst()) then
+            exit(false);
+
+        WalletAssetHeader.SetLoadFields(TransactionId);
+        if (not WalletAssetHeader.Get(WalletAssetHeaderRef.WalletHeaderEntryNo)) then
+            exit(false);
+
+        WalletAssetLine.SetCurrentKey(Type, LineTypeSystemId);
+        WalletAssetLine.SetFilter(Type, '=%1', LineType);
+        WalletAssetLine.SetFilter(LineTypeSystemId, '=%1', AssetSystemId);
+        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAssetHeader.TransactionId);
+        exit(not WalletAssetLine.IsEmpty());
+    end;
+    #endregion
+
+    #region Move Assets
+    internal procedure IsWalletExpired(Wallet: Record "NPR AttractionWallet"): Boolean
+    begin
+        exit((Wallet.ExpirationDate <> 0DT) and (Wallet.ExpirationDate < CurrentDateTime()));
+    end;
+
+    // Leaves TempAsset on the first asset that cannot be used.
+    internal procedure AreAssetsAlive(var TempAsset: Record "NPR WalletAssetLine" temporary): Boolean
+    begin
+        TempAsset.Reset();
+        if (TempAsset.FindSet()) then
+            repeat
+                if (IsAssetDead(TempAsset.Type, TempAsset.LineTypeSystemId)) then
+                    exit(false);
+            until (TempAsset.Next() = 0);
+
+        exit(true);
+    end;
+
+    // An asset in no wallet yet is added.
+    internal procedure MoveAssetsToWallet(WalletEntryNo: Integer; var TempAsset: Record "NPR WalletAssetLine" temporary)
+    begin
+        TempAsset.Reset();
+        if (not TempAsset.FindSet()) then
+            exit;
+
+        repeat
+            case TempAsset.Type of
+                TempAsset.Type::TICKET:
+                    AddTicketToWallet(WalletEntryNo, TempAsset.LineTypeSystemId);
+                TempAsset.Type::MEMBERSHIP:
+                    AddMemberCardToWallet(WalletEntryNo, TempAsset.LineTypeSystemId);
+                TempAsset.Type::COUPON:
+                    AddCouponToWallet(WalletEntryNo, TempAsset.LineTypeSystemId, '', '');
+                TempAsset.Type::VOUCHER:
+                    AddVoucherToWallet(WalletEntryNo, TempAsset.LineTypeSystemId, '', '');
+            end;
+        until (TempAsset.Next() = 0);
+    end;
+
+    // Leaves out wallets kept inside the wallet.
+    internal procedure GetHolderAssetLines(WalletEntryNo: Integer; var TempAssetLine: Record "NPR WalletAssetLine" temporary)
+    var
+        WalletAssetLine: Record "NPR WalletAssetLine";
+        WalletAssetLineReference: Record "NPR WalletAssetLineReference";
+    begin
+        WalletAssetLineReference.SetLoadFields(WalletAssetLineEntryNo);
+        WalletAssetLineReference.SetCurrentKey(WalletEntryNo, SupersededBy);
+        WalletAssetLineReference.SetFilter(WalletEntryNo, '=%1', WalletEntryNo);
+        WalletAssetLineReference.SetFilter(SupersededBy, '=%1', 0);
+        if (WalletAssetLineReference.FindSet()) then
+            repeat
+                if (WalletAssetLine.Get(WalletAssetLineReference.WalletAssetLineEntryNo)) then
+                    if (WalletAssetLine.Type <> WalletAssetLine.Type::WALLET) then begin
+                        TempAssetLine := WalletAssetLine;
+                        if (TempAssetLine.Insert()) then;
+                    end;
+            until (WalletAssetLineReference.Next() = 0);
+    end;
+
+    // Includes assets now held by other wallets. Leaves out wallets kept inside the wallet.
+    internal procedure GetOwnedAssetLines(WalletEntryNo: Integer; var TempAssetLine: Record "NPR WalletAssetLine" temporary)
+    var
+        Wallet: Record "NPR AttractionWallet";
+        WalletAssetHeader: Record "NPR WalletAssetHeader";
+        WalletAssetLine: Record "NPR WalletAssetLine";
+        HeaderEntryNo: Integer;
+    begin
+        if (not Wallet.Get(WalletEntryNo)) then
+            exit;
+
+        HeaderEntryNo := FindWalletAssetHeaderEntryNo(Wallet);
+        if (HeaderEntryNo = 0) then
+            exit;
+
+        WalletAssetHeader.SetLoadFields(TransactionId);
+        if (not WalletAssetHeader.Get(HeaderEntryNo)) then
+            exit;
+
+        if (IsNullGuid(WalletAssetHeader.TransactionId)) then
+            exit;
+
+        WalletAssetLine.SetCurrentKey(TransactionId, Type);
+        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAssetHeader.TransactionId);
+        WalletAssetLine.SetFilter(Type, '<>%1', WalletAssetLine.Type::WALLET);
+        if (WalletAssetLine.FindSet()) then
+            repeat
+                TempAssetLine := WalletAssetLine;
+                if (TempAssetLine.Insert()) then;
+            until (WalletAssetLine.Next() = 0);
+    end;
+
+    // Removes the assets from every wallet that has held them.
+    internal procedure DeleteAssetLines(var TempAssetLine: Record "NPR WalletAssetLine" temporary)
+    var
+        WalletAssetLine: Record "NPR WalletAssetLine";
+        WalletAssetLineReference: Record "NPR WalletAssetLineReference";
+    begin
+        TempAssetLine.Reset();
+        if (not TempAssetLine.FindSet()) then
+            exit;
+
+        repeat
+            if (TempAssetLine.EntryNo <> 0) then begin
+                WalletAssetLineReference.SetCurrentKey(WalletAssetLineEntryNo, SupersededBy);
+                WalletAssetLineReference.SetFilter(WalletAssetLineEntryNo, '=%1', TempAssetLine.EntryNo);
+                WalletAssetLineReference.DeleteAll();
+
+                if (WalletAssetLine.Get(TempAssetLine.EntryNo)) then
+                    WalletAssetLine.Delete();
+            end;
+        until (TempAssetLine.Next() = 0);
+    end;
+
+    internal procedure OpenMoveAssetsFromError(WalletError: ErrorInfo)
+    var
+        Wallet: Record "NPR AttractionWallet";
+        MoveWalletAssets: Page "NPR WalletAssetMove";
+    begin
+        if (IsNullGuid(WalletError.SystemId)) then
+            exit;
+
+        if (not Wallet.GetBySystemId(WalletError.SystemId)) then
+            exit;
+
+        MoveWalletAssets.SetWallet1(Wallet.EntryNo);
+        MoveWalletAssets.Run();
+    end;
+
+    internal procedure FindAsset(AssetType: Enum "NPR WalletLineType"; IdOrReference: Text; var AssetSystemId: Guid): Boolean
+    var
+        Ticket: Record "NPR TM Ticket";
+        MemberCard: Record "NPR MM Member Card";
+        Coupon: Record "NPR NpDc Coupon";
+        Voucher: Record "NPR NpRv Voucher";
+        IsId: Boolean;
+    begin
+        IsId := Evaluate(AssetSystemId, IdOrReference);
+        case AssetType of
+            AssetType::TICKET:
+                begin
+                    Ticket.SetLoadFields(SystemId);
+                    if (IsId) then
+                        exit(Ticket.GetBySystemId(AssetSystemId));
+
+                    Ticket.SetCurrentKey("External Ticket No.");
+                    Ticket.SetFilter("External Ticket No.", '=%1', CopyStr(IdOrReference, 1, MaxStrLen(Ticket."External Ticket No.")));
+                    if (not Ticket.FindFirst()) then
+                        exit(false);
+                    AssetSystemId := Ticket.SystemId;
+                end;
+            AssetType::MEMBERSHIP:
+                begin
+                    MemberCard.SetLoadFields(SystemId);
+                    if (IsId) then
+                        exit(MemberCard.GetBySystemId(AssetSystemId));
+
+                    // Blocked cards can share their number with the active card.
+                    MemberCard.SetCurrentKey("External Card No.");
+                    MemberCard.SetFilter("External Card No.", '=%1', CopyStr(IdOrReference, 1, MaxStrLen(MemberCard."External Card No.")));
+                    MemberCard.SetFilter(Blocked, '=%1', false);
+                    if (not MemberCard.FindFirst()) then begin
+                        MemberCard.SetRange(Blocked);
+                        if (not MemberCard.FindFirst()) then
+                            exit(false);
+                    end;
+                    AssetSystemId := MemberCard.SystemId;
+                end;
+            AssetType::COUPON:
+                begin
+                    Coupon.SetLoadFields(SystemId);
+                    if (IsId) then
+                        exit(Coupon.GetBySystemId(AssetSystemId));
+
+                    Coupon.SetCurrentKey("Reference No.");
+                    Coupon.SetFilter("Reference No.", '=%1', CopyStr(IdOrReference, 1, MaxStrLen(Coupon."Reference No.")));
+                    if (not Coupon.FindFirst()) then
+                        exit(false);
+                    AssetSystemId := Coupon.SystemId;
+                end;
+            AssetType::VOUCHER:
+                begin
+                    Voucher.SetLoadFields(SystemId);
+                    if (IsId) then
+                        exit(Voucher.GetBySystemId(AssetSystemId));
+
+                    Voucher.SetCurrentKey("Reference No.");
+                    Voucher.SetFilter("Reference No.", '=%1', CopyStr(IdOrReference, 1, MaxStrLen(Voucher."Reference No.")));
+                    if (not Voucher.FindFirst()) then
+                        exit(false);
+                    AssetSystemId := Voucher.SystemId;
+                end;
+        end;
+
+        exit(true);
+    end;
+
+    internal procedure FindAssetByReference(Reference: Text; var AssetType: Enum "NPR WalletLineType"; var AssetSystemId: Guid): Boolean
+    begin
+        AssetType := AssetType::TICKET;
+        if (FindAsset(AssetType, Reference, AssetSystemId)) then
+            exit(true);
+
+        AssetType := AssetType::MEMBERSHIP;
+        if (FindAsset(AssetType, Reference, AssetSystemId)) then
+            exit(true);
+
+        AssetType := AssetType::COUPON;
+        if (FindAsset(AssetType, Reference, AssetSystemId)) then
+            exit(true);
+
+        AssetType := AssetType::VOUCHER;
+        exit(FindAsset(AssetType, Reference, AssetSystemId));
     end;
     #endregion
 
@@ -1933,7 +2173,7 @@
         ClearedTickets: List of [Code[20]];
         ClearedTicketNo: Code[20];
     begin
-        if (not GetAssetsInWallet(Enum::"NPR WalletLineType"::TICKET, WalletEntryNo, TicketSystemIds)) then
+        if (not GetHolderAssets(Enum::"NPR WalletLineType"::TICKET, WalletEntryNo, TicketSystemIds)) then
             exit;
 
         foreach TicketSystemId in TicketSystemIds do

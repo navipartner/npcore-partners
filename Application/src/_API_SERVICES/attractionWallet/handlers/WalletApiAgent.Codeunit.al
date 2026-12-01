@@ -5,6 +5,9 @@ codeunit 6248331 "NPR WalletApiAgent"
 
     var
         _InvalidWalletId: Label 'Invalid wallet id', Locked = true;
+        _WalletExpired: Label 'The wallet has expired', Locked = true;
+        _AssetNotFound: Label 'The %1 %2 was not found', Locked = true;
+        _AssetNotUsable: Label 'The %1 %2 cannot be used', Locked = true;
 
 
     #region API functions
@@ -105,30 +108,21 @@ codeunit 6248331 "NPR WalletApiAgent"
     internal procedure AddAssets(Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
     var
         Wallet: Record "NPR AttractionWallet";
-        Body: JsonObject;
-        JToken: JsonToken;
+        TempAsset: Record "NPR WalletAssetLine" temporary;
+        WalletManager: Codeunit "NPR AttractionWallet";
+        ErrorText: Text;
     begin
 
         if (not GetWalletById(Request, 2, Wallet)) then
             exit(Response.RespondBadRequest(_InvalidWalletId));
 
-        Body := Request.BodyJson().AsObject();
+        if (WalletManager.IsWalletExpired(Wallet)) then
+            exit(Response.RespondBadRequest(_WalletExpired));
 
-        if (Body.Get('tickets', JToken)) then
-            if (JToken.IsArray()) then
-                StoreTickets(Wallet, JToken.AsArray());
+        if (not CollectAssets(Request.BodyJson().AsObject(), TempAsset, ErrorText)) then
+            exit(Response.RespondBadRequest(ErrorText));
 
-        if (Body.Get('memberCards', JToken)) then
-            if (JToken.IsArray()) then
-                StoreMemberCards(Wallet, JToken.AsArray());
-
-        if (Body.Get('coupons', JToken)) then
-            if (JToken.IsArray()) then
-                StoreCoupons(Wallet, JToken.AsArray());
-
-        if (Body.Get('vouchers', JToken)) then
-            if (JToken.IsArray()) then
-                StoreVouchers(Wallet, JToken.AsArray());
+        WalletManager.MoveAssetsToWallet(Wallet.EntryNo, TempAsset);
 
         exit(GetWalletAssetsResponse(Wallet, false));
     end;
@@ -136,16 +130,22 @@ codeunit 6248331 "NPR WalletApiAgent"
     internal procedure CreateWallet(Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
     var
         Wallet: Record "NPR AttractionWallet";
+        TempAsset: Record "NPR WalletAssetLine" temporary;
+        WalletManager: Codeunit "NPR AttractionWallet";
         WalletReferenceNumber: Text[50];
         WalletName: Text[100];
         OriginatesFromItemNo: Code[20];
         Body: JsonObject;
         JToken: JsonToken;
         AttractionWallet: Codeunit "NPR AttractionWalletFacade";
+        ErrorText: Text;
     begin
         Wallet.Init();
 
         Body := Request.BodyJson().AsObject();
+        if (not CollectAssets(Body, TempAsset, ErrorText)) then
+            exit(Response.RespondBadRequest(ErrorText));
+
         if (Body.Get('name', JToken)) then
             WalletName := CopyStr(JToken.AsValue().AsText(), 1, MaxStrLen(WalletName));
 
@@ -154,21 +154,7 @@ codeunit 6248331 "NPR WalletApiAgent"
 
         Wallet.Get(AttractionWallet.CreateWallet(OriginatesFromItemNo, WalletName, WalletReferenceNumber));
 
-        if (Body.Get('tickets', JToken)) then
-            if (JToken.IsArray()) then
-                StoreTickets(Wallet, JToken.AsArray());
-
-        if (Body.Get('memberCards', JToken)) then
-            if (JToken.IsArray()) then
-                StoreMemberCards(Wallet, JToken.AsArray());
-
-        if (Body.Get('coupons', JToken)) then
-            if (JToken.IsArray()) then
-                StoreCoupons(Wallet, JToken.AsArray());
-
-        if (Body.Get('vouchers', JToken)) then
-            if (JToken.IsArray()) then
-                StoreVouchers(Wallet, JToken.AsArray());
+        WalletManager.MoveAssetsToWallet(Wallet.EntryNo, TempAsset);
 
         if (Body.Get('externalReferenceNumbers', JToken)) then
             if (JToken.IsArray()) then
@@ -411,117 +397,61 @@ codeunit 6248331 "NPR WalletApiAgent"
 
 
 
-    local procedure StoreTickets(Wallet: Record "NPR AttractionWallet"; Tickets: JsonArray)
+    // All or nothing: every asset must exist and be usable before any is moved.
+    local procedure CollectAssets(Body: JsonObject; var TempAsset: Record "NPR WalletAssetLine" temporary; var ErrorText: Text): Boolean
     var
-        Ticket, Ticket2 : Record "NPR TM Ticket";
-        TicketToken: JsonToken;
-        TicketId: Guid;
-        AttractionWallet: Codeunit "NPR AttractionWalletFacade";
-        TicketIds: List of [Guid];
+        WalletManager: Codeunit "NPR AttractionWallet";
     begin
+        if (not CollectAssets(Body, 'tickets', Enum::"NPR WalletLineType"::TICKET, TempAsset, ErrorText)) then
+            exit(false);
+        if (not CollectAssets(Body, 'memberCards', Enum::"NPR WalletLineType"::MEMBERSHIP, TempAsset, ErrorText)) then
+            exit(false);
+        if (not CollectAssets(Body, 'coupons', Enum::"NPR WalletLineType"::COUPON, TempAsset, ErrorText)) then
+            exit(false);
+        if (not CollectAssets(Body, 'vouchers', Enum::"NPR WalletLineType"::VOUCHER, TempAsset, ErrorText)) then
+            exit(false);
 
-        Ticket.SetLoadFields(SystemId);
-        Ticket2.SetLoadFields("External Ticket No.", SystemId);
-        Ticket2.SetCurrentKey("External Ticket No.");
+        if (not WalletManager.AreAssetsAlive(TempAsset)) then begin
+            ErrorText := StrSubstNo(_AssetNotUsable, GetAssetTypeName(TempAsset.Type), TempAsset.LineTypeReference);
+            exit(false);
+        end;
 
-        foreach TicketToken in Tickets do
-            if (TicketToken.IsValue()) then begin
-                if (Evaluate(TicketId, TicketToken.AsValue().AsText())) then begin
-                    Ticket.GetBySystemId(TicketId);
-                    TicketIds.Add(TicketId);
-                end else begin
-                    Ticket2.SetFilter("External Ticket No.", '=%1', CopyStr(TicketToken.AsValue().AsText(), 1, MaxStrLen(Ticket2."External Ticket No.")));
-                    if (Ticket2.FindFirst()) then
-                        TicketIds.Add(Ticket2.SystemId);
-                end;
-            end;
-
-        AttractionWallet.AddTicketsToWallet(Wallet.EntryNo, TicketIds);
-
+        exit(true);
     end;
 
-    local procedure StoreMemberCards(Wallet: Record "NPR AttractionWallet"; MemberCards: JsonArray)
+    local procedure CollectAssets(Body: JsonObject; PropertyName: Text; AssetType: Enum "NPR WalletLineType"; var TempAsset: Record "NPR WalletAssetLine" temporary; var ErrorText: Text): Boolean
     var
-        MemberCard, MemberCard2 : Record "NPR MM Member Card";
-        MemberCardToken: JsonToken;
-        MemberCardId: Guid;
-        AttractionWallet: Codeunit "NPR AttractionWalletFacade";
-        MemberCardIds: List of [Guid];
+        WalletManager: Codeunit "NPR AttractionWallet";
+        Assets: JsonToken;
+        Asset: JsonToken;
+        AssetSystemId: Guid;
     begin
+        if (not Body.Get(PropertyName, Assets)) then
+            exit(true);
+        if (not Assets.IsArray()) then
+            exit(true);
 
-        MemberCard.SetLoadFields(SystemId);
-        MemberCard2.SetLoadFields("External Card No.", SystemId);
-        MemberCard2.SetCurrentKey("External Card No.");
-
-        foreach MemberCardToken in MemberCards do
-            if (MemberCardToken.IsValue()) then begin
-                if (Evaluate(MemberCardId, MemberCardToken.AsValue().AsText())) then begin
-                    MemberCard.GetBySystemId(MemberCardId);
-                    MemberCardIds.Add(MemberCardId);
-                end else begin
-                    MemberCard2.SetFilter("External Card No.", '=%1', CopyStr(MemberCardToken.AsValue().AsText(), 1, MaxStrLen(MemberCard2."External Card No.")));
-                    if (MemberCard2.FindFirst()) then
-                        MemberCardIds.Add(MemberCard2.SystemId);
+        foreach Asset in Assets.AsArray() do
+            if (Asset.IsValue()) then begin
+                if (not WalletManager.FindAsset(AssetType, Asset.AsValue().AsText(), AssetSystemId)) then begin
+                    ErrorText := StrSubstNo(_AssetNotFound, GetAssetTypeName(AssetType), Asset.AsValue().AsText());
+                    exit(false);
                 end;
+
+                TempAsset.Init();
+                TempAsset.EntryNo := TempAsset.Count() + 1;
+                TempAsset.Type := AssetType;
+                TempAsset.LineTypeSystemId := AssetSystemId;
+                TempAsset.LineTypeReference := CopyStr(Asset.AsValue().AsText(), 1, MaxStrLen(TempAsset.LineTypeReference));
+                TempAsset.Insert();
             end;
 
-        AttractionWallet.AddMemberCardsToWallet(Wallet.EntryNo, MemberCardIds);
+        exit(true);
     end;
 
-    local procedure StoreCoupons(Wallet: Record "NPR AttractionWallet"; Coupons: JsonArray)
-    var
-        Coupon, Coupon2 : Record "NPR NpDc Coupon";
-        CouponToken: JsonToken;
-        CouponId: Guid;
-        AttractionWallet: Codeunit "NPR AttractionWalletFacade";
-        CouponIds: List of [Guid];
+    local procedure GetAssetTypeName(AssetType: Enum "NPR WalletLineType"): Text
     begin
-
-        Coupon.SetLoadFields(SystemId);
-        Coupon2.SetLoadFields("Reference No.", SystemId);
-        Coupon2.SetCurrentKey("Reference No.");
-
-        foreach CouponToken in Coupons do
-            if (CouponToken.IsValue()) then begin
-                if (Evaluate(CouponId, CouponToken.AsValue().AsText())) then begin
-                    Coupon.GetBySystemId(CouponId);
-                    CouponIds.Add(CouponId);
-                end else begin
-                    Coupon2.SetFilter("Reference No.", '=%1', CopyStr(CouponToken.AsValue().AsText(), 1, MaxStrLen(Coupon2."Reference No.")));
-                    if (Coupon2.FindFirst()) then
-                        CouponIds.Add(Coupon2.SystemId);
-                end;
-            end;
-
-        AttractionWallet.AddCouponsToWallets(Wallet.EntryNo, CouponIds, '', '');
-    end;
-
-    local procedure StoreVouchers(Wallet: Record "NPR AttractionWallet"; Vouchers: JsonArray)
-    var
-        Voucher, Voucher2 : Record "NPR NpRv Voucher";
-        VoucherToken: JsonToken;
-        VoucherId: Guid;
-        AttractionWallet: Codeunit "NPR AttractionWalletFacade";
-        VoucherIds: List of [Guid];
-    begin
-
-        Voucher.SetLoadFields("Reference No.", SystemId);
-        Voucher2.SetLoadFields("Reference No.", SystemId);
-        Voucher2.SetCurrentKey("Reference No.");
-
-        foreach VoucherToken in Vouchers do
-            if (VoucherToken.IsValue()) then begin
-                if (Evaluate(VoucherId, VoucherToken.AsValue().AsText())) then begin
-                    Voucher.GetBySystemId(VoucherId);
-                    VoucherIds.Add(VoucherId);
-                end else begin
-                    Voucher2.SetFilter("Reference No.", '=%1', CopyStr(VoucherToken.AsValue().AsText(), 1, MaxStrLen(Voucher2."Reference No.")));
-                    if (Voucher2.FindFirst()) then
-                        VoucherIds.Add(Voucher2.SystemId);
-                end;
-            end;
-
-        AttractionWallet.AddVouchersToWallets(Wallet.EntryNo, VoucherIds, '', '');
+        exit(AssetType.Names.Get(AssetType.Ordinals.IndexOf(AssetType.AsInteger())).ToLower());
     end;
 
 

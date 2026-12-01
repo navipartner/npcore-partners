@@ -19,6 +19,7 @@ page 6184847 "NPR AttractionWalletAssets"
                 {
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Asset Type field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
 
@@ -27,6 +28,7 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Description';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Description field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
 
@@ -35,6 +37,7 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Asset Reference Number';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Asset Reference field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
 
@@ -43,6 +46,7 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Blocked';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Blocked field for the asset in question.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
 
@@ -51,6 +55,7 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Document Number';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Document Number field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
 
@@ -59,14 +64,16 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Bundle Ref. No.';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Bundle Reference Number field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
                 field(Holder; _WalletHolder)
                 {
                     Editable = true;
-                    Caption = 'Wallet Reference Number';
+                    Caption = 'Held By';
                     ApplicationArea = NPRRetail;
-                    ToolTip = 'Specifies the value of the Holder field.';
+                    ToolTip = 'Specifies the wallet that holds the asset, by name or reference number.';
+                    StyleExpr = _RowStyle;
                     trigger OnValidate()
                     var
                         AssetLineRefNew: Record "NPR WalletAssetLineReference";
@@ -106,6 +113,7 @@ page 6184847 "NPR AttractionWalletAssets"
                     Caption = 'Located Via';
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Transfer Controlled By field.';
+                    StyleExpr = _RowStyle;
                     Editable = false;
                 }
             }
@@ -234,6 +242,11 @@ page 6184847 "NPR AttractionWalletAssets"
                 end;
 
         end;
+
+        // Owned by a wallet on this page, but not held by any of them.
+        _RowStyle := Format(PageStyle::Standard);
+        if (Rec.TransferControlledBy = Rec.TransferControlledBy::Owner) then
+            _RowStyle := Format(PageStyle::AttentionAccent);
     end;
 
     internal procedure ShowSelectedAssets(var Wallets: Record "NPR AttractionWallet" temporary)
@@ -335,6 +348,7 @@ page 6184847 "NPR AttractionWalletAssets"
         _WalletHolder: Text;
         _AssetBlocked: Boolean;
         _BundleReferenceNumber: Text[50];
+        _RowStyle: Text;
 
 
 

@@ -839,6 +839,149 @@ codeunit 85248 "NPR CM Lifecycle Test"
         Assert.AreEqual(Order.Status::WIP, Order.Status, 'Status after reopening');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TourBooking_Cancel_RemovesTicketMovedToAnotherWallet()
+    var
+        TicketLibrary: Codeunit "NPR Library - Ticket Module";
+        CMLibrary: Codeunit "NPR Library Channel Manager";
+        TourBookingMgt: Codeunit "NPR CMTourBookingMgt";
+        WalletFacade: Codeunit "NPR AttractionWalletFacade";
+        Assert: Codeunit Assert;
+        Order: Record "NPR CMOrder";
+        OrderLine: Record "NPR CMOrderLine";
+        Ticket: Record "NPR TM Ticket";
+        PartnerId: Guid;
+        ItemNo: Code[20];
+        OtherWalletEntryNo: Integer;
+        OtherWalletReference: Text[50];
+    begin
+        // [SCENARIO] Cancelling a booking removes its tickets wherever they were moved to.
+
+        ItemNo := TicketLibrary.CreateScenario_SmokeTest();
+        CMLibrary.InitWalletSetup();
+        PartnerId := CMLibrary.CreateTourBookingPartner("NPR CMDistribution"::None, '', '');
+
+        // [GIVEN] An issued booking whose ticket was moved to a wallet outside the booking
+        CMLibrary.CreateTourBooking(PartnerId, "NPR CMPaymentOption"::PayAtPickup, Order);
+        CMLibrary.AddTourBookingLine(Order, 10000, ItemNo, 1, Today(), Time(), OrderLine);
+        IssueTourBooking(Order);
+        GetBookingTicket(Order, Ticket);
+        OtherWalletEntryNo := WalletFacade.CreateWallet('Other Wallet', OtherWalletReference);
+        MoveTicket(Ticket.SystemId, OtherWalletEntryNo);
+        Assert.IsTrue(WalletHoldsTicket(OtherWalletEntryNo, Ticket.SystemId), 'The other wallet holds the moved ticket');
+
+        // [WHEN] Cancelled
+        TourBookingMgt.CancelOrder(Order);
+
+        // [THEN] The other wallet no longer holds it
+        Assert.IsFalse(WalletHoldsTicket(OtherWalletEntryNo, Ticket.SystemId), 'The other wallet still holds the cancelled booking''s ticket');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TourBooking_Cancel_RefusedWhileWalletHoldsTicketFromAnotherBooking()
+    var
+        TicketLibrary: Codeunit "NPR Library - Ticket Module";
+        CMLibrary: Codeunit "NPR Library Channel Manager";
+        TourBookingMgt: Codeunit "NPR CMTourBookingMgt";
+        Assert: Codeunit Assert;
+        Order: Record "NPR CMOrder";
+        OtherOrder: Record "NPR CMOrder";
+        OrderLine: Record "NPR CMOrderLine";
+        OtherTicket: Record "NPR TM Ticket";
+        PartnerId: Guid;
+        ItemNo: Code[20];
+        OtherWalletEntryNo: Integer;
+    begin
+        // [SCENARIO] A booking can't be cancelled while its wallet holds a ticket from another sale. Once the ticket
+        // is moved out, the cancel goes through and the other sale's ticket survives it.
+
+        ItemNo := TicketLibrary.CreateScenario_SmokeTest();
+        CMLibrary.InitWalletSetup();
+        PartnerId := CMLibrary.CreateTourBookingPartner("NPR CMDistribution"::None, '', '');
+
+        // [GIVEN] Two issued bookings, with the second booking's ticket moved into the first booking's wallet
+        CMLibrary.CreateTourBooking(PartnerId, "NPR CMPaymentOption"::PayAtPickup, Order);
+        CMLibrary.AddTourBookingLine(Order, 10000, ItemNo, 1, Today(), Time(), OrderLine);
+        IssueTourBooking(Order);
+
+        CMLibrary.CreateTourBooking(PartnerId, "NPR CMPaymentOption"::PayAtPickup, OtherOrder);
+        CMLibrary.AddTourBookingLine(OtherOrder, 10000, ItemNo, 1, Today(), Time(), OrderLine);
+        IssueTourBooking(OtherOrder);
+        GetBookingTicket(OtherOrder, OtherTicket);
+        OtherWalletEntryNo := GetBookingWalletEntryNo(OtherOrder);
+
+        MoveTicket(OtherTicket.SystemId, GetBookingWalletEntryNo(Order));
+        Commit();
+
+        // [WHEN] The first booking is cancelled
+        // [THEN] The cancel is refused
+        asserterror TourBookingMgt.CancelOrder(Order);
+        Assert.ExpectedError('did not come from booking');
+
+        // [WHEN] The other booking's ticket is moved back, and the first booking is cancelled again
+        Order.Get(Order.OrderId);
+        MoveTicket(OtherTicket.SystemId, OtherWalletEntryNo);
+        TourBookingMgt.CancelOrder(Order);
+
+        // [THEN] Cancelled, and the other booking's ticket is still held by its own wallet
+        Order.Get(Order.OrderId);
+        Assert.AreEqual(Order.Status::Cancelled, Order.Status, 'Status after the cancel');
+        Assert.IsTrue(OtherTicket.Find(), 'The other booking''s ticket survives the cancel');
+        Assert.IsTrue(WalletHoldsTicket(OtherWalletEntryNo, OtherTicket.SystemId), 'The other booking''s wallet holds its ticket');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TourBooking_Cancel_RefusedWhileWalletHoldsLooseTicket()
+    var
+        TicketLibrary: Codeunit "NPR Library - Ticket Module";
+        CMLibrary: Codeunit "NPR Library Channel Manager";
+        TourBookingMgt: Codeunit "NPR CMTourBookingMgt";
+        WalletFacade: Codeunit "NPR AttractionWalletFacade";
+        Assert: Codeunit Assert;
+        Order: Record "NPR CMOrder";
+        OrderLine: Record "NPR CMOrderLine";
+        LooseTicket: Record "NPR TM Ticket";
+        PartnerId: Guid;
+        ItemNo: Code[20];
+        OtherWalletEntryNo: Integer;
+        OtherWalletReference: Text[50];
+    begin
+        // [SCENARIO] A ticket sold in no wallet and then scanned into a draft booking's wallet is not the booking's.
+        // The cancel is refused until the ticket is moved out, and the ticket survives the cancel.
+
+        ItemNo := TicketLibrary.CreateScenario_SmokeTest();
+        CMLibrary.InitWalletSetup();
+        PartnerId := CMLibrary.CreateTourBookingPartner("NPR CMDistribution"::None, '', '');
+
+        // [GIVEN] A draft booking whose wallet holds a ticket sold outside any wallet
+        CMLibrary.CreateTourBooking(PartnerId, "NPR CMPaymentOption"::PayAtPickup, Order);
+        CMLibrary.AddTourBookingLine(Order, 10000, ItemNo, 1, Today(), Time(), OrderLine);
+        IssueTourBooking(Order);
+        LooseTicket := TicketLibrary.CreateTicketIssuedToday(false);
+        MoveTicket(LooseTicket.SystemId, GetBookingWalletEntryNo(Order));
+        Commit();
+
+        // [WHEN] The booking is cancelled
+        // [THEN] The cancel is refused
+        asserterror TourBookingMgt.CancelOrder(Order);
+        Assert.ExpectedError('did not come from booking');
+
+        // [WHEN] The ticket is moved to another wallet, and the booking is cancelled again
+        Order.Get(Order.OrderId);
+        OtherWalletEntryNo := WalletFacade.CreateWallet('Other Wallet', OtherWalletReference);
+        MoveTicket(LooseTicket.SystemId, OtherWalletEntryNo);
+        TourBookingMgt.CancelOrder(Order);
+
+        // [THEN] Cancelled, and the ticket is still held by the other wallet
+        Order.Get(Order.OrderId);
+        Assert.AreEqual(Order.Status::Cancelled, Order.Status, 'Status after the cancel');
+        Assert.IsTrue(LooseTicket.Find(), 'The loose ticket survives the cancel');
+        Assert.IsTrue(WalletHoldsTicket(OtherWalletEntryNo, LooseTicket.SystemId), 'The other wallet holds the loose ticket');
+    end;
+
     [ModalPageHandler]
     procedure PickupReviewHandler(var PickupReview: Page "NPR CMTourBookingPickupReview"; var Response: Action)
     begin
@@ -911,12 +1054,51 @@ codeunit 85248 "NPR CM Lifecycle Test"
     local procedure GetBookingReservation(var Order: Record "NPR CMOrder"; var Reservation: Record "NPR TM Ticket Reservation Req.")
     var
         Ticket: Record "NPR TM Ticket";
+    begin
+        GetBookingTicket(Order, Ticket);
+        Reservation.Get(Ticket."Ticket Reservation Entry No.");
+    end;
+
+    local procedure GetBookingTicket(var Order: Record "NPR CMOrder"; var Ticket: Record "NPR TM Ticket")
+    var
         Assert: Codeunit Assert;
     begin
         Ticket.SetCurrentKey("Sales Header Type", "Sales Header No.");
         Ticket.SetFilter("Sales Header No.", '=%1', Order.DocumentNo);
         Assert.IsTrue(Ticket.FindLast(), 'Ticket issued for the booking');
-        Reservation.Get(Ticket."Ticket Reservation Entry No.");
+    end;
+
+    local procedure GetBookingWalletEntryNo(var Order: Record "NPR CMOrder"): Integer
+    var
+        OrderWallet: Record "NPR CMOrderWallet";
+        Assert: Codeunit Assert;
+    begin
+        OrderWallet.SetFilter(OrderId, '=%1', Order.OrderId);
+        OrderWallet.SetFilter(WalletEntryNo, '<>%1', 0);
+        Assert.IsTrue(OrderWallet.FindFirst(), 'Wallet issued for the booking');
+        exit(OrderWallet.WalletEntryNo);
+    end;
+
+    // The way the move page moves a scanned ticket.
+    local procedure MoveTicket(TicketSystemId: Guid; ToWalletEntryNo: Integer)
+    var
+        TempAsset: Record "NPR WalletAssetLine" temporary;
+        WalletAgent: Codeunit "NPR AttractionWallet";
+    begin
+        TempAsset.EntryNo := 1;
+        TempAsset.Type := TempAsset.Type::TICKET;
+        TempAsset.LineTypeSystemId := TicketSystemId;
+        TempAsset.Insert();
+        WalletAgent.MoveAssetsToWallet(ToWalletEntryNo, TempAsset);
+    end;
+
+    local procedure WalletHoldsTicket(WalletEntryNo: Integer; TicketSystemId: Guid): Boolean
+    var
+        WalletAgent: Codeunit "NPR AttractionWallet";
+        HolderTicketIds: List of [Guid];
+    begin
+        WalletAgent.GetHolderAssets(Enum::"NPR WalletLineType"::TICKET, WalletEntryNo, HolderTicketIds);
+        exit(HolderTicketIds.Contains(TicketSystemId));
     end;
 
     local procedure CountNotifications(var Order: Record "NPR CMOrder"; NotificationType: Enum "NPR Dig. Notif. Type"): Integer

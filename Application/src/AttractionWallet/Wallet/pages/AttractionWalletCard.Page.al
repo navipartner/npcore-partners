@@ -155,6 +155,25 @@ page 6185090 "NPR AttractionWalletCard"
                     CurrPage.Update(false);
                 end;
             }
+            action(MoveAssets)
+            {
+                ApplicationArea = NPRRetail;
+                Caption = 'Move Assets';
+                ToolTip = 'Moves assets between this wallet and another wallet. A move changes the holder, not the owner.';
+                Image = TransferOrder;
+                Promoted = true;
+                PromotedCategory = Process;
+                PromotedOnly = true;
+
+                trigger OnAction()
+                var
+                    MoveWalletAssets: Page "NPR WalletAssetMove";
+                begin
+                    MoveWalletAssets.SetWallet2(Rec.EntryNo);
+                    MoveWalletAssets.RunModal();
+                    CurrPage.Update(false);
+                end;
+            }
         }
     }
     var

@@ -144,6 +144,26 @@ page 6185089 "NPR AttractionWallets"
                     WalletMgr.PrintWallet(Rec.EntryNo, Enum::"NPR WalletPrintType"::WALLET);
                 end;
             }
+            action(MoveAssets)
+            {
+                ApplicationArea = NPRRetail;
+                Caption = 'Move Assets';
+                ToolTip = 'Moves assets between the selected wallet and another wallet. A move changes the holder, not the owner.';
+                Image = TransferOrder;
+                Promoted = true;
+                PromotedCategory = Process;
+                PromotedOnly = true;
+                Scope = Repeater;
+
+                trigger OnAction()
+                var
+                    MoveWalletAssets: Page "NPR WalletAssetMove";
+                begin
+                    MoveWalletAssets.SetWallet2(Rec.EntryNo);
+                    MoveWalletAssets.RunModal();
+                    CurrPage.Update(false);
+                end;
+            }
             Action(ViewOnlineManifest)
             {
                 ToolTip = 'Display the content online.';

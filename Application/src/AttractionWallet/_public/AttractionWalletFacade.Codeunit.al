@@ -299,7 +299,7 @@
     var
         WalletManagement: Codeunit "NPR AttractionWallet";
     begin
-        exit(WalletManagement.GetAssetsInWallet("NPR WalletLineType"::TICKET, WalletEntryNo, ListOfTickets));
+        exit(WalletManagement.GetHolderAssets("NPR WalletLineType"::TICKET, WalletEntryNo, ListOfTickets));
     end;
 
     /// <summary>Returns the system ids of the membership cards (NPR MM Member Card) the wallet currently holds
@@ -309,7 +309,7 @@
     var
         WalletManagement: Codeunit "NPR AttractionWallet";
     begin
-        exit(WalletManagement.GetAssetsInWallet("NPR WalletLineType"::MEMBERSHIP, WalletEntryNo, ListOfMemberCards));
+        exit(WalletManagement.GetHolderAssets("NPR WalletLineType"::MEMBERSHIP, WalletEntryNo, ListOfMemberCards));
     end;
 
     /// <summary>Returns the system ids of the coupons the wallet currently holds via an active
@@ -319,7 +319,7 @@
     var
         WalletManagement: Codeunit "NPR AttractionWallet";
     begin
-        exit(WalletManagement.GetAssetsInWallet("NPR WalletLineType"::COUPON, WalletEntryNo, ListOfCoupons));
+        exit(WalletManagement.GetHolderAssets("NPR WalletLineType"::COUPON, WalletEntryNo, ListOfCoupons));
     end;
 
     /// <summary>Returns the system ids of the vouchers the wallet currently holds via an active
@@ -329,7 +329,7 @@
     var
         WalletManagement: Codeunit "NPR AttractionWallet";
     begin
-        exit(WalletManagement.GetAssetsInWallet("NPR WalletLineType"::VOUCHER, WalletEntryNo, ListOfVouchers));
+        exit(WalletManagement.GetHolderAssets("NPR WalletLineType"::VOUCHER, WalletEntryNo, ListOfVouchers));
     end;
 
     /// <summary>

@@ -753,6 +753,8 @@ codeunit 6185130 "NPR SG SpeedGate"
         SuggestedAdmissionCode: Code[20];
         Wallet: Record "NPR AttractionWallet";
         WalletExternalReference: Record "NPR AttractionWalletExtRef";
+        TempHolderAsset: Record "NPR WalletAssetLine" temporary;
+        WalletAgent: Codeunit "NPR AttractionWallet";
         TicketIds, MemberCardIds : List of [Guid];
         MemberCardId, TicketId : Guid;
         MemberCard: Record "NPR MM Member Card";
@@ -785,8 +787,10 @@ codeunit 6185130 "NPR SG SpeedGate"
         if (Wallet.ExpirationDate <> 0DT) and (Wallet.ExpirationDate < CurrentDateTime()) then
             exit(SetApiError(_ApiErrors::wallet_expired));
 
-        GetWalletTickets(Wallet.EntryNo, TicketProfileCode, SuggestedAdmissionCode, TicketIds);
-        GetWalletMemberCards(Wallet.EntryNo, MemberCardProfileCode, SuggestedAdmissionCode, MemberCardIds);
+        // Only what the wallet holds can be admitted.
+        WalletAgent.GetHolderAssetLines(Wallet.EntryNo, TempHolderAsset);
+        GetWalletTickets(TempHolderAsset, TicketProfileCode, SuggestedAdmissionCode, TicketIds);
+        GetWalletMemberCards(TempHolderAsset, MemberCardProfileCode, SuggestedAdmissionCode, MemberCardIds);
 
         if (TicketIds.Count() = 1) and (MemberCardIds.Count() = 0) then begin
             Ticket.GetBySystemId(TicketIds.Get(1));
@@ -808,50 +812,44 @@ codeunit 6185130 "NPR SG SpeedGate"
     end;
 
 
-    local procedure GetWalletTickets(WalletEntryNo: Integer; TicketProfileCode: Code[10]; SuggestedAdmissionCode: Code[20]; var TicketIds: List of [Guid]): Boolean
+    local procedure GetWalletTickets(var TempHolderAsset: Record "NPR WalletAssetLine" temporary; TicketProfileCode: Code[10]; SuggestedAdmissionCode: Code[20]; var TicketIds: List of [Guid]): Boolean
     var
-        WalletAssetLine: Record "NPR WalletAssetLine";
-        WalletAgent: Codeunit "NPR AttractionWallet";
         AdmitToCodes: List of [Code[20]];
         TicketId: Guid;
         ProfileLineId: Guid;
         ReferenceNumberIdentified: Boolean;
     begin
-        WalletAssetLine.SetCurrentKey(TransactionId, Type);
-        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAgent.GetWalletTransactionId(WalletEntryNo));
-        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::Ticket);
-        if (not WalletAssetLine.FindSet()) then
+        TempHolderAsset.Reset();
+        TempHolderAsset.SetFilter(Type, '=%1', TempHolderAsset.Type::TICKET);
+        if (not TempHolderAsset.FindSet()) then
             exit(false);
 
         repeat
             Clear(AdmitToCodes);
-            if (CheckForTicket(TicketProfileCode, WalletAssetLine.LineTypeReference, SuggestedAdmissionCode, TicketId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
-                TicketIds.Add(WalletAssetLine.LineTypeSystemId);
-        until (WalletAssetLine.Next() = 0);
+            if (CheckForTicket(TicketProfileCode, TempHolderAsset.LineTypeReference, SuggestedAdmissionCode, TicketId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
+                TicketIds.Add(TempHolderAsset.LineTypeSystemId);
+        until (TempHolderAsset.Next() = 0);
 
         exit(true);
     end;
 
-    local procedure GetWalletMemberCards(WalletEntryNo: Integer; MemberCardProfileCode: Code[10]; SuggestedAdmissionCode: Code[20]; var MemberCardIds: List of [Guid]): Boolean
+    local procedure GetWalletMemberCards(var TempHolderAsset: Record "NPR WalletAssetLine" temporary; MemberCardProfileCode: Code[10]; SuggestedAdmissionCode: Code[20]; var MemberCardIds: List of [Guid]): Boolean
     var
-        WalletAssetLine: Record "NPR WalletAssetLine";
-        WalletAgent: Codeunit "NPR AttractionWallet";
         AdmitToCodes: List of [Code[20]];
         MemberCardId: Guid;
         ProfileLineId: Guid;
         ReferenceNumberIdentified: Boolean;
     begin
-        WalletAssetLine.SetCurrentKey(TransactionId, Type);
-        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAgent.GetWalletTransactionId(WalletEntryNo));
-        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::MEMBERSHIP);
-        if (not WalletAssetLine.FindSet()) then
+        TempHolderAsset.Reset();
+        TempHolderAsset.SetFilter(Type, '=%1', TempHolderAsset.Type::MEMBERSHIP);
+        if (not TempHolderAsset.FindSet()) then
             exit(false);
 
         repeat
             Clear(AdmitToCodes);
-            if (CheckForMemberCard(MemberCardProfileCode, WalletAssetLine.LineTypeReference, SuggestedAdmissionCode, MemberCardId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
-                MemberCardIds.Add(WalletAssetLine.LineTypeSystemId);
-        until (WalletAssetLine.Next() = 0);
+            if (CheckForMemberCard(MemberCardProfileCode, TempHolderAsset.LineTypeReference, SuggestedAdmissionCode, MemberCardId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
+                MemberCardIds.Add(TempHolderAsset.LineTypeSystemId);
+        until (TempHolderAsset.Next() = 0);
 
         exit(true);
     end;

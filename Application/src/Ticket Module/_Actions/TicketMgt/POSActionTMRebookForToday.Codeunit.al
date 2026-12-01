@@ -44,11 +44,36 @@ codeunit 6248358 "NPR POSAction TMRebookForToday" implements "NPR IPOS Workflow"
         end;
     end;
 
+    // An expired wallet is not given new tickets.
+    local procedure FindHolderWallet(TicketReferenceNumber: Text[50]; var HolderWallet: Record "NPR AttractionWallet"): Boolean
+    var
+        Ticket: Record "NPR TM Ticket";
+        WalletAgent: Codeunit "NPR AttractionWallet";
+        HolderWalletEntryNos: List of [Integer];
+    begin
+        Ticket.SetCurrentKey("External Ticket No.");
+        Ticket.SetFilter("External Ticket No.", '=%1', CopyStr(TicketReferenceNumber, 1, MaxStrLen(Ticket."External Ticket No.")));
+        Ticket.SetFilter(Blocked, '=%1', false);
+        if (not Ticket.FindFirst()) then
+            exit(false);
+
+        if (not WalletAgent.GetWalletsHoldingAsset(Enum::"NPR WalletLineType"::TICKET, Ticket.SystemId, HolderWalletEntryNos)) then
+            exit(false);
+
+        if (not HolderWallet.Get(HolderWalletEntryNos.Get(1))) then
+            exit(false);
+
+        exit(not WalletAgent.IsWalletExpired(HolderWallet));
+    end;
+
     local procedure DoRebookTicket(Context: Codeunit "NPR POS JSON Helper")
     var
-        WalletAssets: Query "NPR AttractionWalletAssets";
         Wallet: Query "NPR FindAttractionWallets";
         WalletFacade: Codeunit "NPR AttractionWalletFacade";
+        WalletAgent: Codeunit "NPR AttractionWallet";
+        Ticket: Record "NPR TM Ticket";
+        HolderTicketIds: List of [Guid];
+        HolderTicketId: Guid;
         ReferenceNumber: Text[50];
         AdditionalItemNo: Code[20];
         IsWallet: Boolean;
@@ -66,13 +91,15 @@ codeunit 6248358 "NPR POSAction TMRebookForToday" implements "NPR IPOS Workflow"
 
         WalletFacade.FindWalletByReferenceNumber(ReferenceNumber, Wallet);
         if (Wallet.Read()) then begin
-            WalletFacade.GetWalletAssets(Wallet.WalletReferenceNumber, WalletAssets);
-            while (WalletAssets.Read()) do begin
-                IsWallet := true;
-                if (WalletAssets.AssetType = WalletAssets.AssetType::TICKET) then
-                    if (RebookOneTicket(WalletAssets.AssetReferenceNumber, ReferenceNumber, WalletAssets.WalletEntryNo, AmountRevoked) <> 0) then
+            IsWallet := true;
+
+            // Only what the wallet holds can be rebooked.
+            WalletAgent.GetHolderAssets(Enum::"NPR WalletLineType"::TICKET, Wallet.WalletEntryNo, HolderTicketIds);
+            Ticket.SetLoadFields("External Ticket No.");
+            foreach HolderTicketId in HolderTicketIds do
+                if (Ticket.GetBySystemId(HolderTicketId)) then
+                    if (RebookOneTicket(Ticket."External Ticket No.", ReferenceNumber, Wallet.WalletEntryNo, AmountRevoked) <> 0) then
                         RevokeCount := 1; // Just indicate that we did something
-            end;
 
             GobbleNegativeAmount(AdditionalItemNo, RevokeCount, AmountRevoked);
         end;
@@ -178,7 +205,13 @@ codeunit 6248358 "NPR POSAction TMRebookForToday" implements "NPR IPOS Workflow"
     end;
 
     local procedure RebookOneTicket(TicketReferenceNumber: Text[50]; var AmountToGobble: Decimal) RevokeCount: Integer;
+    var
+        HolderWallet: Record "NPR AttractionWallet";
     begin
+        // Rebooks into the wallet holding the ticket, if any.
+        if (FindHolderWallet(TicketReferenceNumber, HolderWallet)) then
+            exit(RebookOneTicket(TicketReferenceNumber, HolderWallet.ReferenceNumber, HolderWallet.EntryNo, AmountToGobble));
+
         RevokeCount := RebookOneTicket(TicketReferenceNumber, '', 0, AmountToGobble);
     end;
 

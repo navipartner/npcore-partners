@@ -146,6 +146,7 @@
 
     internal procedure ReleaseOrderAssets(var Order: Record "NPR CMOrder")
     var
+        TempOrderAsset: Record "NPR WalletAssetLine" temporary;
         TicketIssuer: Codeunit "NPR CMTicketIssuer";
         CouponIssuer: Codeunit "NPR CMCouponIssuer";
         WalletFacade: Codeunit "NPR AttractionWallet";
@@ -155,6 +156,10 @@
         CouponSystemIds: List of [Guid];
         WalletEntryNo: Integer;
     begin
+        CollectWallets(Order, WalletEntryNos);
+        CollectOrderAssets(Order, WalletEntryNos, TempOrderAsset);
+        ValidateWalletsHoldOnlyOrderAssets(Order, WalletEntryNos, TempOrderAsset);
+
         if (not IsNullGuid(Order.ManifestId)) then
             NPDesignerFacade.DeleteManifest(Order.ManifestId);
 
@@ -162,7 +167,7 @@
 
         TicketIssuer.DeleteTicketImportJob(Order.JobId);
 
-        CollectWallets(Order, WalletEntryNos);
+        WalletFacade.DeleteAssetLines(TempOrderAsset);
         foreach WalletEntryNo in WalletEntryNos do
             WalletFacade.DeleteWallet(WalletEntryNo);
 
@@ -387,6 +392,50 @@
             if ((OrderWallet.WalletEntryNo <> 0) and (not WalletEntryNos.Contains(OrderWallet.WalletEntryNo))) then
                 WalletEntryNos.Add(OrderWallet.WalletEntryNo);
         until (OrderWallet.Next() = 0);
+    end;
+
+    // What the booking sold, whichever wallet holds it. Its wallets also own any loose asset scanned into them.
+    local procedure CollectOrderAssets(var Order: Record "NPR CMOrder"; WalletEntryNos: List of [Integer]; var TempOrderAsset: Record "NPR WalletAssetLine" temporary)
+    var
+        WalletAgent: Codeunit "NPR AttractionWallet";
+        WalletEntryNo: Integer;
+    begin
+        foreach WalletEntryNo in WalletEntryNos do
+            WalletAgent.GetOwnedAssetLines(WalletEntryNo, TempOrderAsset);
+
+        TempOrderAsset.SetFilter(DocumentNumber, '<>%1', Order.DocumentNo);
+        TempOrderAsset.DeleteAll();
+        TempOrderAsset.Reset();
+    end;
+
+    // Deleting the wallets would leave a usable asset from another sale in no wallet; a person must decide where it goes.
+    local procedure ValidateWalletsHoldOnlyOrderAssets(var Order: Record "NPR CMOrder"; WalletEntryNos: List of [Integer]; var TempOrderAsset: Record "NPR WalletAssetLine" temporary)
+    var
+        Wallet: Record "NPR AttractionWallet";
+        TempHeldAsset: Record "NPR WalletAssetLine" temporary;
+        WalletAgent: Codeunit "NPR AttractionWallet";
+        ForeignAssetError: ErrorInfo;
+        WalletEntryNo: Integer;
+        ForeignAssetErr: Label 'Wallet %1 holds %2 %3, which did not come from booking %4.', Comment = '%1 = wallet reference number, %2 = asset type, %3 = asset reference number, %4 = booking reference';
+        MoveAssetsLbl: Label 'Move Assets';
+    begin
+        foreach WalletEntryNo in WalletEntryNos do begin
+            TempHeldAsset.Reset();
+            TempHeldAsset.DeleteAll();
+            WalletAgent.GetHolderAssetLines(WalletEntryNo, TempHeldAsset);
+            if (TempHeldAsset.FindSet()) then
+                repeat
+                    if (not TempOrderAsset.Get(TempHeldAsset.EntryNo)) then
+                        if (not WalletAgent.IsAssetDead(TempHeldAsset.Type, TempHeldAsset.LineTypeSystemId)) then begin
+                            Wallet.SetLoadFields(ReferenceNumber);
+                            if (Wallet.Get(WalletEntryNo)) then;
+                            ForeignAssetError := ErrorInfo.Create(StrSubstNo(ForeignAssetErr, Wallet.ReferenceNumber, TempHeldAsset.Type, TempHeldAsset.LineTypeReference, Order.DocumentNo));
+                            ForeignAssetError.SystemId := Wallet.SystemId;
+                            ForeignAssetError.AddAction(MoveAssetsLbl, Codeunit::"NPR AttractionWallet", 'OpenMoveAssetsFromError');
+                            Error(ForeignAssetError);
+                        end;
+                until (TempHeldAsset.Next() = 0);
+        end;
     end;
 
     local procedure DeleteOrderWallets(OrderId: Guid)

@@ -570,8 +570,9 @@ codeunit 6185119 "NPR ApiSpeedgateAdmit"
     local procedure SingleWalletDTO(var ResponseJson: Codeunit "NPR JSON Builder"; ValidationRequest: Record "NPR SGEntryLog"): Codeunit "NPR JSON Builder"
     var
         Wallet: Record "NPR AttractionWallet";
-        WalletAssetLine: Record "NPR WalletAssetLine";
         WalletAgent: Codeunit "NPR AttractionWallet";
+        HolderAssetIds: List of [Guid];
+        HolderAssetId: Guid;
     begin
 
         Wallet.GetBySystemId(ValidationRequest.EntityId);
@@ -586,23 +587,15 @@ codeunit 6185119 "NPR ApiSpeedgateAdmit"
             .AddProperty('validToAdmit', ValidationRequest.ExtraEntityTableId in [Database::"NPR TM Ticket", Database::"NPR MM Member Card"]);
 
         ResponseJson.StartArray('tickets');
-        WalletAssetLine.SetCurrentKey(TransactionId, Type);
-        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAgent.GetWalletTransactionId(Wallet.EntryNo));
-        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::Ticket);
-        if (WalletAssetLine.FindSet()) then begin
-            repeat
-                StartSingleTicketAnonymousDTO(ResponseJson, ValidationRequest.ScannerId, WalletAssetLine.LineTypeSystemId, ValidationRequest.AdmissionCode);
-            until (WalletAssetLine.Next() = 0);
-        end;
+        if (WalletAgent.GetHolderAssets(ENUM::"NPR WalletLineType"::Ticket, Wallet.EntryNo, HolderAssetIds)) then
+            foreach HolderAssetId in HolderAssetIds do
+                StartSingleTicketAnonymousDTO(ResponseJson, ValidationRequest.ScannerId, HolderAssetId, ValidationRequest.AdmissionCode);
         ResponseJson.EndArray();
 
         ResponseJson.StartArray('memberships');
-        WalletAssetLine.SetFilter(Type, '=%1', ENUM::"NPR WalletLineType"::Membership);
-        if (WalletAssetLine.FindSet()) then begin
-            repeat
-                SingleMembershipAnonymousDTO(ResponseJson, WalletAssetLine.LineTypeSystemId);
-            until (WalletAssetLine.Next() = 0);
-        end;
+        if (WalletAgent.GetHolderAssets(ENUM::"NPR WalletLineType"::Membership, Wallet.EntryNo, HolderAssetIds)) then
+            foreach HolderAssetId in HolderAssetIds do
+                SingleMembershipAnonymousDTO(ResponseJson, HolderAssetId);
         ResponseJson.EndArray();
 
         ResponseJson.EndObject();

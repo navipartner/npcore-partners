@@ -266,32 +266,32 @@ codeunit 6150688 "NPR POS Action Print and Admit" implements "NPR IPOS Workflow"
 
     local procedure AddWalletAssetLinesToBuffer(AttractionWallet: Record "NPR AttractionWallet"; var PrintAndAdmitBuffer: Record "NPR Print and Admit Buffer" temporary; AdmissionCode: Code[20])
     var
-        WalletAssetLine: Record "NPR WalletAssetLine";
         Ticket: Record "NPR TM Ticket";
         WalletAgent: Codeunit "NPR AttractionWallet";
         SGSpeedGate: Codeunit "NPR SG SpeedGate";
         AdmitToCodes: List of [Code[20]];
+        HolderTicketIds: List of [Guid];
+        HolderTicketId: Guid;
         TicketId: Guid;
         ProfileLineId: Guid;
         ReferenceNumberIdentified: Boolean;
     begin
-        WalletAssetLine.SetFilter(TransactionId, '=%1', WalletAgent.GetWalletTransactionId(AttractionWallet.EntryNo));
-        WalletAssetLine.SetFilter(Type, '=%1', Enum::"NPR WalletLineType"::Ticket);
-        if (not WalletAssetLine.FindSet()) then
+        if (not WalletAgent.GetHolderAssets(Enum::"NPR WalletLineType"::Ticket, AttractionWallet.EntryNo, HolderTicketIds)) then
             exit;
-        repeat
-            if (SGSpeedGate.CheckForTicket('', WalletAssetLine.LineTypeReference, AdmissionCode, TicketId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
-                if not PrintAndAdmitBuffer.Get(PrintAndAdmitBuffer.Type::ATTRACTION_WALLET, WalletAssetLine.LineTypeSystemId) then begin
-                    PrintAndAdmitBuffer.Init();
-                    PrintAndAdmitBuffer.Type := PrintAndAdmitBuffer.Type::ATTRACTION_WALLET;
-                    PrintAndAdmitBuffer."System Id" := WalletAssetLine.LineTypeSystemId;
-                    Ticket.GetBySystemId(WalletAssetLine.LineTypeSystemId);
-                    PrintAndAdmitBuffer."Visual Id" := Ticket."External Ticket No.";
-                    SetPrintAdmit(Ticket."Item No.", PrintAndAdmitBuffer.Print, PrintAndAdmitBuffer.Admit);
-                    PrintAndAdmitBuffer.Print := false;
-                    PrintAndAdmitBuffer.Insert();
-                end;
-        until (WalletAssetLine.Next() = 0);
+
+        Ticket.SetLoadFields("External Ticket No.", "Item No.");
+        foreach HolderTicketId in HolderTicketIds do
+            if (Ticket.GetBySystemId(HolderTicketId)) then
+                if (SGSpeedGate.CheckForTicket('', Ticket."External Ticket No.", AdmissionCode, TicketId, AdmitToCodes, ProfileLineId, ReferenceNumberIdentified)) then
+                    if not PrintAndAdmitBuffer.Get(PrintAndAdmitBuffer.Type::ATTRACTION_WALLET, HolderTicketId) then begin
+                        PrintAndAdmitBuffer.Init();
+                        PrintAndAdmitBuffer.Type := PrintAndAdmitBuffer.Type::ATTRACTION_WALLET;
+                        PrintAndAdmitBuffer."System Id" := HolderTicketId;
+                        PrintAndAdmitBuffer."Visual Id" := Ticket."External Ticket No.";
+                        SetPrintAdmit(Ticket."Item No.", PrintAndAdmitBuffer.Print, PrintAndAdmitBuffer.Admit);
+                        PrintAndAdmitBuffer.Print := false;
+                        PrintAndAdmitBuffer.Insert();
+                    end;
 
         PrintAndAdmitBuffer.Init();
         PrintAndAdmitBuffer.Type := PrintAndAdmitBuffer.Type::ATTRACTION_WALLET;
