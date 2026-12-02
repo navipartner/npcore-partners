@@ -596,7 +596,7 @@
     begin
         Clear(WalletAssetHeaderRef);
         WalletAssetHeaderRef.WalletHeaderEntryNo := EntryNo;
-        WalletAssetHeaderRef.LinkToTableId := Database::Customer;
+        WalletAssetHeaderRef.LinkToTableId := Database::"NPR MM Member Card";
         WalletAssetHeaderRef.LinkToSystemId := MembershipCard.SystemId;
         WalletAssetHeaderRef.LinkToReference := MembershipCard."External Card No.";
         WalletAssetHeaderRef.Insert();
