@@ -109,6 +109,9 @@
 
         RecRef.GetTable(SaleLinePOS);
         FindFields(RecRef, false, TempSaleLinePOSFieldBuffer, true);
+        // SQL Server rowversion columns are read-only and assigned by SQL on write; never serialize them.
+        if TempSaleLinePOSFieldBuffer.Get(RecRef.Number, SaleLinePOS.FieldNo("SQL Server Timestamp")) then
+            TempSaleLinePOSFieldBuffer.Delete();
 
         RecRef.GetTable(POSInfoTransaction);
         FindFields(RecRef, false, TempPOSInfoTransactionFieldBuffer, false);
@@ -352,9 +355,9 @@
         TempField.DeleteAll();
         Field.SetRange(TableNo, RecRef.Number);
         if InclSystemId then begin
-            Field.SetFilter("No.", '<%1', 2000000001);  //Exclude system fields besides systemId
+            Field.SetRange("No.", 1, 2000000000);  //Exclude SQL timestamp (0) and system fields besides SystemId
         end else begin
-            Field.SetFilter("No.", '<%1', 2000000000);  //Exclude system fields
+            Field.SetRange("No.", 1, 1999999999);  //Exclude SQL timestamp (0) and system fields
         end;
 
         Field.SetFilter(ObsoleteState, '<>%1', Field.ObsoleteState::Removed);
@@ -500,6 +503,9 @@
 
         RecRef.GetTable(SaleLinePOS);
         FindFields(RecRef, false, TempSaleLinePOSFieldBuffer, true);
+        // SQL Server rowversion columns are read-only and assigned by SQL on write; never serialize them.
+        if TempSaleLinePOSFieldBuffer.Get(RecRef.Number, SaleLinePOS.FieldNo("SQL Server Timestamp")) then
+            TempSaleLinePOSFieldBuffer.Delete();
 
         RecRef.GetTable(POSInfoTransaction);
         FindFields(RecRef, false, TempPOSInfoTransactionFieldBuffer, false);

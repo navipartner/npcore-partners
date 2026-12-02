@@ -241,6 +241,7 @@ codeunit 6150973 "NPR NPRE Seat.Setup LastModSub"
     local procedure UpdateRestaurantSeatingLastModified(RestaurantCode: Code[20])
     var
         Restaurant: Record "NPR NPRE Restaurant";
+        Now: DateTime;
     begin
         if RestaurantCode = '' then
             exit;
@@ -252,7 +253,13 @@ codeunit 6150973 "NPR NPRE Seat.Setup LastModSub"
         Restaurant.SetLoadFields("Seating Setup Last Modified At");
         if not Restaurant.Get(RestaurantCode) then
             exit;
-        Restaurant."Seating Setup Last Modified At" := CurrentDateTime();
+        Now := CurrentDateTime();
+        // SQL Server datetime rounds to 1/300s (~3.33 ms) ticks, so a Now 1-2 ms past the stored stamp can
+        // round back down to the same value on Modify(). Require at least a 10 ms advance when already stamped.
+        if Restaurant."Seating Setup Last Modified At" <> 0DT then
+            if Now < Restaurant."Seating Setup Last Modified At" + 10 then
+                Now := Restaurant."Seating Setup Last Modified At" + 10;
+        Restaurant."Seating Setup Last Modified At" := Now;
         Restaurant.Modify();
     end;
 }

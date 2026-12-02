@@ -1,25 +1,15 @@
 param (
+    [Parameter(Mandatory = $true)]
     [String] $AlFileName
 )
 
-if (Test-Path $AlFileName)
-{
-    $file = Get-Item $AlFileName
-    $find = $file | Select-String -Pattern '\/\/###NPR_INJECT_FROM_FILE:([\w-. ]*\.js)###'
-    if ($find)
-    {
-        $jsfilePath = Join-Path $file.Directory ('/'+$find.Matches.Groups[1].Value)
-        $jsfileFound = Test-Path $jsfilePath
-        if ($jsfileFound) 
-        {
-            $jsfileContent = Get-Content -Path $jsfilePath -Raw
-            $minifiedJs = $jsfileContent | .\.scripts\esbuild.exe --minify
+$ErrorActionPreference = "Stop"
 
-            $alfileContent = Get-Content -Path $file.FullName
-            $alfileContent[$find.LineNumber] = "'" + $minifiedJs.Replace("'","''") + "'";
+$repoRoot = (Resolve-Path -LiteralPath ([System.IO.Path]::Combine($PSScriptRoot, "..", ".."))).Path
+$scriptPath = [System.IO.Path]::Combine($repoRoot, "tools", "pos-actions", "minify-inject.mjs")
+$resolvedAl = (Resolve-Path -LiteralPath $AlFileName).Path
 
-            Write-Host "Replacing file " + $file.Name + ", line number" + $find.LineNumber
-            $alfileContent | Set-Content $file.FullName
-        }
-    }
+& node $scriptPath --write --file $resolvedAl
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
 }

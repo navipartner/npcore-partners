@@ -1,0 +1,42 @@
+{
+  "id": "8b4c9e21-7f3a-4d1c-9e5b-2a6f8c0d4e12",
+  "name": "NP Retail AL Runner Bridge Driver",
+  "publisher": "NaviPartner",
+  "version": "1.0.0.0",
+  "brief": "Thin al-runner test-slot driver for Playwright, Bombadil, and POS Action integration tests.",
+  "description": "Invokes normal bridge codeunits in backend-tests under TestIsolation = Function.",
+  "privacyStatement": "",
+  "EULA": "",
+  "help": "",
+  "url": "",
+  "logo": "",
+  "dependencies": [
+    {
+      "id": "992c2309-cca4-43cb-9e41-911f482ec088",
+      "publisher": "NaviPartner",
+      "name": "NP Retail",
+      "version": "2700.0.0.0"
+    },
+    {
+      "id": "51104d36-8375-4914-9e14-ee07a10ff455",
+      "publisher": "NaviPartner",
+      "name": "NP Retail Tests",
+      "version": "1.0.0.0"
+    }
+  ],
+  "screenshots": [],
+  "platform": "1.0.0.0",
+  "application": "27.0.0.0",
+  "idRanges": [
+    {
+      "from": 90100,
+      "to": 90150
+    }
+  ],
+  "runtime": "16.0",
+  "target": "OnPrem",
+  "preprocessorSymbols": [
+    "BC27",
+    "BC2700"
+  ]
+}

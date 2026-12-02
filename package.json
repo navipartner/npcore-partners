@@ -1,0 +1,37 @@
+{
+  "name": "npcore",
+  "private": true,
+  "workspaces": [
+    "frontend-tests/shared",
+    "frontend-tests/action-unit-tests",
+    "frontend-tests/action-integration-tests",
+    "frontend-tests/playwright-integration",
+    "frontend-tests/bombadil-fuzzy"
+  ],
+  "scripts": {
+    "pos:lint": "node tools/pos-actions/lint.mjs",
+    "pos:minify:check": "node tools/pos-actions/minify-inject.mjs --check",
+    "pos:minify:write": "node tools/pos-actions/minify-inject.mjs --write",
+    "pos:contracts": "node tools/pos-actions/check-contracts.mjs",
+    "check:features": "node tools/al-tests/check-feature-catalog.mjs",
+    "flags:sync": "node tools/al-tests/configcat-discovery.mjs --write-snapshot",
+    "al:compile": "node tools/al-compile/compile-al.mjs",
+    "pos:check": "npm run pos:lint && npm run pos:minify:check && npm run pos:contracts && npm run check:features",
+    "test:action-unit": "vitest run --config frontend-tests/action-unit-tests/vitest.config.ts",
+    "test:action-integration": "vitest run --config frontend-tests/action-integration-tests/vitest.config.ts",
+    "test:playwright": "node frontend-tests/playwright-integration/run-playwright.mjs",
+    "test:bombadil": "node frontend-tests/bombadil-fuzzy/run-bombadil.mjs",
+    "test:backend": "node tools/al-tests/run-backend-tests.mjs",
+    "test:all": "node tools/run-all-checks.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.35.0",
+    "@types/node": "^24.0.13",
+    "esbuild-wasm": "0.21.4",
+    "eslint": "^9.35.0",
+    "fast-check": "^4.3.0",
+    "globals": "^16.4.0",
+    "vitest": "^3.2.4",
+    "ws": "^8.18.3"
+  }
+}

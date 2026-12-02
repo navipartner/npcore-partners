@@ -1,0 +1,10 @@
+{
+  "name": "@npcore/frontend-shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./workflow-runtime": "./workflow-runtime/index.mjs",
+    "./al-runner-bridge": "./al-runner-bridge/index.mjs"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@npcore/action-integration-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --config ./vitest.config.ts"
+  }
+}

@@ -27,7 +27,7 @@ codeunit 6184557 "NPR POS Action: CROAudit Lkp" implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-//###NPR_INJECT_FROM_FILE:POSActionCROAuditLookUp.js###
+//###NPR_INJECT_FROM_FILE:POSActionCROAuditLookup.js###
 'let main=async({})=>await workflow.respond();'
         )
     end;

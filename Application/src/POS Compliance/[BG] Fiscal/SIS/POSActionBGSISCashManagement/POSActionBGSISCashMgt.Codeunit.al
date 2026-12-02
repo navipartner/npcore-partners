@@ -50,7 +50,7 @@ codeunit 6184700 "NPR POS Action: BGSISCashMgt" implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-//###NPR_INJECT_FROM_FILE:POSActionBGSISPrFM.js###
+//###NPR_INJECT_FROM_FILE:POSActionBGSISCashMgt.js###
 'let main=async({workflow:e,context:n})=>{let t=await e.respond("PrepareRequest");const s=await(await fetch(t.url,{method:"POST",headers:{"Content-Type":"application/json"},body:t.requestBody})).json();await e.respond("HandleResponse",{result:s})};'
         );
     end;

@@ -125,7 +125,7 @@ codeunit 6184926 "NPR POS Action: Send SMS Rcpt" implements "NPR IPOS Workflow"
     begin
         exit(
         //###NPR_INJECT_FROM_FILE:POSActionSendSMSRcpt.js###
-'let main=async({workflow:i,popup:n,parameters:e,captions:t,context:S})=>{if(!e.SMSTemplate){n.error(t.SMSTemplateErr);return}if(e.SelectionDialogType==e.SelectionDialogType.TextField&&(e.Setting==e.Setting["Choose Receipt"]||e.Setting==e.Setting["Choose Receipt Large"])){var l=await n.input({title:t.Title,caption:t.EnterReceiptNoLbl,value:""});if(l==null)return" "}await i.respond("setReceipt",{ManualReceiptNo:l}),i.context.receiptPhoneNo=await n.input({caption:t.SMSCpt,title:t.SMSTitle,value:S.defaultPhoneNo}),!(i.context.receiptPhoneNo===null||i.context.receiptPhoneNo==="")&&(await i.respond("sendSMS"),S.status?n.error(S.status):n.message(t.SMSSent))};'
+'const main=async({workflow:i,popup:n,parameters:e,captions:t,context:S})=>{if(!e.SMSTemplate){n.error(t.SMSTemplateErr);return}if(e.SelectionDialogType==e.SelectionDialogType.TextField&&(e.Setting==e.Setting["Choose Receipt"]||e.Setting==e.Setting["Choose Receipt Large"])){var l=await n.input({title:t.Title,caption:t.EnterReceiptNoLbl,value:""});if(l==null)return" "}await i.respond("setReceipt",{ManualReceiptNo:l}),i.context.receiptPhoneNo=await n.input({caption:t.SMSCpt,title:t.SMSTitle,value:S.defaultPhoneNo}),!(i.context.receiptPhoneNo===null||i.context.receiptPhoneNo==="")&&(await i.respond("sendSMS"),S.status?n.error(S.status):n.message(t.SMSSent))};'
         );
     end;
 }

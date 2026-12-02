@@ -1,0 +1,143 @@
+{
+  "description": "Pre-existing POS Action marker/drift baseline scoped by exact source+embedded SHA-256 hashes (no line numbers). Any edit to a baselined .js file changes its hash and fails CI until re-injected.",
+  "malformedMarkers": [],
+  "missingJsFiles": [],
+  "driftedAlInjections": {
+    "Application/src/__Legacy (STILL SUPPORTED)/Click & Collect/NpCs Create Order/POSActionCreateCnCOrd.Codeunit.al::Application/src/__Legacy (STILL SUPPORTED)/Click & Collect/NpCs Create Order/POSActionCreateCnCOrd.js": {
+      "sourceSha256": "16a2475c857989d7b2a37aebd1dd6b91599ecc9582cf63ecea486d79e858f92a",
+      "embeddedSha256": "df6dbc8d44dcc8ae19a00f5ae3ee1484c71a9d2cc4c51548a2e79ca39683dafe"
+    },
+    "Application/src/AttractionWallet/Wallet/action/WalletInventory/POSActionWalletInventory.Codeunit.al::Application/src/AttractionWallet/Wallet/action/WalletInventory/POSActionWalletInventory.js": {
+      "sourceSha256": "4c0e71147087544e1f75509ee4eb668ca6289867e435c78b895d8068d880cf92",
+      "embeddedSha256": "e224f4f97d49a76cf1e3d73f6c673d0c95b447abe4d7c92ecb4d0fb2071e187c"
+    },
+    "Application/src/ChannelManager/TourBooking/pos/CMPOSActionTourPickup.Codeunit.al::Application/src/ChannelManager/TourBooking/pos/CMPOSActionTourPickup.js": {
+      "sourceSha256": "32a4f3f0f4b474024790f9ace796cc56a99aed220fdb00915a75d153d51511e5",
+      "embeddedSha256": "8cad3115847b1e55390f0f69d5a7b280768c2b877590e653b5bbf2503b8a8da3"
+    },
+    "Application/src/Coupon/VerifyCoupon/POSActionCouponVerify.Codeunit.al::Application/src/Coupon/VerifyCoupon/POSActionCouponVerify.js": {
+      "sourceSha256": "dadbc15d9e9013fdb404d5854feef2d63b6d5a9bbc1946a5f71eced05b9a16f8",
+      "embeddedSha256": "4d5fd92da976ff5cbe076dbb705cd3f0e5e9466603a4770d5716015130f249e8"
+    },
+    "Application/src/Member Module/MemberMgt/POSActionMemberMgtWF3.Codeunit.al::Application/src/Member Module/MemberMgt/POSActionMemberMgtWF3.js": {
+      "sourceSha256": "a9d04242ceb13dad3ff5db3cb2a376a8c1b573796595d50d6227763f7e46c96b",
+      "embeddedSha256": "24e399385cf5c139a3a6c28ce3e0707b0ad0be83f63adeb501cf08b2daf5c498"
+    },
+    "Application/src/POS Action (with Misc actions)/_public/POSActionQuantity.Codeunit.al::Application/src/POS Action (with Misc actions)/_public/POSActionQuantity.Codeunit.js": {
+      "sourceSha256": "01c04909ac53b6ba7ad56a81c22deed45abb4af518cc8309c9d784b09c5e2a78",
+      "embeddedSha256": "db17ad2553b2294f2202b7b29d9f7b47a1ef5f153fa1848b96b8a45f756b9b15"
+    },
+    "Application/src/POS Action (with Misc actions)/BinTransfer/POSActionBinTransfer.Codeunit.al::Application/src/POS Action (with Misc actions)/BinTransfer/POSActionBinTransfer.js": {
+      "sourceSha256": "da15769da35210c7c7fec6661d3d1e9bc9cd6fa967a74b2be86edceba53bf363",
+      "embeddedSha256": "7065f5b5797deb6842c237c1cf64b80c97d5fed40acae26b3257226eef212b57"
+    },
+    "Application/src/POS Action (with Misc actions)/Calculate Discounts/POSActionCalcDiscounts.Codeunit.al::Application/src/POS Action (with Misc actions)/Calculate Discounts/POSActionCalcDiscounts.js": {
+      "sourceSha256": "03a6db4bb6dc86371992b67a4903c9b8ae9947b1d170372af76a609c6e767a5d",
+      "embeddedSha256": "4443034d069b4ce632aa7b69115e15526b1fd0f7c0a1cf9f8fd07401e34d20ce"
+    },
+    "Application/src/POS Action (with Misc actions)/Drawer Status/POSActionDrawerStatus.Codeunit.al::Application/src/POS Action (with Misc actions)/Drawer Status/POSActionDrawerStatus.js": {
+      "sourceSha256": "c701f2f7dc6d9612f48fe5147251d3adb0c27c03eda1b5329438f8ad30fadbea",
+      "embeddedSha256": "f3a11892dbcc0a1c389b6b961fbb174170bb36a95908c8d3dc6d0624ff074db3"
+    },
+    "Application/src/POS Action (with Misc actions)/End Sale/POSActionEndSale.Codeunit.al::Application/src/POS Action (with Misc actions)/End Sale/POSActionEndSale.js": {
+      "sourceSha256": "4c16f733b3d0e1356a27ca7bdad5e49788a6286c34b8810e0158df35481810f2",
+      "embeddedSha256": "c0575b88994ca1b3003049705ba01c0616759230416fae0228427f5b95dc28a0"
+    },
+    "Application/src/POS Action (with Misc actions)/Item Prompt/POSActionItemPrompt.Codeunit.al::Application/src/POS Action (with Misc actions)/Item Prompt/POSActionItemPrompt.js": {
+      "sourceSha256": "38d858bfd790380c1c2f3e20f05d35ded553a5ee8a32ec24cff1773912ada2ad",
+      "embeddedSha256": "f43a24a9fc54d1007902b25d9a282479f6d2da469215e29390b9ee4c14604442"
+    },
+    "Application/src/POS Action (with Misc actions)/Item/POSActionInsertItem.Codeunit.al::Application/src/POS Action (with Misc actions)/Item/POSActionInsertItem.js": {
+      "sourceSha256": "d788045f3a84c3a051175b218f074747207eb4b18549f470ef6a6be314c12171",
+      "embeddedSha256": "7c1d88db8897288d29b6949240c994f4de5c86a35794b89f6303b7e9b5bcb902"
+    },
+    "Application/src/POS Compliance/[CRO] Fina/POSActionInsertParagon/POSActionCROParagonIns.Codeunit.al::Application/src/POS Compliance/[CRO] Fina/POSActionInsertParagon/POSActionCROParagonIns.js": {
+      "sourceSha256": "ae32f0585c91b91045cd88a808a253f610e3ea5027f88292b3500034cc6afa92",
+      "embeddedSha256": "b80c896f026288092d230dea72ec164a2cb3bd3ebede62287f375cae7755d7f4"
+    },
+    "Application/src/POS Compliance/[HU] Laurel/POSActionFPCashMgt/POSActionHULCashMgt.Codeunit.al::Application/src/POS Compliance/[HU] Laurel/POSActionFPCashMgt/POSActionHULCashMgt.js": {
+      "sourceSha256": "4ca0ce293878a3f0ecf8aa3214dcd8bd7155becf5f11941f7152a00e2ad34418",
+      "embeddedSha256": "f790309391d66d827b44abc44420b6d93a66689fee5d962636f7d5378f7ae8d3"
+    },
+    "Application/src/POS Compliance/[HU] Laurel/POSActionHULFiscalPrinterMgt/POSActionHULFPMgt.Codeunit.al::Application/src/POS Compliance/[HU] Laurel/POSActionHULFiscalPrinterMgt/POSActionHULFPMgt.js": {
+      "sourceSha256": "4ca0ce293878a3f0ecf8aa3214dcd8bd7155becf5f11941f7152a00e2ad34418",
+      "embeddedSha256": "f790309391d66d827b44abc44420b6d93a66689fee5d962636f7d5378f7ae8d3"
+    },
+    "Application/src/POS Compliance/[HU] Laurel/POSActionHULFiscalReceipt/POSActionHULReceipt.Codeunit.al::Application/src/POS Compliance/[HU] Laurel/POSActionHULFiscalReceipt/POSActionHULReceipt.js": {
+      "sourceSha256": "4ca0ce293878a3f0ecf8aa3214dcd8bd7155becf5f11941f7152a00e2ad34418",
+      "embeddedSha256": "f790309391d66d827b44abc44420b6d93a66689fee5d962636f7d5378f7ae8d3"
+    },
+    "Application/src/POS Compliance/[HU] Laurel/POSActionHULFPDisplay/POSActionHULFPDisplay.Codeunit.al::Application/src/POS Compliance/[HU] Laurel/POSActionHULFPDisplay/POSActionHULFPDisplay.js": {
+      "sourceSha256": "463e63e74cc4b3b9342f2faa077654cfaf4ab109212c9839cfc1d02ad763c23c",
+      "embeddedSha256": "f710fa38ff13f17eeb0ae6f372b8caaa04c3239a75ef47272b301e85590aa30b"
+    },
+    "Application/src/POS Compliance/[HU] Laurel/POSActionHULResetFP/POSActionHULResetFP.Codeunit.al::Application/src/POS Compliance/[HU] Laurel/POSActionHULResetFP/POSActionHULResetFP.js": {
+      "sourceSha256": "f0db25c8a8370c403402a17d905e1e15308df85058b7019e8f0a09d8562f0af1",
+      "embeddedSha256": "b81bfaadccbce69e9359d7da407d3a2744033d243a35d6cb7ff9531984807383"
+    },
+    "Application/src/POS Compliance/[IT] Entrate/POSActionITFPCashMgt/POSActionITFPCashMgt.Codeunit.al::Application/src/POS Compliance/[IT] Entrate/POSActionITFPCashMgt/POSActionITFPCashMgt.js": {
+      "sourceSha256": "4f5cd19242859a68d08dfa634d1026623f5ae13b47ac201b60f8e9cc004acda3",
+      "embeddedSha256": "034f93c653457f547746e3af39cd789bc5a538af689028b0a9012f8ef84c901a"
+    },
+    "Application/src/POS Compliance/[IT] Entrate/POSActionITFPMgt/POSActionITFPMgt.Codeunit.al::Application/src/POS Compliance/[IT] Entrate/POSActionITFPMgt/POSActionITFPMgt.js": {
+      "sourceSha256": "c222fbd224945dd2185d699d0cc5df1683bb0f2502fcb9fc79bc9289b29b2ef6",
+      "embeddedSha256": "426a2c1301f1f44e85dc6f73f53d5746c4bda22319dc098a1a183ff1bdf44053"
+    },
+    "Application/src/POS Compliance/[IT] Entrate/POSActionITInLottery/POSActionITInLottery.Codeunit.al::Application/src/POS Compliance/[IT] Entrate/POSActionITInLottery/POSActionITInLottery.js": {
+      "sourceSha256": "d71273a15dc5935d04d20a9dd3cdc8422b4ebcfd57933def39d1c327ecacd86f",
+      "embeddedSha256": "94fd0ca0f363e03156fe95202ccba763b9acf44c87d02ce10cbb0ccaf8a8ae39"
+    },
+    "Application/src/POS Compliance/[RS] Fiskalizacija/POSActionInsertReferentSaleInfo/POSActionInsRefSale.Codeunit.al::Application/src/POS Compliance/[RS] Fiskalizacija/POSActionInsertReferentSaleInfo/POSActionInsRefSale.js": {
+      "sourceSha256": "0c8a6f2762b5a4ca7bd3bc8f755e5bcbf743fcb6529a16a1fd41e6e230223b3d",
+      "embeddedSha256": "5d2465dea9da67d53b8aab91b3fb02d45d302c7736f692addd4104cbb7bc350d"
+    },
+    "Application/src/POS Compliance/[SI] Davki/POSActionSIPreInvInsert/POSActionSIPreInvIns.Codeunit.al::Application/src/POS Compliance/[SI] Davki/POSActionSIPreInvInsert/POSActionSIPreInvIns.js": {
+      "sourceSha256": "243f951b01835c0ea614ce731bab28540165bd77955bf6c5a3d7196b2d304b7d",
+      "embeddedSha256": "0a024b84bc6ab10a278e6eab3c7008bb2b2714486f8668ea15a27c7c6ce50258"
+    },
+    "Application/src/POS Compliance/[SI] Davki/POSActionSIReturnInfoIns/POSActionSIInsRetSale.Codeunit.al::Application/src/POS Compliance/[SI] Davki/POSActionSIReturnInfoIns/POSActionSIInsRetSale.js": {
+      "sourceSha256": "765c77d7a1eb15409d6f1e0218543b88484be87f9fac500a8c8a448a7491047c",
+      "embeddedSha256": "cf7e0d872eb92524016d315d4ad9572be9fa3b05555bcc781aeda5c08336ac56"
+    },
+    "Application/src/POS Payment/EFT/Integrations/Adyen/Common/Actions/ShowQRCode/POSActionShowQRCode.Codeunit.al::Application/src/POS Payment/EFT/Integrations/Adyen/Common/Actions/ShowQRCode/POSActionShowQRCode.js": {
+      "sourceSha256": "4299f49fd87087310912af16fc9f76476e443502e571084e4fba72e0b54151a9",
+      "embeddedSha256": "68a2227707def68df1b6354cf2531a01bc1d1ea12dedae08a1420cd84d9cbaf4"
+    },
+    "Application/src/POS Payment/POSActionPaymentWF2.Codeunit.al::Application/src/POS Payment/POSActionPaymentWF2.Codeunit.js": {
+      "sourceSha256": "6a2253f56d67edd3a2285d61bf83cc36b91058afd98ed9d8c66a22c31fdfab09",
+      "embeddedSha256": "61f70be6505c094057293c5bfa4b47c4851267d279c7a27bea5829c7f90bf89a"
+    },
+    "Application/src/POS Sales Document/POSActionLayawayCreate/POSActionLayawayCreate.Codeunit.al::Application/src/POS Sales Document/POSActionLayawayCreate/POSActionLayawayCreate.js": {
+      "sourceSha256": "63dc07c17cb156f5b3e9955fa356bcdc067548f36e2c8bc87bf9054e0f8427dd",
+      "embeddedSha256": "7034c8b5c3b0625aea9c169e76fd36a04900cc84b77c5d793814098300999995"
+    },
+    "Application/src/Restaurant/POSAction/GetWaiterPad/POSActionGetWaPad.Codeunit.al::Application/src/Restaurant/POSAction/GetWaiterPad/POSActionGetWaPad.js": {
+      "sourceSha256": "92b41ca7cd9ff10f485f1fb4cf2449b6a2c93e99a7a3b42f7980654c676f6c8c",
+      "embeddedSha256": "7cc41e06ec4d3e71cc8b71a0e0850b9410f856a62320a1c0d05657dff2579eb4"
+    },
+    "Application/src/Restaurant/POSAction/PrintWaiterPad/POSActionPrintWaPad.Codeunit.al::Application/src/Restaurant/POSAction/PrintWaiterPad/POSActionPrintWaPad.js": {
+      "sourceSha256": "247ec061f44fa764e7c2d6c7ba19730765e2dc23d37fed695bfd19bb405f56db",
+      "embeddedSha256": "8b7d6033d4c57ea22912463adb9c5297ad89b72e5d1c4dd384051b316c12dbbd"
+    },
+    "Application/src/Restaurant/POSAction/SetNoOfGuests/POSActionRVSetNoOfGsts.Codeunit.al::Application/src/Restaurant/POSAction/SetNoOfGuests/POSActionRVSetNoofGuests.js": {
+      "sourceSha256": "53979021bbb2cdd8ec08ffe7963b950115a98c07e03d083b1f3b5916cd8f486a",
+      "embeddedSha256": "aabe92e3628fd3ccfdf9661e6b06554adbddb314c8fe41e15531d789a7d3d5db"
+    },
+    "Application/src/Restaurant/POSAction/SplitBill/POSActionSplitBill.Codeunit.al::Application/src/Restaurant/POSAction/SplitBill/POSActionSplitBill.js": {
+      "sourceSha256": "620da2fec21aff0aa033796a1cee3446ea3f48fa8ca046b299cb9f10d17e85a5",
+      "embeddedSha256": "3b8b62d0d3d1f24628df13e851fe3ff2b4ae9b80496a830b44c01d9b546659a0"
+    },
+    "Application/src/Retail Voucher/Issue Voucher/NpRvIssuePOSActionMgt.Codeunit.al::Application/src/Retail Voucher/Issue Voucher/POSActionIssueVoucher.js": {
+      "sourceSha256": "c301f6d94d4a17e44608a069f78d003657e2ed5d11f0008b8435a708a0a57cdc",
+      "embeddedSha256": "f931984b4a70760a2f295b37f2f45a5ecca9a9e52b54ff570f41f706994d5009"
+    },
+    "Application/src/Self Service/actions/SSActionInsertItem/POSActionSSInsertItem.Codeunit.al::Application/src/Self Service/actions/SSActionInsertItem/POSActionSSInsertItem.js": {
+      "sourceSha256": "1a5fde879d539891e22153131856158746ac6752e33f4e4756f3871194b80ba5",
+      "embeddedSha256": "a3c4425f187d0e09cad13c29c305617d21946fc9080a1415e71473472af6568b"
+    },
+    "Application/src/Self Service/actions/SSActionPaymentCash/POSActionSSPaymCashB.Codeunit.al::Application/src/Self Service/actions/SSActionPaymentCash/POSActionSSPaymentCash.js": {
+      "sourceSha256": "96173b4dee4c3d4efacf61c7d3c20262020c9f673a603cf4479aedd4a47dcc52",
+      "embeddedSha256": "bf247e6fae805e7df832c5c22207707e4ecf9daaf24d2fde758b353448940530"
+    }
+  }
+}

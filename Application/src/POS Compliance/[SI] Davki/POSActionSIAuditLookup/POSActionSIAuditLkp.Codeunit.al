@@ -27,7 +27,7 @@ codeunit 6184602 "NPR POS Action: SIAudit Lkp" implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-//###NPR_INJECT_FROM_FILE:POSActionSIAuditLookUp.js###
+//###NPR_INJECT_FROM_FILE:POSActionSIAuditLookup.js###
 'let main=async({})=>await workflow.respond();'
         )
     end;

@@ -1,7 +1,9 @@
 #Script scans all .al files in /src/ and generate PermissionSet object.
 #Remark: Before running script, go to the folder where script is located
 
-Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
+    Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+}
 $ErrorActionPreference = 'Stop';
 
 #Array per object type. Order: codeunit, page, query, report, table, tabledata, xmlport. Everything has only X tag, only tabledata has RIMD
@@ -173,13 +175,14 @@ function GeneratePermissionSetFile {
     $permissionsObject += '}'
     $permissionsObject += '#endif'
 
-    New-Item '..\src\Permissions\NPRETAIL.PermissionSet.al' -Force
-    Set-Content '..\src\Permissions\NPRETAIL.PermissionSet.al' $permissionsObject
+    $permSetPath = [System.IO.Path]::Combine($PSScriptRoot, "..", "src", "Permissions", "NPRETAIL.PermissionSet.al")
+    New-Item $permSetPath -Force
+    Set-Content $permSetPath $permissionsObject
 }
 
 
 function runScript {
-    $fileList = Get-ChildItem -Path ..\src\ -Filter *.al -Recurse
+    $fileList = Get-ChildItem -Path (Join-Path (Join-Path $PSScriptRoot "..") "src") -Filter *.al -Recurse
 
     foreach ($file in $fileList) {
         try {            

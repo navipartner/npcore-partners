@@ -1,6 +1,8 @@
 #The purpose is to make sure that ApplicationArea in each object starts with mandatory prefix NPR 
 
-Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
+    Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+}
 
 function IsApplicationAreaAllowed {
     param (        
@@ -29,7 +31,7 @@ function IsApplicationAreaAllowed {
     return $true
 }
 
-$fileList = Get-ChildItem -Path ..\src\ -Filter *.al -Recurse
+$fileList = Get-ChildItem -Path (Join-Path (Join-Path $PSScriptRoot "..") "src") -Filter *.al -Recurse
 
 foreach ($file in $fileList) 
 {

@@ -946,6 +946,11 @@
     begin
         PrepareTraceObject(Request, TraceKey).Add(TraceKey, TraceValue);
     end;
+
+    internal procedure Trace(Request: Interface "NPR Front-End Async Request"; TraceKey: Text; TraceValue: BigInteger)
+    begin
+        PrepareTraceObject(Request, TraceKey).Add(TraceKey, TraceValue);
+    end;
     #endregion
 
     #region Event Publishers

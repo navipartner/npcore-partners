@@ -46,7 +46,7 @@ codeunit 6151023 "NPR POSAction: Voucher Top-up" implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-//###NPR_INJECT_FROM_FILE:POSActionTopUpVoucher.js###
+//###NPR_INJECT_FROM_FILE:POSActionTopupVoucher.js###
 'let main=async({workflow:l,parameters:u,popup:t,captions:e})=>{let o,i,n;if(u.ReferenceNo?o=u.ReferenceNo:o=await t.input({title:e.TopupVoucherTitle,caption:e.ReferenceNo,value:""}),o==null)return;const{VoucherNo:c}=await l.respond("validate_voucher",{referenceNo:o});if(!(c==null||c=="")){if(u.Amount<=0){if(i=await t.numpad({title:e.TopupVoucherTitle,caption:e.Amount,value:0,notBlank:!0}),i==null)return}else i=u.Amount;switch(u.DiscountType.toInt()){case u.DiscountType.Amount:if(u.DiscountAmount<=0){if(n=await t.numpad({title:e.TopupVoucherTitle,caption:e.DiscountAmount,value:0}),n==null)return}else n=u.DiscountAmount;break;case u.DiscountType.Percent:if(u.DiscountAmount<=0){if(n=await t.numpad({title:e.TopupVoucherTitle,caption:e.DiscountPercent,value:0}),n==null)return}else n=u.DiscountAmount;break;default:break}u.ShowVoucherCard&&await l.respond("show_voucher_card",{VoucherNo:c}),await l.respond("topup_voucher",{VoucherNo:c,amount:i,disc_amount:n})}};'
         );
     end;

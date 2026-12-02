@@ -3,7 +3,7 @@ All of it is compiled into one Microsoft Business Central ISV .app
 
 ## Build
 We support the latest Business Central SaaS major release and the preceding major release. As of 28 August 2026, BC28 is the latest release, so BC27 is the oldest supported version. OnPrem releases are out of scope.
-For local compilation, temporarily set `platform`, `application`, `runtime`, and `preprocessorSymbols` in both `Application/app.json` and `Test/app.json` to match the target version. The runtime is the BC major version minus 11, so BC28 uses runtime 17.0. The Base Application dependency is implicit through `platform` and `application`.
+For local compilation, temporarily set `platform`, `application`, `runtime`, and `preprocessorSymbols` in both `Application/app.json` and `backend-tests/app.json` to match the target version. The runtime is the BC major version minus 11, so BC28 uses runtime 17.0. The Base Application dependency is implicit through `platform` and `application`.
 Use the /bcdev claude skill to download symbols, compile, publish and run tests.
 Use the -suppressWarnings flag when compiling unless directed to show warnings.  
 When setting `preprocessorSymbols` for local compilation, define only the target version, for example `["BC28", "BC2800"]`. Each symbol selects code for that specific version, so additional symbols enable code paths that do not apply to the target. The codebase still contains guards for unsupported legacy versions. Those guards need deliberate cleanup and do not mean the versions are supported.
@@ -14,7 +14,14 @@ When setting `preprocessorSymbols` for local compilation, define only the target
 - We have our own API module in Application/src/_API and Application/src/_API_SERVICES which we use to expose modern REST apis instead of odata pages/codeunits.  
 The Fern .yml API documentation for our .al endpoints lives in a separate repository: https://github.com/navipartner/documentation  
 - We have a big control addin that runs our react based POS frontend, communicating with .al via Application/src/POS Core/POSDragonglass.Page.al
-- Our tests are in a separate BC .app in the repo root /Test/app.json.
+- Our backend AL unit tests live in `backend-tests/` (`/backend-tests/app.json`, previously `Test/`). PR CI runs them via `al-runner` (`NPR_FEATURE_MODE=off|on npm run test:backend`), while `.github/workflows/Prerelease.yaml` (on push to `main`/`master`), `.github/workflows/Nightly.yaml` (`vLatest_CLOUD`), and `.github/workflows/NightlyInsider.yaml` (`Insider_CLOUD`) run them on real BC containers.
+- Our frontend and POS action tests live under `frontend-tests/`:
+  - `frontend-tests/action-unit-tests/`: Vitest unit tests for POS Action `.js` files with mocked BC backend responses (`npm run test:action-unit`).
+  - `frontend-tests/action-integration-tests/`: Vitest integration tests firing real POS Action `.js` files against a minimal `al-runner` backend (`npm run test:action-integration`).
+  - `frontend-tests/playwright-integration/`: Playwright E2E tests against `al-runner` seeded with CRONUS + `PLAYWRIGHT.rapidstart` (`npm run test:playwright`).
+  - `frontend-tests/bombadil-fuzzy/`: Bombadil property-based POS lifecycle tests against `al-runner` (`npm run test:bombadil`; gated to `workflow_dispatch` in CI).
+- POS Action `.js` linting, esbuild minification (`esbuild-wasm@0.21.4`, matching the `NaviPartner.np-retail-workflow-language-support` VS Code extension), AL-JS contract checks, and feature-catalog checks run cross-platform on Linux/macOS/Windows via `npm run pos:check` and `npm run pos:minify:write` (updates changed/unbaselined actions; pass `-- --all` to rewrite baselined legacy files). The PowerShell wrappers in `Application/.scripts/` delegate to Node and require `npm install` at repo root.
+- Every test suite must pass with both `NPR_FEATURE_MODE=off` and `NPR_FEATURE_MODE=on` (uniformly flipping every row in `NPR Feature` and every discovered row in `NPR Feature Flag` to `false` or `true` after removing scheduled `NPR Get Feature Flags JQ` entries; `npm run flags:sync` refreshes the offline ConfigCat discovery snapshot and `npm run check:features` validates it).
 - Our PR pipelines validate the supported BC SaaS version window. For the few areas that need version-specific code, use compiler preprocessor symbols.
 - Our app contains a Sentry.io telemetry integration which we use instead of BCs application insights.  
 When troubleshooting performance, you can narrow down what exactly is taking time by using codeunits:  

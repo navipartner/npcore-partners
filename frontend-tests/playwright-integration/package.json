@@ -1,0 +1,19 @@
+{
+  "name": "np-pos-e2e-integration-tests",
+  "version": "1.0.0",
+  "description": "Playwright POS integration tests backed by al-runner (CRONUS + PLAYWRIGHT.rapidstart)",
+  "scripts": {
+    "e2e": "node run-playwright.mjs",
+    "e2e:install": "playwright install chromium",
+    "e2e:headed": "playwright test --headed",
+    "e2e:debug": "playwright test --debug",
+    "e2e:record": "playwright codegen"
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.54.2",
+    "@types/node": "^24.0.12",
+    "dotenv": "^16.0.0"
+  }
+}

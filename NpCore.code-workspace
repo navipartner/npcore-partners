@@ -5,8 +5,12 @@
       "path": "./Application"
     },
     {
-      "name": "TEST",
-      "path": "./Test"
+      "name": "BACKEND TESTS",
+      "path": "./backend-tests"
+    },
+    {
+      "name": "FRONTEND TESTS",
+      "path": "./frontend-tests"
     }
   ],
   "settings": {

@@ -58,7 +58,7 @@ codeunit 6014600 "NPR POS Action: EndOfDay V4" implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-//###NPR_INJECT_FROM_FILE:POSActionEndOfDayV4.Codeunit.js###
+//###NPR_INJECT_FROM_FILE:POSActionEndOfDayv4.Codeunit.js###
 'let main=async({workflow:a,popup:s,scope:o,parameters:t})=>{const r=t["Auto-Open Cash Drawer"];await a.respond("ValidateRequirements");let n=await a.respond("DiscoverEftIntegrationsForEndOfDay");debugger;for(var e=0;e<n.length;e++)await a.run(n[e].WorkflowName,{context:n[e]});r&&await a.respond("OpenCashDrawer"),await a.respond("DoEndOfDay")};'
         );
     end;

@@ -4,7 +4,7 @@ const main = async ({ workflow, popup, parameters, captions, context }) => {
         return;
     };
 
-    if ((parameters.SelectionDialogType == parameters.SelectionDialogType.["TextField"]) &&
+    if ((parameters.SelectionDialogType == parameters.SelectionDialogType["TextField"]) &&
         ((parameters.Setting == parameters.Setting["Choose Receipt"]) ||
             (parameters.Setting == parameters.Setting["Choose Receipt Large"]))) {
         var result = await popup.input({ title: captions.Title, caption: captions.EnterReceiptNoLbl, value: "" })

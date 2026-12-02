@@ -2,7 +2,9 @@
 #The purpose is to always make it opt-in when we want to expose internals of the NPRetail to 3rd party dependencies, either our own customer extensions or partner extensions.
 
 
-Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
+    Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+}
 $ErrorActionPreference = "Stop"
 
 function Get-ObjectType {
@@ -97,7 +99,7 @@ function IsObjectMarkedAsPublic {
 }
 
 
-$fileList = Get-ChildItem -Path ..\src\ -Filter *.al -Recurse
+$fileList = Get-ChildItem -Path (Join-Path (Join-Path $PSScriptRoot "..") "src") -Filter *.al -Recurse
 $throwError = $false;
 
 foreach ($file in $fileList) 

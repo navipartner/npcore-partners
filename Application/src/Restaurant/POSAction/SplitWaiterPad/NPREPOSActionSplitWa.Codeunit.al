@@ -49,7 +49,6 @@ codeunit 6150668 "NPR NPRE POSAction: Split Wa." implements "NPR IPOS Workflow"
     local procedure GetActionScript(): Text
     begin
         exit(
-        //###NPR_INJECT_FROM_FILE:NPREPOSActionSplitWa.js###
 'let main=async({workflow:a,popup:d,parameters:i,context:e,captions:s})=>{debugger;if(await a.respond("addPresetValuesToContext"),!e.seatingCode)if(e.seatingCode="",i.FixedSeatingCode)e.seatingCode=i.FixedSeatingCode;else switch(i.InputType+""){case"0":e.seatingCode=await d.input({caption:s.InputTypeLabel});break;case"1":e.seatingCode=await d.numpad({caption:s.InputTypeLabel});break;case"2":await a.respond("seatingInput");break}!e.seatingCode||(e.waiterPadNo||e.seatingCode&&await a.respond("selectWaiterPad"),e.waiterPadNo&&await a.respond("splitWaiterPad"))};'
         );
     end;

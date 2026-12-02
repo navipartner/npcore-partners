@@ -2,7 +2,9 @@
 #Anything outside outside _public, missing the internal flag will get it set.
 
 
-Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
+    Set-ExecutionPolicy -ExecutionPolicy Unrestricted -Scope Process
+}
 $ErrorActionPreference = 'Stop';
 
 function Get-ObjectType {
@@ -113,7 +115,7 @@ function SetAsPrivate {
 }
 
 
-$fileList = Get-ChildItem -Path ..\src\ -Filter *.al -Recurse
+$fileList = Get-ChildItem -Path (Join-Path (Join-Path $PSScriptRoot "..") "src") -Filter *.al -Recurse
 
 foreach ($file in $fileList) {
     try {            

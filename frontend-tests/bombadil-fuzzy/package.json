@@ -1,0 +1,12 @@
+{
+  "name": "@npcore/bombadil-fuzzy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node ./run-bombadil.mjs"
+  },
+  "devDependencies": {
+    "@antithesishq/bombadil": "0.8.0"
+  }
+}
