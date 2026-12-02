@@ -14,6 +14,16 @@ export const AL_LIB_PATH = path.join(
   'Libraries',
   'LibraryAlRunnerFeatures.Codeunit.al'
 );
+export const AL_LIB_PATHS = [
+  AL_LIB_PATH,
+  path.join(
+    REPO_ROOT,
+    'property-tests',
+    'src',
+    'Libraries',
+    'PropFeatureInitializer.Codeunit.al'
+  ),
+];
 
 const BEGIN_MARKER = '// BEGIN DISCOVERED CONFIGCAT FLAGS';
 const END_MARKER = '// END DISCOVERED CONFIGCAT FLAGS';
@@ -124,21 +134,25 @@ export async function discoverConfigCatFlags({
 }
 
 export function syncSnapshotIntoAl(flags) {
-  const text = fs.readFileSync(AL_LIB_PATH, 'utf8');
-  const start = text.indexOf(BEGIN_MARKER);
-  const end = text.indexOf(END_MARKER);
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error(`Missing ${BEGIN_MARKER} / ${END_MARKER} markers in ${AL_LIB_PATH}`);
-  }
   const names = Object.keys(flags).sort((a, b) => a.localeCompare(b));
   const lines = names.map((n) => `        EnsureDiscoveredFlag('${n.replace(/'/g, "''")}');`);
   const replacement = `${BEGIN_MARKER}\n${lines.join('\n')}\n        ${END_MARKER}`;
-  const next = text.slice(0, start) + replacement + text.slice(end + END_MARKER.length);
-  if (next !== text) {
-    fs.writeFileSync(AL_LIB_PATH, next, 'utf8');
-    return true;
+  let anyChanged = false;
+  for (const libPath of AL_LIB_PATHS) {
+    if (!fs.existsSync(libPath)) continue;
+    const text = fs.readFileSync(libPath, 'utf8');
+    const start = text.indexOf(BEGIN_MARKER);
+    const end = text.indexOf(END_MARKER);
+    if (start === -1 || end === -1 || end <= start) {
+      throw new Error(`Missing ${BEGIN_MARKER} / ${END_MARKER} markers in ${libPath}`);
+    }
+    const next = text.slice(0, start) + replacement + text.slice(end + END_MARKER.length);
+    if (next !== text) {
+      fs.writeFileSync(libPath, next, 'utf8');
+      anyChanged = true;
+    }
   }
-  return false;
+  return anyChanged;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

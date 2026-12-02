@@ -43,6 +43,11 @@
       "publisher": "NaviPartner"
     },
     {
+      "id": "d4c7a91e-3b8f-4e2a-9c6d-1f5e8a2b7c39",
+      "name": "NP Retail Property Tests",
+      "publisher": "NaviPartner"
+    },
+    {
       "id": "e1436b1a-ab41-4719-89c3-f3a703607dbf",
       "name": "NP Retail Integration Test toolkit",
       "publisher": "NaviPartner"

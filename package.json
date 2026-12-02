@@ -22,6 +22,7 @@
     "test:playwright": "node frontend-tests/playwright-integration/run-playwright.mjs",
     "test:bombadil": "node frontend-tests/bombadil-fuzzy/run-bombadil.mjs",
     "test:backend": "node tools/al-tests/run-backend-tests.mjs",
+    "test:property": "node tools/al-tests/run-property-tests.mjs",
     "test:all": "node tools/run-all-checks.mjs"
   },
   "devDependencies": {

@@ -801,9 +801,13 @@ async function main() {
   const appJsonPath = path.join(REPO_ROOT, 'Application', 'app.json');
   const appSourceCopPath = path.join(REPO_ROOT, 'Application', 'AppSourceCop.json');
   const testAppJsonPath = path.join(REPO_ROOT, 'backend-tests', 'app.json');
+  const propTestAppJsonPath = path.join(REPO_ROOT, 'property-tests', 'app.json');
   const origAppJson = fs.readFileSync(appJsonPath);
   const origAppSourceCopJson = fs.existsSync(appSourceCopPath) ? fs.readFileSync(appSourceCopPath) : null;
   const origTestAppJson = fs.readFileSync(testAppJsonPath);
+  const origPropTestAppJson = fs.existsSync(propTestAppJsonPath)
+    ? fs.readFileSync(propTestAppJsonPath)
+    : null;
   const baseAppManifest = JSON.parse(origAppJson.toString('utf8'));
 
   console.log(
@@ -833,6 +837,9 @@ async function main() {
         fs.writeFileSync(appSourceCopPath, origAppSourceCopJson);
       }
       fs.writeFileSync(testAppJsonPath, origTestAppJson);
+      if (origPropTestAppJson !== null) {
+        fs.writeFileSync(propTestAppJsonPath, origPropTestAppJson);
+      }
     } catch {
       // best effort restore
     }
@@ -930,6 +937,44 @@ async function main() {
 
       if (!testRes.ok) {
         process.exitCode = 1;
+      }
+
+      if (origPropTestAppJson !== null) {
+        const propManifest = JSON.parse(origPropTestAppJson.toString('utf8'));
+        propManifest.platform = '1.0.0.0';
+        propManifest.application = `${bcMajor}.0.0.0`;
+        propManifest.runtime = runtimeVer;
+        propManifest.preprocessorSymbols = preprocessorSymbols;
+        for (const dep of propManifest.dependencies || []) {
+          if (dep.publisher === 'Microsoft') {
+            dep.version = `${bcMajor}.0.0.0`;
+          } else if (dep.id === appManifest.id) {
+            dep.version = `${bcMajor}.0.0.0`;
+          }
+        }
+        fs.writeFileSync(propTestAppJsonPath, JSON.stringify(propManifest, null, 2), 'utf8');
+
+        const propRuleset = buildEffectiveRuleset(
+          path.join(REPO_ROOT, 'property-tests', wfConfig.rulesetFile || 'main.ruleset.json'),
+          workDir,
+          'property-tests'
+        );
+        const propOutPath = path.join(compiledAppDir, `NaviPartner_NP Retail Property Tests_${bcMajor}.app`);
+
+        const propRes = runAlc({
+          label: `property-tests (BC${bcMajor})`,
+          compiler,
+          projectDir: path.join(REPO_ROOT, 'property-tests'),
+          packageCachePaths: [symbolsDir, compiledAppDir],
+          outAppPath: propOutPath,
+          rulesetPath: propRuleset,
+          analyzers: testAnalyzers,
+          errorLogPath: path.join(workDir, 'property-tests-errorlog.json'),
+        });
+
+        if (!propRes.ok) {
+          process.exitCode = 1;
+        }
       }
     }
   } finally {

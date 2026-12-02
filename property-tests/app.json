@@ -1,0 +1,57 @@
+{
+  "id": "d4c7a91e-3b8f-4e2a-9c6d-1f5e8a2b7c39",
+  "name": "NP Retail Property Tests",
+  "publisher": "NaviPartner",
+  "version": "1.0.0.0",
+  "brief": "Property-based AL test suites for NP Retail POS invariants.",
+  "description": "Standalone AL property test app fuzzing POS posting, discount bounds, money conservation, and park/restore invariants under al-runner.",
+  "privacyStatement": "",
+  "EULA": "",
+  "help": "",
+  "url": "",
+  "logo": "",
+  "dependencies": [
+    {
+      "id": "992c2309-cca4-43cb-9e41-911f482ec088",
+      "publisher": "NaviPartner",
+      "name": "NP Retail",
+      "version": "2700.0.0.0"
+    },
+    {
+      "id": "5d86850b-0d76-4eca-bd7b-951ad998e997",
+      "publisher": "Microsoft",
+      "name": "Tests-TestLibraries",
+      "version": "27.0.0.0"
+    },
+    {
+      "id": "23de40a6-dfe8-4f80-80db-d70f83ce8caf",
+      "publisher": "Microsoft",
+      "name": "Test Runner",
+      "version": "27.0.0.0"
+    }
+  ],
+  "screenshots": [],
+  "platform": "1.0.0.0",
+  "application": "27.0.0.0",
+  "idRanges": [
+    {
+      "from": 87000,
+      "to": 87999
+    }
+  ],
+  "contextSensitiveHelpUrl": "https://docs.navipartner.com/",
+  "runtime": "16.0",
+  "target": "OnPrem",
+  "features": [
+    "NoImplicitWith"
+  ],
+  "preprocessorSymbols": [
+    "BC27",
+    "BC2700"
+  ],
+  "resourceExposurePolicy": {
+    "allowDownloadingSource": true,
+    "allowDebugging": true,
+    "includeSourceInSymbolFile": true
+  }
+}

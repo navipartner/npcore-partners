@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const APP_SRC_DIR = path.join(REPO_ROOT, 'Application/src');
-const AL_RUNNER_LIB_PATH = path.join(
-  REPO_ROOT,
-  'backend-tests/src/Libraries/LibraryAlRunnerFeatures.Codeunit.al'
-);
+const AL_RUNNER_LIB_PATHS = [
+  path.join(REPO_ROOT, 'backend-tests/src/Libraries/LibraryAlRunnerFeatures.Codeunit.al'),
+  path.join(REPO_ROOT, 'property-tests/src/Libraries/PropFeatureInitializer.Codeunit.al'),
+];
 
 function walkAlFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -93,30 +93,52 @@ function parseDiscoveredSnapshot(libText) {
 
 const alFiles = walkAlFiles(APP_SRC_DIR);
 const { flags: appConfigCatFlags, unresolved } = parseApplicationConfigCatFlags(alFiles);
-const libText = fs.readFileSync(AL_RUNNER_LIB_PATH, 'utf8');
-const discoveredFlags = parseDiscoveredSnapshot(libText);
 
 const errors = [];
-
 const warnings = [];
+let primaryDiscoveredFlags = new Set();
 
-if (discoveredFlags.size === 0) {
-  errors.push(
-    'LibraryAlRunnerFeatures.Codeunit.al has no discovered ConfigCat flags. Run `npm run flags:sync`.'
-  );
-}
-if (!/NPRFeature\.ModifyAll\(Enabled,\s*Enabled\)/.test(libText)) {
-  errors.push('LibraryAlRunnerFeatures.Codeunit.al must flip all NPR Feature rows uniformly via ModifyAll.');
-}
-if (!/NPRFeatureFlag\.ModifyAll\(Value,\s*Format\(Enabled\)\)/.test(libText)) {
-  errors.push('LibraryAlRunnerFeatures.Codeunit.al must flip all NPR Feature Flag rows uniformly via ModifyAll.');
-}
-if (!/Codeunit::"NPR Get Feature Flags JQ"/.test(libText)) {
-  errors.push('LibraryAlRunnerFeatures.Codeunit.al must remove scheduled NPR Get Feature Flags JQ entries.');
+for (const libPath of AL_RUNNER_LIB_PATHS) {
+  const relPath = path.relative(REPO_ROOT, libPath);
+  if (!fs.existsSync(libPath)) {
+    errors.push(`Missing AL feature initializer: ${relPath}`);
+    continue;
+  }
+  const libText = fs.readFileSync(libPath, 'utf8');
+  const discoveredFlags = parseDiscoveredSnapshot(libText);
+  if (primaryDiscoveredFlags.size === 0) {
+    primaryDiscoveredFlags = discoveredFlags;
+  } else {
+    for (const flag of primaryDiscoveredFlags) {
+      if (!discoveredFlags.has(flag)) {
+        errors.push(`${relPath} is missing ConfigCat flag "${flag}" present in LibraryAlRunnerFeatures. Run \`npm run flags:sync\`.`);
+      }
+    }
+    for (const flag of discoveredFlags) {
+      if (!primaryDiscoveredFlags.has(flag)) {
+        errors.push(`${relPath} has extra ConfigCat flag "${flag}" missing from LibraryAlRunnerFeatures. Run \`npm run flags:sync\`.`);
+      }
+    }
+  }
+
+  if (discoveredFlags.size === 0) {
+    errors.push(
+      `${relPath} has no discovered ConfigCat flags. Run \`npm run flags:sync\`.`
+    );
+  }
+  if (!/NPRFeature\.ModifyAll\(Enabled,\s*Enabled\)/.test(libText)) {
+    errors.push(`${relPath} must flip all NPR Feature rows uniformly via ModifyAll.`);
+  }
+  if (!/NPRFeatureFlag\.ModifyAll\(Value,\s*Format\(Enabled\)\)/.test(libText)) {
+    errors.push(`${relPath} must flip all NPR Feature Flag rows uniformly via ModifyAll.`);
+  }
+  if (!/Codeunit::"NPR Get Feature Flags JQ"/.test(libText)) {
+    errors.push(`${relPath} must remove scheduled NPR Get Feature Flags JQ entries.`);
+  }
 }
 
 for (const flag of appConfigCatFlags) {
-  if (!discoveredFlags.has(flag)) {
+  if (!primaryDiscoveredFlags.has(flag)) {
     warnings.push(
       `ConfigCat flag "${flag}" is checked in Application/src/ but not returned by ConfigCat staging discovery (will evaluate false, matching real BC).`
     );
@@ -128,7 +150,7 @@ for (const u of unresolved) {
 }
 
 console.log(
-  `Feature catalog check: ${discoveredFlags.size} discovered ConfigCat flags, ${appConfigCatFlags.size} active Application/src flags checked, uniform NPR Feature + NPR Feature Flag table flip verified (${errors.length} errors, ${warnings.length} warnings).`
+  `Feature catalog check: ${primaryDiscoveredFlags.size} discovered ConfigCat flags across ${AL_RUNNER_LIB_PATHS.length} AL initializers, ${appConfigCatFlags.size} active Application/src flags checked, uniform NPR Feature + NPR Feature Flag table flip verified (${errors.length} errors, ${warnings.length} warnings).`
 );
 for (const w of warnings) console.log(`  warning: ${w}`);
 
