@@ -101,13 +101,26 @@ table 6151266 "NPR NPRE Upsell"
     begin
         TestField("External System Id");
 
+        if Rec."Line No." = 0 then begin
+            Upsell.SetCurrentKey("External Table", "External System Id", "Line No.");
+            Upsell.Ascending(true);
+            Upsell.SetRange("External Table", Rec."External Table");
+            Upsell.SetRange("External System Id", Rec."External System Id");
+            if Upsell.FindLast() then
+                Rec."Line No." := Upsell."Line No." + 10000
+            else
+                Rec."Line No." := 10000;
+        end;
+
+        Clear(Upsell);
         Upsell.SetCurrentKey("External Table", "External System Id", "Sort Key");
         Upsell.Ascending(true);
         Upsell.SetRange("External Table", Rec."External Table");
         Upsell.SetRange("External System Id", Rec."External System Id");
-        if Upsell.FindLast() then;
-
-        Rec."Sort Key" := Upsell."Sort Key" + 10000;
+        if Upsell.FindLast() then
+            Rec."Sort Key" := Upsell."Sort Key" + 10000
+        else
+            Rec."Sort Key" := 10000;
     end;
 
     procedure MoveUp()

@@ -341,14 +341,14 @@ codeunit 85016 "NPR MM API Smoke Test"
     procedure UpdateMemberImage()
     var
         MemberApiLibrary: Codeunit "NPR Library - Member XML API";
-        MemberMedia: Codeunit "NPR MMMemberImageMediaHandler";
-
+        MemberImageMediaFeature: Codeunit "NPR MemberImageMediaFeature";
         Assert: Codeunit Assert;
         TempBlob: Codeunit "Temp Blob";
         OutStr: OutStream;
         ScannerStation: Code[10];
         SourceImageB64: Text;
         ApiStatus: Boolean;
+        WasCloudflareEnabled: Boolean;
     begin
         SourceImageB64 :=
             'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAAsTAAALEwEAmpwYAAAA' +
@@ -371,28 +371,27 @@ codeunit 85016 "NPR MM API Smoke Test"
         CreateMembership();
         AddMembershipMemberWorker();
 
-        // [TEST]
+        // [TEST] Pin Cloudflare off so this XML smoke test exercises local BC Media storage offline in both feature modes.
+        MemberImageMediaFeature.AddFeature();
+        WasCloudflareEnabled := MemberImageMediaFeature.IsFeatureEnabled();
+        MemberImageMediaFeature.SetFeatureEnabled(false);
+
         if (_LastMember.Image.HasValue()) then
             Error('Initial member is not expected to have picture.');
 
         ClearLastError();
         ApiStatus := MemberApiLibrary.UpdateMemberImageAPI(_LastMember."External Member No.", SourceImageB64, ScannerStation);
-        Assert.IsTrue(true, StrSubstNo('Update member API failed: %1', GetLastErrorText()));
+        MemberImageMediaFeature.SetFeatureEnabled(WasCloudflareEnabled);
+        Assert.IsTrue(ApiStatus, StrSubstNo('Update member API failed: %1', GetLastErrorText()));
 
         _LastMember.Get(_LastMember."Entry No.");
+        if (not _LastMember.Image.HasValue()) then
+            Error('Member is expected to have picture after update.');
 
-        if (MemberMedia.IsFeatureEnabled()) then begin
-            Assert.IsTrue(MemberMedia.HaveMemberImage(_LastMember.SystemId), 'Member image is expected to be stored in Cloudflare R2 storage.');
-
-        end else begin
-            if (not _LastMember.Image.HasValue()) then
-                Error('Member is expected to have picture after update.');
-
-            TempBlob.CreateOutStream(OutStr);
-            _LastMember.Image.ExportStream(OutStr);
-            // PNG byte encoding differs by platform; assert the stored-picture contract instead.
-            Assert.IsTrue(TempBlob.Length() > 0, 'Stored member picture is empty.');
-        end;
+        TempBlob.CreateOutStream(OutStr);
+        _LastMember.Image.ExportStream(OutStr);
+        // PNG byte encoding differs by platform; assert the stored-picture contract instead.
+        Assert.IsTrue(TempBlob.Length() > 0, 'Stored member picture is empty.');
     end;
 
     [Test]

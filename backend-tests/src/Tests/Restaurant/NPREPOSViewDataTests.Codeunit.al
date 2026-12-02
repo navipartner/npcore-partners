@@ -761,6 +761,10 @@
         FrontEnd: Codeunit "NPR POS Front End Management";
         POSSession: Codeunit "NPR POS Session";
         LayoutVersion: Text;
+        Locations: JsonArray;
+        LocationObj: JsonObject;
+        ComponentsToken: JsonToken;
+        ComponentObj: JsonObject;
     begin
         // [SCENARIO] Moving a component that is not a table still reaches a POS already showing the floor plan
         //
@@ -783,8 +787,97 @@
         // [WHEN] The view is updated quoting the version from before the move
         RunViewUpdate(POSSession, FrontEnd, LayoutVersion);
 
-        // [THEN] The layout is pushed again
-        PopFrontEndRequest(POSSession, LayoutRefreshMethodTok);
+        // [THEN] The layout is pushed again and carries the moved decoration's updated blob
+        Locations := PopFrontEndArray(POSSession, LayoutRefreshMethodTok, 'locations');
+        _Assert.IsTrue(
+            FindObjectByValue(Locations, 'id', _SeatingLocation.Code, LocationObj),
+            'The pushed layout should include the seating location containing the moved decoration.');
+        _Assert.IsTrue(LocationObj.Get('components', ComponentsToken), 'The seating location should include its components array.');
+        _Assert.IsTrue(
+            FindObjectByValue(ComponentsToken.AsArray(), 'id', LocationLayout.Code, ComponentObj),
+            'The pushed layout should include the moved decoration component.');
+        _Assert.AreEqual(
+            '{"x":420,"y":240}', GetText(ComponentObj, 'blob'),
+            'The moved decoration blob should preserve the updated coordinates.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TableLayoutBlobs_RewritesChairsAndPreservesRawNonChairsBlob()
+    var
+        SeatingWithChairs: Record "NPR NPRE Seating";
+        SeatingWithoutChairs: Record "NPR NPRE Seating";
+        LayoutWithChairs: Record "NPR NPRE Location Layout";
+        LayoutWithoutChairs: Record "NPR NPRE Location Layout";
+        FrontEnd: Codeunit "NPR POS Front End Management";
+        POSSession: Codeunit "NPR POS Session";
+        LayoutVersion: Text;
+        Locations: JsonArray;
+        LocationObj: JsonObject;
+        ComponentsToken: JsonToken;
+        Components: JsonArray;
+        ComponentObj: JsonObject;
+        BlobObj: JsonObject;
+        ChairsToken: JsonToken;
+        ChairsObj: JsonObject;
+        ValueToken: JsonToken;
+    begin
+        // [SCENARIO] Layout push rewrites chairs metadata from Seating on table components that carry a chairs key
+        // and preserves the raw Frontend Properties blob verbatim on table components without one (without carrying
+        // over PropertiesString from an earlier table).
+        Initialize();
+        StartPOSSession(POSSession, FrontEnd);
+        _LibraryRestaurant.CreateSeating(SeatingWithChairs, _SeatingLocation.Code);
+        SeatingWithChairs.Capacity := 6;
+        SeatingWithChairs."Min Party Size" := 2;
+        SeatingWithChairs."Max Party Size" := 8;
+        SeatingWithChairs.Modify();
+
+        _LibraryRestaurant.CreateSeating(SeatingWithoutChairs, _SeatingLocation.Code);
+        LayoutVersion := RunViewSetup(POSSession, FrontEnd);
+
+        LayoutWithChairs.SetRange("Seating Location", _SeatingLocation.Code);
+        LayoutWithChairs.SetRange(Code, SeatingWithChairs.Code);
+        LayoutWithChairs.FindFirst();
+        MoveComponent(LayoutWithChairs, '{"x":1,"chairs":{"count":99,"min":0,"max":0}}');
+
+        LayoutWithoutChairs.SetRange("Seating Location", _SeatingLocation.Code);
+        LayoutWithoutChairs.SetRange(Code, SeatingWithoutChairs.Code);
+        LayoutWithoutChairs.FindFirst();
+        MoveComponent(LayoutWithoutChairs, '{"x":5,"y":6}');
+
+        // [WHEN] The view is updated after both table blobs are populated
+        RunViewUpdate(POSSession, FrontEnd, LayoutVersion);
+
+        // [THEN] Both tables appear in the pushed layout with the expected blobs
+        Locations := PopFrontEndArray(POSSession, LayoutRefreshMethodTok, 'locations');
+        _Assert.IsTrue(
+            FindObjectByValue(Locations, 'id', _SeatingLocation.Code, LocationObj),
+            'The pushed layout should include the seating location containing both tables.');
+        _Assert.IsTrue(LocationObj.Get('components', ComponentsToken), 'The seating location should include its components array.');
+        Components := ComponentsToken.AsArray();
+
+        _Assert.IsTrue(
+            FindObjectByValue(Components, 'id', SeatingWithChairs.Code, ComponentObj),
+            'The pushed layout should include the table with chairs metadata.');
+        _Assert.IsTrue(
+            BlobObj.ReadFrom(GetText(ComponentObj, 'blob')),
+            'The table with chairs should carry valid JSON in its blob.');
+        _Assert.IsTrue(BlobObj.Get('chairs', ChairsToken), 'The table blob should still contain the chairs object.');
+        ChairsObj := ChairsToken.AsObject();
+        _Assert.IsTrue(ChairsObj.Get('count', ValueToken), 'The chairs object should include count.');
+        _Assert.AreEqual(6, ValueToken.AsValue().AsInteger(), 'chairs.count should reflect Seating.Capacity.');
+        _Assert.IsTrue(ChairsObj.Get('min', ValueToken), 'The chairs object should include min.');
+        _Assert.AreEqual(2, ValueToken.AsValue().AsInteger(), 'chairs.min should reflect Seating."Min Party Size".');
+        _Assert.IsTrue(ChairsObj.Get('max', ValueToken), 'The chairs object should include max.');
+        _Assert.AreEqual(8, ValueToken.AsValue().AsInteger(), 'chairs.max should reflect Seating."Max Party Size".');
+
+        _Assert.IsTrue(
+            FindObjectByValue(Components, 'id', SeatingWithoutChairs.Code, ComponentObj),
+            'The pushed layout should include the table without chairs metadata.');
+        _Assert.AreEqual(
+            '{"x":5,"y":6}', GetText(ComponentObj, 'blob'),
+            'The table without chairs should preserve its raw Frontend Properties blob verbatim.');
     end;
 
     [Test]

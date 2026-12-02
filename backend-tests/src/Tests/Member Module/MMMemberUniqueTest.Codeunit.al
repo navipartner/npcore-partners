@@ -204,13 +204,16 @@ codeunit 85296 "NPR MM Member Unique Test"
         Capture: Record "NPR MM Member Info Capture";
         Assert: Codeunit Assert;
         Tokens: List of [Text];
+        WasEnabled: Boolean;
     begin
         // [SCENARIO] FOREIGN context with an external member no -> serialize on that shared cross-instance identity.
+        WasEnabled := SetMemberUniqueIdGuardFeature(true);
         Community."Create Member UI Violation" := Community."Create Member UI Violation"::Error;
         Capture."Information Context" := Capture."Information Context"::FOREIGN;
         Capture."External Member No" := 'EXT-123';
 
         MembershipMgt.GetMemberIdClaimTokens(Community, Capture, Tokens);
+        SetMemberUniqueIdGuardFeature(WasEnabled);
 
         Assert.AreEqual(1, Tokens.Count(), 'FOREIGN with an external member no should emit exactly one lock token.');
         Assert.AreEqual('EXT-NO:EXT-123', Tokens.Get(1), 'FOREIGN token must be the EXT-NO-prefixed external member no.');
@@ -225,16 +228,51 @@ codeunit 85296 "NPR MM Member Unique Test"
         Capture: Record "NPR MM Member Info Capture";
         Assert: Codeunit Assert;
         Tokens: List of [Text];
+        WasEnabled: Boolean;
     begin
         // [SCENARIO] Blank external no under FOREIGN means "mint a fresh local number" (a distinct member), not a shared
         // identity -> no token. Otherwise concurrent distinct foreign creates would falsely serialize on a constant 'EXT-NO:'.
+        WasEnabled := SetMemberUniqueIdGuardFeature(true);
         Community."Create Member UI Violation" := Community."Create Member UI Violation"::Error;
         Capture."Information Context" := Capture."Information Context"::FOREIGN;
         Capture."External Member No" := '';
 
         MembershipMgt.GetMemberIdClaimTokens(Community, Capture, Tokens);
+        SetMemberUniqueIdGuardFeature(WasEnabled);
 
         Assert.AreEqual(0, Tokens.Count(), 'FOREIGN with a blank external member no must emit no token.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ClaimTokens_ForeignFeatureDisabled_EmitsNoToken()
+    var
+        MembershipMgt: Codeunit "NPR MM MembershipMgtInternal";
+        Community: Record "NPR MM Member Community";
+        Capture: Record "NPR MM Member Info Capture";
+        Assert: Codeunit Assert;
+        Tokens: List of [Text];
+        WasEnabled: Boolean;
+    begin
+        // [SCENARIO] With MemberUniqueIdGuardFeature disabled, even a non-blank FOREIGN external no emits no claim token.
+        WasEnabled := SetMemberUniqueIdGuardFeature(false);
+        Community."Create Member UI Violation" := Community."Create Member UI Violation"::Error;
+        Capture."Information Context" := Capture."Information Context"::FOREIGN;
+        Capture."External Member No" := 'EXT-123';
+
+        MembershipMgt.GetMemberIdClaimTokens(Community, Capture, Tokens);
+        SetMemberUniqueIdGuardFeature(WasEnabled);
+
+        Assert.AreEqual(0, Tokens.Count(), 'Disabled MemberUniqueIdGuardFeature must emit no lock token.');
+    end;
+
+    local procedure SetMemberUniqueIdGuardFeature(Enabled: Boolean) PreviousEnabled: Boolean
+    var
+        ClaimFeature: Codeunit "NPR MemberUniqueIdGuardFeature";
+    begin
+        ClaimFeature.AddFeature();
+        PreviousEnabled := ClaimFeature.IsFeatureEnabled();
+        ClaimFeature.SetFeatureEnabled(Enabled);
     end;
 
     // -------- NPR MM MemberIdClaim: acquire / reject-while-held / release --------

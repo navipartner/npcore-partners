@@ -243,7 +243,6 @@ codeunit 85101 "NPR POS Action Layaway Tests"
         end;
 
         if not Initialized then begin
-            NPRLibraryPOSMasterData.CreateItemForPOSSaleUsage(Item, POSUnit, POSStore);
             NPRLibraryPOSMasterData.CreatePOSSetup(POSSetup);
             NPRLibraryPOSMasterData.CreateDefaultPostingSetup(POSPostingProfile);
             NPRLibraryPOSMasterData.CreatePOSStore(POSStore, POSPostingProfile.Code);
@@ -278,30 +277,62 @@ codeunit 85101 "NPR POS Action Layaway Tests"
     var
         GLAccount: Record "G/L Account";
         GeneralPostingSetup: Record "General Posting Setup";
-        VATPostSetup: Record "VAT Posting Setup";
     begin
-        if GeneralPostingSetup.Get(SalePOS."Gen. Bus. Posting Group", GenProdPostingGroup) then
-            if GeneralPostingSetup."Sales Prepayments Account" = '' then begin
-                LibraryERM.CreateGLAccount(GLAccount);
+        if not GeneralPostingSetup.Get(SalePOS."Gen. Bus. Posting Group", GenProdPostingGroup) then
+            exit;
+
+        if GeneralPostingSetup."Sales Prepayments Account" = '' then begin
+            LibraryERM.CreateGLAccount(GLAccount);
+            GLAccount.Validate("Gen. Prod. Posting Group", Item."Gen. Prod. Posting Group");
+            GLAccount.Validate("VAT Prod. Posting Group", Item."VAT Prod. Posting Group");
+            GLAccount.Modify();
+            GeneralPostingSetup.Validate("Sales Prepayments Account", GLAccount."No.");
+            GeneralPostingSetup.Modify();
+        end else begin
+            GLAccount.Get(GeneralPostingSetup."Sales Prepayments Account");
+            if GLAccount."Gen. Prod. Posting Group" = '' then begin
                 GLAccount.Validate("Gen. Prod. Posting Group", Item."Gen. Prod. Posting Group");
-                if GLAccount."VAT Prod. Posting Group" = '' then
-                    GLAccount.Validate("VAT Prod. Posting Group", Item."VAT Prod. Posting Group");
                 GLAccount.Modify();
-                if not VATPostSetup.Get(SalePOS."VAT Bus. Posting Group", GLAccount."VAT Prod. Posting Group") then
-                    LibraryERM.CreateVATPostingSetup(VATPostSetup, SalePOS."VAT Bus. Posting Group", GLAccount."VAT Prod. Posting Group");
-                GeneralPostingSetup.Validate("Sales Prepayments Account", GLAccount."No.");
-                GeneralPostingSetup.Modify();
-            end else begin
-                GLAccount.Get(GeneralPostingSetup."Sales Prepayments Account");
-                if GLAccount."Gen. Prod. Posting Group" = '' then begin
-                    GLAccount.Validate("Gen. Prod. Posting Group", Item."Gen. Prod. Posting Group");
-                    GLAccount.Modify();
-                end;
-                if GLAccount."VAT Prod. Posting Group" = '' then begin
-                    GLAccount.Validate("VAT Prod. Posting Group", Item."VAT Prod. Posting Group");
-                    GLAccount.Modify();
-                end;
             end;
+            if GLAccount."VAT Prod. Posting Group" = '' then begin
+                GLAccount.Validate("VAT Prod. Posting Group", Item."VAT Prod. Posting Group");
+                GLAccount.Modify();
+            end;
+        end;
+
+        EnsureCompleteVATPostingSetup(SalePOS."VAT Bus. Posting Group", GLAccount."VAT Prod. Posting Group");
+    end;
+
+    local procedure EnsureCompleteVATPostingSetup(VATBusPostingGroup: Code[20]; VATProdPostingGroup: Code[20])
+    var
+        VATPostSetup: Record "VAT Posting Setup";
+        Modified: Boolean;
+    begin
+        if not VATPostSetup.Get(VATBusPostingGroup, VATProdPostingGroup) then begin
+            LibraryERM.CreateVATPostingSetup(VATPostSetup, VATBusPostingGroup, VATProdPostingGroup);
+            VATPostSetup.Validate("VAT Calculation Type", VATPostSetup."VAT Calculation Type"::"Normal VAT");
+            VATPostSetup.Validate("VAT %", 25);
+            VATPostSetup.Validate("VAT Identifier", CopyStr(VATProdPostingGroup, 1, MaxStrLen(VATPostSetup."VAT Identifier")));
+            VATPostSetup.Validate("Sales VAT Account", LibraryERM.CreateGLAccountNo());
+            VATPostSetup.Validate("Purchase VAT Account", LibraryERM.CreateGLAccountNo());
+            VATPostSetup.Modify(true);
+            exit;
+        end;
+
+        if VATPostSetup."VAT Identifier" = '' then begin
+            VATPostSetup.Validate("VAT Identifier", CopyStr(VATProdPostingGroup, 1, MaxStrLen(VATPostSetup."VAT Identifier")));
+            Modified := true;
+        end;
+        if VATPostSetup."Sales VAT Account" = '' then begin
+            VATPostSetup.Validate("Sales VAT Account", LibraryERM.CreateGLAccountNo());
+            Modified := true;
+        end;
+        if VATPostSetup."Purchase VAT Account" = '' then begin
+            VATPostSetup.Validate("Purchase VAT Account", LibraryERM.CreateGLAccountNo());
+            Modified := true;
+        end;
+        if Modified then
+            VATPostSetup.Modify(true);
     end;
 
     local procedure CreatePaymentTerm(var PaymentTerms: Record "Payment Terms")

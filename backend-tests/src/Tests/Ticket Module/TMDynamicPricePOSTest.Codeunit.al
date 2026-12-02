@@ -209,6 +209,7 @@ codeunit 85233 "NPR TM Dynamic Price POS Test"
         Item.Modify();
 
         LibraryPOSMasterData.CreateVATPostingSetupForSaleItem(POSPostingProfile."VAT Bus. Posting Group", Item."VAT Prod. Posting Group");
+        LibraryPOSMasterData.CreateGeneralPostingSetupForSaleItem(POSPostingProfile."Gen. Bus. Posting Group", Item."Gen. Prod. Posting Group", POSStore."Location Code", Item."Inventory Posting Group");
         VATPostingSetup.Get(POSPostingProfile."VAT Bus. Posting Group", Item."VAT Prod. Posting Group");
 
         ProfileCode := GetPriceProfileCode(ItemNo);

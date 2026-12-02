@@ -451,23 +451,27 @@
                                     ComponentContent.Add('type', LocationLayout.Type);
                                     ComponentContent.Add('caption', LocationLayout.Description);
                                     if LocationLayout."Frontend Properties".HasValue() then begin
+                                        Clear(PropertiesString);
+                                        Clear(FrontEndProperties);
                                         LocationLayout.CalcFields("Frontend Properties");
                                         LocationLayout."Frontend Properties".CreateInStream(Instr);
-                                        if IsTable and FrontEndProperties.ReadFrom(Instr) and FrontEndProperties.Contains('chairs') then begin
-                                            SeatingFrontEndSetup := _JsonHelper.GetJsonToken(FrontEndProperties.AsToken(), 'chairs').AsObject();
-                                            if SeatingFrontEndSetup.Contains('count') then
-                                                SeatingFrontEndSetup.Remove('count');
-                                            SeatingFrontEndSetup.Add('count', Seating.Capacity);
-                                            if SeatingFrontEndSetup.Contains('min') then
-                                                SeatingFrontEndSetup.Remove('min');
-                                            SeatingFrontEndSetup.Add('min', Seating."Min Party Size");
-                                            if SeatingFrontEndSetup.Contains('max') then
-                                                SeatingFrontEndSetup.Remove('max');
-                                            SeatingFrontEndSetup.Add('max', Seating."Max Party Size");
-                                            FrontEndProperties.Replace('chairs', SeatingFrontEndSetup);
-                                            FrontEndProperties.WriteTo(PropertiesString);
-                                        end else
-                                            Instr.Read(PropertiesString);
+                                        Instr.Read(PropertiesString);
+                                        if IsTable then
+                                            if FrontEndProperties.ReadFrom(PropertiesString) then
+                                                if FrontEndProperties.Contains('chairs') then begin
+                                                    SeatingFrontEndSetup := _JsonHelper.GetJsonToken(FrontEndProperties.AsToken(), 'chairs').AsObject();
+                                                    if SeatingFrontEndSetup.Contains('count') then
+                                                        SeatingFrontEndSetup.Remove('count');
+                                                    SeatingFrontEndSetup.Add('count', Seating.Capacity);
+                                                    if SeatingFrontEndSetup.Contains('min') then
+                                                        SeatingFrontEndSetup.Remove('min');
+                                                    SeatingFrontEndSetup.Add('min', Seating."Min Party Size");
+                                                    if SeatingFrontEndSetup.Contains('max') then
+                                                        SeatingFrontEndSetup.Remove('max');
+                                                    SeatingFrontEndSetup.Add('max', Seating."Max Party Size");
+                                                    FrontEndProperties.Replace('chairs', SeatingFrontEndSetup);
+                                                    FrontEndProperties.WriteTo(PropertiesString);
+                                                end;
                                         ComponentContent.Add('blob', PropertiesString);
                                     end else
                                         ComponentContent.Add('blob', '');

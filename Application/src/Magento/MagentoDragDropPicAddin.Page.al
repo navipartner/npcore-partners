@@ -66,14 +66,8 @@
         _PictureType := -1;
     end;
 
-    trigger OnOpenPage()
-    begin
-        MagentoSetup.Get();
-    end;
-
     var
         Base64Images: Dictionary of [Text, Text];
-        MagentoSetup: Record "NPR Magento Setup";
         TempMagentoPicture: Record "NPR Magento Picture" temporary;
         MagentoPictureMgt: Codeunit "NPR Magento Picture Mgt.";
         ControlAddInReady: Boolean;

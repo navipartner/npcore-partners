@@ -41,11 +41,12 @@ function normalizeErrorSignature(raw) {
   return String(raw || '')
     .replace(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '<GUID>')
     .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<DATETIME>')
+    .replace(/The time zone ID '[^']+'/g, "The time zone ID '<TZ>'")
     .replace(/\b[A-Z]{2,5}\d{5,}\b/g, '<CODE>')
     .replace(/\b\d{5,}\b/g, '<NUM>')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 140)
+    .slice(0, 260)
     .trim();
 }
 

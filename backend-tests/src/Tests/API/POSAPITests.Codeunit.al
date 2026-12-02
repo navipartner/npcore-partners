@@ -2609,6 +2609,57 @@ codeunit 85157 "NPR POS API Tests"
         UpsellList.Close();
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RestaurantMenu_UpsellInsertAndReorder_AssignsUniqueLineNos()
+    var
+        Assert: Codeunit Assert;
+        Upsell1: Record "NPR NPRE Upsell";
+        Upsell2: Record "NPR NPRE Upsell";
+        Upsell3: Record "NPR NPRE Upsell";
+        OwnerId: Guid;
+        ExpectedSortKey1: Integer;
+        ExpectedSortKey2: Integer;
+    begin
+        // [SCENARIO] Inserting upsells without preassigned Line No. allocates unique primary keys even after MoveUp/MoveDown reordering
+        OwnerId := CreateGuid();
+
+        Upsell1.Init();
+        Upsell1."External Table" := Enum::"NPR NPRE Upsell Table"::Menu;
+        Upsell1."External System Id" := OwnerId;
+        Upsell1.Insert(true);
+
+        Upsell2.Init();
+        Upsell2."External Table" := Enum::"NPR NPRE Upsell Table"::Menu;
+        Upsell2."External System Id" := OwnerId;
+        Upsell2.Insert(true);
+
+        Assert.AreEqual(10000, Upsell1."Line No.", 'First upsell should get Line No. 10000.');
+        Assert.AreEqual(20000, Upsell2."Line No.", 'Second upsell should get Line No. 20000.');
+        ExpectedSortKey1 := Upsell1."Sort Key";
+        ExpectedSortKey2 := Upsell2."Sort Key";
+
+        // [WHEN] Reordering rows via MoveUp and MoveDown and inserting another row with Line No. = 0
+        Upsell2.MoveUp();
+        Upsell1.Get(Upsell1."External Table", Upsell1."External System Id", Upsell1."Line No.");
+        Upsell2.Get(Upsell2."External Table", Upsell2."External System Id", Upsell2."Line No.");
+        Assert.AreEqual(ExpectedSortKey1, Upsell2."Sort Key", 'MoveUp should give second row the earlier Sort Key.');
+        Assert.AreEqual(ExpectedSortKey2, Upsell1."Sort Key", 'MoveUp should push first row to the later Sort Key.');
+
+        Upsell3.Init();
+        Upsell3."External Table" := Enum::"NPR NPRE Upsell Table"::Menu;
+        Upsell3."External System Id" := OwnerId;
+        Upsell3.Insert(true);
+
+        // [THEN] The new row receives the next unique Line No. and Sort Key after reordering
+        Assert.AreEqual(30000, Upsell3."Line No.", 'Insert after reorder must allocate the next Line No.');
+        Assert.IsTrue(Upsell3."Sort Key" > Upsell1."Sort Key", 'Insert after reorder must append after existing Sort Keys.');
+
+        Upsell2.MoveDown();
+        Upsell2.Get(Upsell2."External Table", Upsell2."External System Id", Upsell2."Line No.");
+        Assert.AreEqual(ExpectedSortKey2, Upsell2."Sort Key", 'MoveDown should restore Sort Key order.');
+    end;
+
     local procedure CreateMenuWithUpsells(UpsellTable: Enum "NPR NPRE Upsell Table"; var Menu: Record "NPR NPRE Menu"; var MainMenuItem: Record "NPR NPRE Menu Item"; var HiddenItemNo: Code[20]; var VisibleItemNo: Code[20]; var ActiveItemNo: Code[20]; var RemovedItemNo: Code[20])
     var
         LibraryRestaurant: Codeunit "NPR Library - Restaurant";

@@ -77,6 +77,88 @@ codeunit 85154 "NPR Adyen Reconciliation Tests"
     end;
 
     [Test]
+    procedure ImportProcess_MultiBatchSettlementReport_DeduplicatesWithoutAlreadyExistLog()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr";
+        ReconciliationLine: Record "NPR Adyen Recon. Line";
+        TempExcelBuf: Record "Excel Buffer" temporary;
+        TempBlob: Codeunit "Temp Blob";
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        BlobOutStr: OutStream;
+        BlobInStr: InStream;
+        ReportOutStr: OutStream;
+        NewDocumentsList: JsonArray;
+        BatchA: Integer;
+        BatchB: Integer;
+        PSP1: Code[16];
+        PSP2: Code[16];
+        PSP3: Code[16];
+        BaselineLogId: Integer;
+        FileName: Text;
+    begin
+        // [Scenario] A Settlement details report containing duplicate rows for batch A and rows for batch B
+        // creates exactly two reconciliation documents with all lines and logs no spurious "already exist" error.
+        Initialize();
+        BatchA := GenerateUniqueBatchNumber();
+        BatchB := GenerateUniqueBatchNumber();
+        PSP1 := GenerateUniquePSPReference();
+        PSP2 := GenerateUniquePSPReference();
+        PSP3 := GenerateUniquePSPReference();
+
+        TempExcelBuf.DeleteAll();
+        WriteHeaderRow(TempExcelBuf);
+        WriteSettledRow(TempExcelBuf, 2, BatchA, PSP1, 'MULTI-A1-' + Format(BatchA), 100, 2);
+        WriteSettledRow(TempExcelBuf, 3, BatchA, PSP2, 'MULTI-A2-' + Format(BatchA), 150, 3);
+        WriteFeeRow(TempExcelBuf, 4, BatchA, 'MULTI-AF-' + Format(BatchA), 5);
+        WriteSettledRow(TempExcelBuf, 5, BatchB, PSP3, 'MULTI-B1-' + Format(BatchB), 200, 4);
+        WriteFeeRow(TempExcelBuf, 6, BatchB, 'MULTI-BF-' + Format(BatchB), 4);
+        TempExcelBuf.CreateNewBook(_DataSheetLbl);
+        TempExcelBuf.WriteSheet(_DataSheetLbl, CompanyName(), UserId());
+        TempExcelBuf.CloseBook();
+
+        TempBlob.CreateOutStream(BlobOutStr);
+        TempExcelBuf.SaveToStream(BlobOutStr, true);
+        TempBlob.CreateInStream(BlobInStr);
+
+        FileName := 'settlement_detail_batch_' + Format(BatchA) + '_' + Format(BatchB) + '.xlsx';
+        AFRecWebhookRequest.Init();
+        AFRecWebhookRequest.ID := 0;
+        AFRecWebhookRequest."Report Name" := CopyStr(FileName, 1, MaxStrLen(AFRecWebhookRequest."Report Name"));
+        AFRecWebhookRequest."Report Type" := AFRecWebhookRequest."Report Type"::"Settlement details";
+        AFRecWebhookRequest."Report Download URL" := _LocalFileLbl;
+        AFRecWebhookRequest.Insert();
+        AFRecWebhookRequest."Report Data".CreateOutStream(ReportOutStr);
+        CopyStream(ReportOutStr, BlobInStr);
+        AFRecWebhookRequest.Modify();
+
+        BaselineLogId := LastReconLogId();
+
+        // [When] Creating settlement documents directly from the multi-batch report
+        NewDocumentsList := AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        // [Then] Exactly two documents are returned (one per distinct merchant+batch pair)
+        _Assert.AreEqual(2, NewDocumentsList.Count(), 'Expected exactly two reconciliation documents for batches A and B.');
+
+        ReconciliationHeader.SetRange("Merchant Account", _MerchantAccount);
+        ReconciliationHeader.SetRange("Batch Number", BatchA);
+        _Assert.AreEqual(1, ReconciliationHeader.Count(), 'Expected one header for batch A.');
+        ReconciliationHeader.FindFirst();
+        ReconciliationLine.SetRange("Document No.", ReconciliationHeader."Document No.");
+        _Assert.AreEqual(3, ReconciliationLine.Count(), 'Batch A should contain both Settled lines and its Fee line.');
+
+        ReconciliationHeader.SetRange("Batch Number", BatchB);
+        _Assert.AreEqual(1, ReconciliationHeader.Count(), 'Expected one header for batch B.');
+        ReconciliationHeader.FindFirst();
+        ReconciliationLine.SetRange("Document No.", ReconciliationHeader."Document No.");
+        _Assert.AreEqual(2, ReconciliationLine.Count(), 'Batch B should contain its Settled line and its Fee line.');
+
+        _Assert.IsFalse(
+            ReconErrorLoggedFor(BaselineLogId, 'already exist', ''),
+            'Deduplicated merchant+batch pairs should not log spurious "already exist" errors.');
+    end;
+
+    [Test]
     procedure ImportProcess_Magento()
     var
         AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";

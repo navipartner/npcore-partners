@@ -6,7 +6,6 @@ page 6248198 "NPR NPRE Upsell List"
     ApplicationArea = NPRRetail;
     UsageCategory = None;
     SourceTable = "NPR NPRE Upsell";
-    AutoSplitKey = true;
     SourceTableView = sorting("External Table", "External System Id", "Sort Key")
                       order(ascending);
 

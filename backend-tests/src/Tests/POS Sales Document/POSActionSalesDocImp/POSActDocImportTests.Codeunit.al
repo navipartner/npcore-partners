@@ -11,6 +11,7 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
         POSStore: Record "NPR POS Store";
         VATBusinessPostingGroup: Record "VAT Business Posting Group";
         NPRGroupCode: Record "NPR Group Code";
+        _EmptyLookupHadRows: Boolean;
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
@@ -423,13 +424,13 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
 #if not BC18
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
-    [HandlerFunctions('SelectDocumentPageHandler')]
+    [HandlerFunctions('VerifyEmptySalesListPageHandler')]
     procedure ImportOrderWithGroupCodeFilterEnabledWithDifferenceInTheAssignedGroupCodes()
     var
         SalesHeader: record "Sales Header";
         SaleLine: Record "Sales Line";
         SalePOS: Record "NPR POS Sale";
-        VATPostingSetup: Record "VAT Posting Setup";
+        SaleLinePOS: Record "NPR POS Sale Line";
         NPRLibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
         NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
         LibrarySales: Codeunit "Library - Sales";
@@ -474,7 +475,7 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
 
         //[GIVEN] Group Code in the sales header is different than the assigned filter
         LibrarySales.CreateSalesOrder(SalesHeader);
-
+        Assert.AreNotEqual(GroupCodeFilter, SalesHeader."NPR Group Code", 'Test requires the Sales Order group code to differ from the filter.');
 
         SaleLine.SetRange("Document No.", SalesHeader."No.");
         SaleLine.SetRange("Document Type", SalesHeader."Document Type");
@@ -492,21 +493,24 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
         POSSale.GetCurrentSale(SalePOS);
 
         // [When] Import document
-        asserterror POSActionDocImpB.ImportDocument(SelectCustomer,
-                                                    ConfirmInvDiscAmt,
-                                                    DocumentType,
-                                                    LocationSource,
-                                                    LocationFilter,
-                                                    SalesDocViewString,
-                                                    SalesPersonFromOrder,
-                                                    GroupCodeFilterEnabled,
-                                                    GroupCodeFilter,
-                                                    POSSale);
+        _EmptyLookupHadRows := true;
+        POSActionDocImpB.ImportDocument(SelectCustomer,
+                                        ConfirmInvDiscAmt,
+                                        DocumentType,
+                                        LocationSource,
+                                        LocationFilter,
+                                        SalesDocViewString,
+                                        SalesPersonFromOrder,
+                                        GroupCodeFilterEnabled,
+                                        GroupCodeFilter,
+                                        POSSale);
 
-        // [Then] The system should return an error that you cant assign number series manually - because the lookup page is empty.
-        Assert.IsTrue(
-                    GetLastErrorText().Contains('You may not enter numbers manually'),
-                    StrSubstNo('Error message should relate to the no series because the lookup page should be empty."!\\Message: %1', GetLastErrorText()));
+        // [Then] The lookup page is empty because the group code filter excluded the order, and nothing is imported.
+        Assert.IsFalse(_EmptyLookupHadRows, 'Sales List should be empty when the assigned group code filter excludes the order.');
+        SaleLinePOS.SetRange("Register No.", SalePOS."Register No.");
+        SaleLinePOS.SetRange("Sales Ticket No.", SalePOS."Sales Ticket No.");
+        Assert.IsTrue(SaleLinePOS.IsEmpty(), 'No POS sale lines should be imported when the lookup is empty.');
+        Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No."), 'Excluded Sales Order should remain intact.');
 
         // [CLEANUP] 
         NPRGroupCode.Delete();
@@ -519,13 +523,13 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
 #if not BC18
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
-    [HandlerFunctions('SelectDocumentPageHandler,NPRGroupCodesSelectExistingGroupCodePageHandler')]
+    [HandlerFunctions('VerifyEmptySalesListPageHandler,NPRGroupCodesSelectExistingGroupCodePageHandler')]
     procedure ImportOrderWithGroupCodeFilterEnabledWithDifferenceInTheChosenGroupCodes()
     var
         SalesHeader: record "Sales Header";
         SaleLine: Record "Sales Line";
         SalePOS: Record "NPR POS Sale";
-        VATPostingSetup: Record "VAT Posting Setup";
+        SaleLinePOS: Record "NPR POS Sale Line";
         NPRLibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
         NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
         LibrarySales: Codeunit "Library - Sales";
@@ -568,7 +572,7 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
 
         //[GIVEN] Group Code in the sales header is different than the chosen filter
         LibrarySales.CreateSalesOrder(SalesHeader);
-
+        Assert.AreNotEqual(NPRGroupCode.Code, SalesHeader."NPR Group Code", 'Test requires the Sales Order group code to differ from the chosen group code.');
 
         SaleLine.SetRange("Document No.", SalesHeader."No.");
         SaleLine.SetRange("Document Type", SalesHeader."Document Type");
@@ -585,24 +589,25 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
         POSSession.GetSale(POSSale);
         POSSale.GetCurrentSale(SalePOS);
 
+        // [When] Import document: the sales header has an empty group code, while the lookup chooses the default group code
+        _EmptyLookupHadRows := true;
+        POSActionDocImpB.ImportDocument(SelectCustomer,
+                                        ConfirmInvDiscAmt,
+                                        DocumentType,
+                                        LocationSource,
+                                        LocationFilter,
+                                        SalesDocViewString,
+                                        SalesPersonFromOrder,
+                                        GroupCodeFilterEnabled,
+                                        GroupCodeFilter,
+                                        POSSale);
 
-        // [When] Import document the sales header is going to have an empty group code, 
-        //but from the lookup page we're going to choose the default group code
-        asserterror POSActionDocImpB.ImportDocument(SelectCustomer,
-                                                    ConfirmInvDiscAmt,
-                                                    DocumentType,
-                                                    LocationSource,
-                                                    LocationFilter,
-                                                    SalesDocViewString,
-                                                    SalesPersonFromOrder,
-                                                    GroupCodeFilterEnabled,
-                                                    GroupCodeFilter,
-                                                    POSSale);
-
-        // [Then] The system should return an error that you cant assign number series manually - because the lookup page is empty.
-        Assert.IsTrue(
-                    GetLastErrorText().Contains('You may not enter numbers manually'),
-                    StrSubstNo('Error message should relate to the no series because the lookup page should be empty."!\\Message: %1', GetLastErrorText()));
+        // [Then] The lookup page is empty because the chosen group code filter excluded the order, and nothing is imported.
+        Assert.IsFalse(_EmptyLookupHadRows, 'Sales List should be empty when the chosen group code filter excludes the order.');
+        SaleLinePOS.SetRange("Register No.", SalePOS."Register No.");
+        SaleLinePOS.SetRange("Sales Ticket No.", SalePOS."Sales Ticket No.");
+        Assert.IsTrue(SaleLinePOS.IsEmpty(), 'No POS sale lines should be imported when the lookup is empty.');
+        Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No."), 'Excluded Sales Order should remain intact.');
 
         // [CLEANUP] 
         NPRGroupCode.Delete();
@@ -1353,6 +1358,13 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
     begin
         SalesList.First();
         SalesList.OK().Invoke();
+    end;
+
+    [ModalPageHandler]
+    procedure VerifyEmptySalesListPageHandler(var SalesList: TestPage "Sales List")
+    begin
+        _EmptyLookupHadRows := SalesList.First();
+        SalesList.Cancel().Invoke();
     end;
 
     [MessageHandler]

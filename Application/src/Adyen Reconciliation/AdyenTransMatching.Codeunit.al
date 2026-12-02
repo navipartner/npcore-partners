@@ -33,10 +33,10 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
                     CreateMerchantBatchListFromLines(MerchantBatchValues, ReportType::"External Settlement detail (C)");
             end;
         end else begin
+            ReconciliationHeader.Get(ExistingDocumentNo);
             JsonObject.Add('Merchant Account', ReconciliationHeader."Merchant Account");
             JsonObject.Add('Batch Number', ReconciliationHeader."Batch Number");
-            if MerchantBatchValues.IndexOf(JsonObject) = 0 then
-                MerchantBatchValues.Add(JsonObject);
+            MerchantBatchValues.Add(JsonObject);
         end;
 
         foreach MBCombination in MerchantBatchValues do begin
@@ -1600,6 +1600,10 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         ReportFirstLineNo: Integer;
         JsonObject: JsonObject;
         RecLine: Record "NPR Adyen Recon. Line";
+        SeenKeys: List of [Text];
+        MerchantAccount: Text;
+        BatchNumber: Text;
+        DedupKey: Text;
     begin
         case ReportType of
             ReportType::"Settlement details":
@@ -1608,17 +1612,22 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
                 ReportFirstLineNo := 5;
         end;
         for LineNo := ReportFirstLineNo to GetNumberOfRows() do begin
-            Clear(JsonObject);
-            JsonObject.Add('Merchant Account', GetValueAtCell(LineNo, GetColumnIndex(RecLine.FieldName("Merchant Account"), ReportType)));
+            MerchantAccount := GetValueAtCell(LineNo, GetColumnIndex(RecLine.FieldName("Merchant Account"), ReportType));
             case ReportType of
                 ReportType::"Settlement details":
-                    JsonObject.Add('Batch Number', GetValueAtCell(LineNo, GetColumnIndex(RecLine.FieldName("Batch Number"), ReportType)));
+                    BatchNumber := GetValueAtCell(LineNo, GetColumnIndex(RecLine.FieldName("Batch Number"), ReportType));
                 ReportType::"External Settlement detail (C)":
-                    JsonObject.Add('Batch Number', '0');
+                    BatchNumber := '0';
             end;
 
-            if MerchantBatchValues.IndexOf(JsonObject) = 0 then
+            DedupKey := MerchantAccount + '|' + BatchNumber;
+            if not SeenKeys.Contains(DedupKey) then begin
+                SeenKeys.Add(DedupKey);
+                Clear(JsonObject);
+                JsonObject.Add('Merchant Account', MerchantAccount);
+                JsonObject.Add('Batch Number', BatchNumber);
                 MerchantBatchValues.Add(JsonObject);
+            end;
         end;
     end;
 
