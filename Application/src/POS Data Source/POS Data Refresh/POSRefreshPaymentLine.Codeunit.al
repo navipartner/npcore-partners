@@ -99,7 +99,7 @@ codeunit 6150784 "NPR POS Refresh Payment Line"
         RowObject.Add('deleted', false);
         RowObject.WriteTo(RowObjectText);
         _rowsNewInsert.Set(Format(Rec.SystemId, 0, 4).ToLower(), true);
-        _rows.Add(Format(Rec.SystemId, 0, 4).ToLower(), RowObjectText);
+        _rows.Set(Format(Rec.SystemId, 0, 4).ToLower(), RowObjectText);
     end;
 
     local procedure Delete(var Rec: Record "NPR POS Sale Line")
