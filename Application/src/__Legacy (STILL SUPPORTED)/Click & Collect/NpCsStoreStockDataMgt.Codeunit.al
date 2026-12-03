@@ -250,7 +250,6 @@ codeunit 6151222 "NPR NpCs Store Stock Data Mgt."
                 NpCsStoreStockItem."Stock Qty." := StockQty;
                 NpCsStoreStockItem.Modify(true);
             end;
-        Commit();
     end;
 
     procedure InitStoreStockItems()
@@ -299,6 +298,7 @@ codeunit 6151222 "NPR NpCs Store Stock Data Mgt."
                 TempStockkeepingUnit."Variant Code" := '';
                 TempStockkeepingUnit."Location Code" := TempNpCsStore."Location Code";
                 RegisterStoreStock(TempNpCsStore, TempStockkeepingUnit);
+                Commit();
             until TempNpCsStore.Next() = 0;
 
             exit;
@@ -313,6 +313,7 @@ codeunit 6151222 "NPR NpCs Store Stock Data Mgt."
                 TempStockkeepingUnit."Variant Code" := ItemVariant.Code;
                 TempStockkeepingUnit."Location Code" := TempNpCsStore."Location Code";
                 RegisterStoreStock(TempNpCsStore, TempStockkeepingUnit);
+                Commit();
             until TempNpCsStore.Next() = 0;
         until ItemVariant.Next() = 0;
     end;
