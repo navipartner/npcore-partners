@@ -1,17 +1,15 @@
 {
   "description": "Known al-runner platform refusals (status=error) and environment-specific pre-existing failures tracked per feature mode (off/on) with optional bcOverrides per BC major version. Any NEW failure, changed error signature, or NEW refusal fails PR CI; real-BC container CI runs the full suite without this baseline.",
-  "runnerVersion": "3.0.0-alpha.15 (5527350ce)",
+  "runnerVersion": "3.0.0-alpha.16 (ac03f7325)",
   "modes": {
     "off": {
-      "expectedMinimumPassed": 6181,
+      "expectedMinimumPassed": 6341,
       "acceptedNotRun": {
         "85013.AdmissionBaseCalendar": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85013.AnonymizeByTokenClearsEveryLine": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85013.AnonymizeStopsAtTheSelectedLine": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
-        "85013.FindEntriesOnPostedInvoiceShowsOrderTicketsOnce": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: AL code handed no record; BC runs the expression at the open, main does not (the expression runs at the open only in the shap",
         "85013.ListTicketItems": "NotRun: out-of-scope: XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is not supported yet",
         "85013.SendETicket": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
-        "85013.SetTicketAttribute": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ListTicketItems: did not run (XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is not sup): part of its reach is not known (Init. Server Printer Tab",
         "85013.TicketBaseCalendarAgreesWithCollector": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85016.GetMembershipUsingMember": "NotRun: out-of-scope: XmlPort export of a text element with content inside a table element: membership in tmpmembershipresponse",
         "85016.SearchMember": "NotRun: out-of-scope: XmlPort \"NPR MM Search Members\": triggers of the container text element GenderText are not supported (not pinned)",
@@ -20,36 +18,20 @@
         "85019.AskToIssueVoucherOnForeignYesPremier": "NotRun: out-of-scope: Record.Copy(): a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descending by SetAscending",
         "85024.ScanVoucherWithItemAddedToVoucherItemsOnSalesOrderOverpayWithVoucherPostOrderCreateMemoPostMemo": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85039.ArchiveSchemaTest": "NotRun: out-of-scope: a test of this codeunit, BrokenTicketSignatureChain, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation",
-        "85039.BrokenTicketSignatureChain": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (MonthlyPeriodArchiveSignature: did not run (format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Mi): part of its reach is not known (FieldRef.Validate#1 runs",
         "85039.MonthlyPeriodArchiveOfASaleWithAnAttachedComment_CommentHasAnEmptyProductCode": "NotRun: out-of-scope: format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`: this `<Comma` element is not pinned for DateTime",
         "85039.MonthlyPeriodArchiveSignature": "NotRun: out-of-scope: format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`: this `<Comma` element is not pinned for DateTime",
-        "85052.BoardingPassInfoCode1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin",
-        "85052.BoardingPassReqLEGAirportCode1Leg": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (BoardingPassReqToday1Leg: did not run (ClearAll of a global codeunit variable whose instance another variable shares, in): it can change the global variable NPR POS Boarding Pass",
-        "85052.BoardingPassReqToday1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin",
+        "85052.BoardingPassInfoCode1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin: store \"NPR POS Sale\" (owner \"NPR POS Boarding Pass Tests\"): codeunit \"NPR POS Sale\" nests deeper than 3 codeunits (depth 4)",
+        "85052.BoardingPassReqToday1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin: store \"NPR POS Sale\" (owner \"NPR POS Boarding Pass Tests\"): codeunit \"NPR POS Sale\" nests deeper than 3 codeunits (depth 4)",
         "85052.BoardingPassReqToday2Leg": "NotRun: out-of-scope: a test of this codeunit, BoardingPassReqLEGAirportCode1Leg, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIs",
         "85084.NpCsCreateOrder": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
-        "85091.NormalPOSSaleFiscalization": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85091.ReturnPOSSaleFiscalization": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85096.ApplyCustomerEntries": "NotRun: out-of-scope: Record.SetCurrentKey(): a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descending by Set",
         "85097.VarietyMatrixPopupTransferOrder_TwoVariantsAdded": "NotRun: out-of-scope: a list over a temporary source opened without a record whose OnOpenPage changed its key and left Rec on a row other than the first of its view (not pinned)",
         "85103.NpCsDeliverOrder": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
-        "85109.AllLinesGrossAmountPerLineAndForTransaction": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.AmountsAreCalculatedWhenStoredSaleDateIsBlank": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.GrossAmountCarriesRoundingWithThePOSEntrySign": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.OncePerTransactionGrossAmountIsSaleTotal": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.QuantityIsNotAddedOnTopOfStoredQuantity": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85139.HelloWorldSqlRoundtripBudget": "NotRun: out-of-scope: a comparison of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, never a count",
         "85141.ItemCard_Editable": "NotRun: out-of-scope: a part's link value failed its validation as the host opened, on a part with only one of AutoSplitKey and DelayedInsert or another host than a Document page (not pinned)",
         "85160.ChangeTicketReservationToken_OwnTokenAfterReservationUpdate_LinesRelinked": "NotRun: out-of-scope: a page opened without a record whose OnOpenPage left Rec on a row other than the first of its view (which row it opens on is not pinned)",
         "85160.ConfirmTickets_AdmissionAhead_SlotOverLocally_Error": "NotRun: out-of-scope: DotNet System.TimeZoneInfo.FindSystemTimeZoneById raised the .NET exception System.TimeZoneNotFoundException: The time zone ID '<TZ>' was not found on the local computer. <- System.TimeZoneNotFoundException: The time zone ID '<TZ>' is inv",
         "85166.Test_ShowRelated_LineLevel_Qty5_OpensListPage": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: the handed record is temporary, marked, on another key or order, or in another filter group; BC runs the expression at the op",
-        "85167.OpenSIAuditLogPageWithAllFiscalisedParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithAllNonFiscalisedParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithAllParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithLastTransactionParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.SIAuditLogFactBoxShowsAllPaymentLinesOfSelectedEntry": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
         "85199.EInvoiceSalesCrMemo": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85240.FindEntriesOnRenewalInvoiceFindsMembershipSharingItsNumber": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: AL code handed no record; BC runs the expression at the open, main does not (the expression runs at the open only in the shap",
         "85251.CleanupInteractiveModalOKPadClosedReturnsTrue": "NotRun: out-of-scope: OK of the lookup page of Page.RunModal(Id, Rec) whose row left its view while it was open (not pinned)",
         "85252.DisabledClickCollectFeatureUsesLegacyStoreTemplate": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
         "85252.DisabledStoreNotificationsDoNotSend": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
@@ -67,7 +49,7 @@
         "85283.GivenRowAboveTheBoundary_WhenPolled_ThenExcludedAndMarkStopsAtBoundary": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenRowBudgetCut_WhenPolled_ThenMarkKeepsLastProcessedRowUntilDrained": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenRowsPastTheMark_WhenTablePolled_ThenOnlyThoseDispatchedAndMarkAdvances": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
-        "85283.GivenSeededIntegration_WhenDetectionRunsAndEntitiesRedispatch_ThenZeroTasks": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85283.GivenSeededIntegration_WhenDetectionRunsAndEntitiesRedispatch_ThenZeroTasks": "NotRun: out-of-scope: FieldRef.CalcField() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field so",
         "85283.GivenStreakAndRowBelowBoundary_WhenPinpointWalks_ThenMarkClaimsBoundaryExactly": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenVanishedFailingRow_WhenWindowEmpty_ThenPinpointClearsAndClaims_RecorderClearsWithoutAdvance": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.SetFilterOnRowVersion_UpperBoundExcludesLaterRows": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (Item) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
@@ -76,22 +58,21 @@
         "85288.GivenLineMovedWhileDetectionMissedIt_WhenMarkOnlyRequeueRuns_ThenBothLocationsHeal": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (Item) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
         "85288.GivenSingleItemRepush_ThenCascadeClearsAndBumps_SkipsIneligible_AndConvergesInOneCycle": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Entity Metafield) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Ins",
         "85314.SourceNavigationResolvesRecordId": "NotRun: out-of-scope: a part's link value failed its validation as the host opened, on a part with only one of AutoSplitKey and DelayedInsert or another host than a Document page (not pinned)",
-        "85315.GivenInvoiceCaptureStage1_WhenFeatureOffThenOn_ThenNcStage1_ThenSpfyStage1AndStage2Rows": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
         "85339.GivenTwoRunsDifferingOnlyInItemCount_WhenReportRuns_ThenDatabaseRoundTripsAreEqualAndBounded": "NotRun: out-of-scope: arithmetic other than the difference of two reads of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, n",
         "85340.GivenTwoRunsDifferingOnlyInDepartmentCount_WhenReportRuns_ThenDatabaseRoundTripsAreEqual": [
           "NotRun: out-of-scope: arithmetic other than the difference of two reads of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, n",
           "Test exceeded 20s timeout."
         ],
         "85397.GivenAStoreAppearsBeforeThePageSaves_WhenTheDisableIsPersisted_ThenItIsRolledBack": "NotRun: out-of-scope: a Modify of a NPR Feature buffer that its own rolled-back write left, with table extension or database triggers: not pinned",
-        "85397.GivenDataLogIntegrationNeedingSeed_WhenMigrationRunsInForeground_ThenSeededCutOverAndDataLogTornDown": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85397.GivenDataLogIntegrationNeedingSeed_WhenMigrationRunsInForeground_ThenSeededCutOverAndDataLogTornDown": "NotRun: out-of-scope: FieldRef.CalcField() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field so",
         "85458.BiReadReturnsStoredFieldsAndTheSystemIdAsId": "NotRun: out-of-scope: Database.MinimumActiveRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (LastUsedRowVersion is not pinned there)",
         "85458.MetadataSurvivesAnUnknownLanguageTag": "NotRun: out-of-scope: DotNet new System.Globalization.CultureInfo raised the .NET exception System.Globalization.CultureNotFoundException: Culture is not supported. (Parameter 'culture')",
         "85463.GivenMemberCardWithCardNumber_WhenReportRuns_ThenAQrCodeIsProduced": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
         "85463.GivenMemberCardWithoutCardNumber_WhenReportRuns_ThenItPrintsWithoutQrCodeAndWithoutError": "NotRun: out-of-scope: the SaveAsXml data file column QRBlob, a type with no pinned .NET type",
         "85463.GivenMemberWithoutPhotoPrintedAfterMemberWithPhoto_WhenReportRuns_ThenTheSecondCardHasNoPhoto": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
         "85463.GivenUserWithoutUserSetup_WhenReportRuns_ThenTheCardStillPrints": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
-        "85482.JQRun_CreatesTaskAndAdvancesOnlyLinkedStoreMark": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
-        "85482.JQRun_EntryAboveTheBoundary_IsExcludedAndTheMarkStopsBelowIt": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85482.JQRun_CreatesTaskAndAdvancesOnlyLinkedStoreMark": "NotRun: out-of-scope: RecordRef.GetPosition() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field",
+        "85482.JQRun_EntryAboveTheBoundary_IsExcludedAndTheMarkStopsBelowIt": "NotRun: out-of-scope: RecordRef.GetPosition() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field",
         "85487.CopyToCreditMemo_NonAdyenCaptureRequested_KeepsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85487.CopyToCreditMemo_PostedInvoiceCaptured_KeepsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85487.CopyToCreditMemo_PostedInvoiceWithCaptureInFlight_ClearsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
@@ -108,31 +89,17 @@
         "85553.CreditMemoForAnInvoicePaidByVoucherAndCardReversesBoth": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85553.CreditMemoForFirstPartialInvoiceRefundsOnlyItsVoucherShare": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85563.GetVarietyValue_SyncIsSupported": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Variety Value) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
-        "85574.CorrectiveCreditMemoOnPricesExclVATInvoice_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CorrectiveCreditMemo_KeepsRevaluedInvoiceRateWhenItsPostingDateMoves": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CorrectiveCreditMemo_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
+        "85574.CorrectiveCreditMemoOnPricesExclVATInvoice_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditMemoForInvoicePostedBeforeThisChange_WritesOffWhatWasIssued": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditMemoForOtherInvoice_IsNotTiedToIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditRevaluedByUser_ConvertsVoucherWriteOff": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85574.PartialCreditOfCard_RoundsItsShareDown": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.PartialCredit_WritesOffShareOfIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
+        "85574.PartialCreditOfCard_RoundsItsShareDown": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.ShopifyInvoiceCopiedToNewOrder_IsNotProtected": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85600.CROPurchCalc_ItemChargeOnOneOfTwoLines_StaysOnItsLine": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemChargeOnPartlyInvoicedReceipt_PrintsInvoicedShare": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemChargeOnSameInvoice_PrintsItAndPostedMargin": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemPricedAtTwoRetailLocations_PrintsInvoiceLocationPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ServiceItemLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ZeroQuantityLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROTransferCalc_ItemOnlyInMiddleActivePriceList_PrintsItsPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnOneOfTwoLines_StaysOnItsLine": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnPartlyInvoicedReceipt_PrintsInvoicedShare": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnSameInvoice_PrintsItAndPostedMargin": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemPricedAtTwoRetailLocations_PrintsInvoiceLocationPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ServiceItemLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ZeroQuantityLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSTransferCalc_ItemOnlyInMiddleActivePriceList_PrintsItsPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
+        "85600.CROPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: an error in a SaveAs of report \"NPR CRO Ret. Purch. Price Calc\", which has a layout of this kind or an extension (whether SaveAs raises it or answers false is not pinned): Price for the Item <CODE> has not been found in any Price Lists fo",
+        "85600.RSPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: an error in a SaveAs of report \"NPR RS Ret. Purch. Price Calc.\", which has a layout of this kind or an extension (whether SaveAs raises it or answers false is not pinned): Price for the Item <CODE> has not been found in any Price Lists fo",
         "85606.GivenPerPeriodRegisterWithBlockedDeferralAccount_WhenNightlyJobRuns_ThenWholeRegisterIsUndone": "NotRun: out-of-scope: A guarded Codeunit.Run ends while Consistent(false) marks table G/L Entry in a shape no probe measured (marks, outcome, record argument, Commit or nesting)",
         "85629.Sync_CouponTypeDeletedWithoutTrigger_ReturnsChildItemsAsItem": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
@@ -142,11 +109,11 @@
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
-        "85629.Sync_CouponTypeEnabledBySubscriberDuringModify_ReturnsChildItemAsCoupon": [
+        "85629.Sync_CouponTypeEnabled_ReturnsChildItemsAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
-        "85629.Sync_CouponTypeEnabled_ReturnsChildItemsAsCoupon": [
+        "85629.Sync_CouponTypeEnabledBySubscriberDuringModify_ReturnsChildItemAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
@@ -166,15 +133,15 @@
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
+        "85629.Sync_EcomCouponLinesDeletedWithoutTrigger_ReturnsItemsAsItem": [
+          "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
+          "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
+        ],
         "85629.Sync_EcomCouponLineVariantCodeCleared_ReturnsItemAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
         "85629.Sync_EcomCouponLineVariantCodeSet_ReturnsItemAsItem": [
-          "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
-          "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
-        ],
-        "85629.Sync_EcomCouponLinesDeletedWithoutTrigger_ReturnsItemsAsItem": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
@@ -236,8 +203,8 @@
         ],
         "85653.GivenSaleWithItemAndAttachedComment_WhenReceiptContentIsBuilt_ThenTheCommentLineHasTheIdComment": "NotRun: out-of-scope: format string `<Precision,2:3><Sign><Integer><Decimals><Comma,.>`: the `<Comma` element is pinned for six strings only",
         "85660.RegenerationDoesNotRecreateForeignSales": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
-        "85660.RegenerationFailsWhenNOSalesAreSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationFailsWhenNoNOUnitHasAuditLogOn": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
+        "85660.RegenerationFailsWhenNOSalesAreSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsForeignAuditRecords": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsSaleEndOfDeletedPOSEntry": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsSaleEndSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
@@ -259,6 +226,9 @@
         "85676.FeatureRegistrationPreservesMigratedDescriptions": "NotRun: out-of-scope: SystemRowVersion of a row of NPR Spfy Store-Item Link that the open transaction inserted before a row version sent ahead of it: BC gives the row its row version when it sends it, this runtime the Insert's"
       },
       "acceptedFailures": {
+        "85013.SetTicketAttribute": "The field Attribute Code of table Attribute Value Set contains a value (INVALID) that cannot be found in the related table (Attribute). ran after refused test ListTicketItems (XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is n",
+        "85039.BrokenTicketSignatureChain": "Assert.IsTrue failed. Validation must happen with error after data tamper ran after refused test MonthlyPeriodArchiveSignature (format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`), refused t",
+        "85052.BoardingPassReqLEGAirportCode1Leg": "Assert.IsTrue failed. <HEX20>\\\\AGP > <HEX3> (<HEX8>) <DATE> <HEX20>\\<HEX20>\\\\<HEX3> > <HEX3> (<HEX8>) <DATE>\\AGP > <HEX3> (<HEX8>) <DATE> ran after refused test BoardingPassReqToday1Leg (ClearAll of a global codeunit variable whose instance another variable sh",
         "85256.ManualEnable_OnBeforeValidate_DeclineReverts": "The External Job Queue Refresher is supported only on cloud environments, so this feature cannot be enabled on OnPrem.",
         "85672.FinishOnNewCompanyAfterGoingBackSavesEnableAndSAFTValues": "Assert.IsTrue failed. Finish must be enabled after the certificate upload.",
         "85672.FinishOnNewCompanySavesEnableAndSAFTValues": "Assert.IsTrue failed. Finish must be enabled after the certificate upload.",
@@ -266,15 +236,13 @@
       }
     },
     "on": {
-      "expectedMinimumPassed": 6181,
+      "expectedMinimumPassed": 6341,
       "acceptedNotRun": {
         "85013.AdmissionBaseCalendar": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85013.AnonymizeByTokenClearsEveryLine": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85013.AnonymizeStopsAtTheSelectedLine": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
-        "85013.FindEntriesOnPostedInvoiceShowsOrderTicketsOnce": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: AL code handed no record; BC runs the expression at the open, main does not (the expression runs at the open only in the shap",
         "85013.ListTicketItems": "NotRun: out-of-scope: XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is not supported yet",
         "85013.SendETicket": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
-        "85013.SetTicketAttribute": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ListTicketItems: did not run (XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is not sup): part of its reach is not known (Init. Server Printer Tab",
         "85013.TicketBaseCalendarAgreesWithCollector": "NotRun: out-of-scope: a test of this codeunit, SetTicketAttribute, failed after number sequence 'ICT' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Codeunit",
         "85016.GetMembershipUsingMember": "NotRun: out-of-scope: XmlPort export of a text element with content inside a table element: membership in tmpmembershipresponse",
         "85016.SearchMember": "NotRun: out-of-scope: XmlPort \"NPR MM Search Members\": triggers of the container text element GenderText are not supported (not pinned)",
@@ -283,36 +251,20 @@
         "85019.AskToIssueVoucherOnForeignYesPremier": "NotRun: out-of-scope: Record.Copy(): a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descending by SetAscending",
         "85024.ScanVoucherWithItemAddedToVoucherItemsOnSalesOrderOverpayWithVoucherPostOrderCreateMemoPostMemo": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85039.ArchiveSchemaTest": "NotRun: out-of-scope: a test of this codeunit, BrokenTicketSignatureChain, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation",
-        "85039.BrokenTicketSignatureChain": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (MonthlyPeriodArchiveSignature: did not run (format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Mi): part of its reach is not known (FieldRef.Validate#1 runs",
         "85039.MonthlyPeriodArchiveOfASaleWithAnAttachedComment_CommentHasAnEmptyProductCode": "NotRun: out-of-scope: format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`: this `<Comma` element is not pinned for DateTime",
         "85039.MonthlyPeriodArchiveSignature": "NotRun: out-of-scope: format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`: this `<Comma` element is not pinned for DateTime",
-        "85052.BoardingPassInfoCode1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin",
-        "85052.BoardingPassReqLEGAirportCode1Leg": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (BoardingPassReqToday1Leg: did not run (ClearAll of a global codeunit variable whose instance another variable shares, in): it can change the global variable NPR POS Boarding Pass",
-        "85052.BoardingPassReqToday1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin",
+        "85052.BoardingPassInfoCode1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin: store \"NPR POS Sale\" (owner \"NPR POS Boarding Pass Tests\"): codeunit \"NPR POS Sale\" nests deeper than 3 codeunits (depth 4)",
+        "85052.BoardingPassReqToday1Leg": "NotRun: out-of-scope: ClearAll of a global codeunit variable whose instance another variable shares, in a shape the corpus does not pin: store \"NPR POS Sale\" (owner \"NPR POS Boarding Pass Tests\"): codeunit \"NPR POS Sale\" nests deeper than 3 codeunits (depth 4)",
         "85052.BoardingPassReqToday2Leg": "NotRun: out-of-scope: a test of this codeunit, BoardingPassReqLEGAirportCode1Leg, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIs",
         "85084.NpCsCreateOrder": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
-        "85091.NormalPOSSaleFiscalization": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85091.ReturnPOSSaleFiscalization": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85096.ApplyCustomerEntries": "NotRun: out-of-scope: Record.SetCurrentKey(): a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descending by Set",
         "85097.VarietyMatrixPopupTransferOrder_TwoVariantsAdded": "NotRun: out-of-scope: a list over a temporary source opened without a record whose OnOpenPage changed its key and left Rec on a row other than the first of its view (not pinned)",
         "85103.NpCsDeliverOrder": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
-        "85109.AllLinesGrossAmountPerLineAndForTransaction": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.AmountsAreCalculatedWhenStoredSaleDateIsBlank": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.GrossAmountCarriesRoundingWithThePOSEntrySign": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.OncePerTransactionGrossAmountIsSaleTotal": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85109.QuantityIsNotAddedOnTopOfStoredQuantity": "NotRun: out-of-scope: TransferFields from field Receipt Type of NPR POS Info Transaction into field Receipt Type of NPR POS Info POS Entry, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85139.HelloWorldSqlRoundtripBudget": "NotRun: out-of-scope: a comparison of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, never a count",
         "85141.ItemCard_Editable": "NotRun: out-of-scope: a part's link value failed its validation as the host opened, on a part with only one of AutoSplitKey and DelayedInsert or another host than a Document page (not pinned)",
         "85160.ChangeTicketReservationToken_OwnTokenAfterReservationUpdate_LinesRelinked": "NotRun: out-of-scope: a page opened without a record whose OnOpenPage left Rec on a row other than the first of its view (which row it opens on is not pinned)",
         "85160.ConfirmTickets_AdmissionAhead_SlotOverLocally_Error": "NotRun: out-of-scope: DotNet System.TimeZoneInfo.FindSystemTimeZoneById raised the .NET exception System.TimeZoneNotFoundException: The time zone ID '<TZ>' was not found on the local computer. <- System.TimeZoneNotFoundException: The time zone ID '<TZ>' is inv",
         "85166.Test_ShowRelated_LineLevel_Qty5_OpensListPage": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: the handed record is temporary, marked, on another key or order, or in another filter group; BC runs the expression at the op",
-        "85167.OpenSIAuditLogPageWithAllFiscalisedParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithAllNonFiscalisedParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithAllParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.OpenSIAuditLogPageWithLastTransactionParameter": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
-        "85167.SIAuditLogFactBoxShowsAllPaymentLinesOfSelectedEntry": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 8 and a format string (not pinned)",
         "85199.EInvoiceSalesCrMemo": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85240.FindEntriesOnRenewalInvoiceFindsMembershipSharingItsNumber": "NotRun: out-of-scope: a Worksheet with DataCaptionExpression that AL code opened with a handler or a Trap, outside the measured cells: AL code handed no record; BC runs the expression at the open, main does not (the expression runs at the open only in the shap",
         "85251.CleanupInteractiveModalOKPadClosedReturnsTrue": "NotRun: out-of-scope: OK of the lookup page of Page.RunModal(Id, Rec) whose row left its view while it was open (not pinned)",
         "85252.DisabledClickCollectFeatureUsesLegacyStoreTemplate": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
         "85252.DisabledStoreNotificationsDoNotSend": "NotRun: out-of-scope: GetUrl(ClientType::SOAP) of an object published as a web service: the address with its service name is not built",
@@ -330,7 +282,7 @@
         "85283.GivenRowAboveTheBoundary_WhenPolled_ThenExcludedAndMarkStopsAtBoundary": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenRowBudgetCut_WhenPolled_ThenMarkKeepsLastProcessedRowUntilDrained": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenRowsPastTheMark_WhenTablePolled_ThenOnlyThoseDispatchedAndMarkAdvances": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
-        "85283.GivenSeededIntegration_WhenDetectionRunsAndEntitiesRedispatch_ThenZeroTasks": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85283.GivenSeededIntegration_WhenDetectionRunsAndEntitiesRedispatch_ThenZeroTasks": "NotRun: out-of-scope: FieldRef.CalcField() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field so",
         "85283.GivenStreakAndRowBelowBoundary_WhenPinpointWalks_ThenMarkClaimsBoundaryExactly": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.GivenVanishedFailingRow_WhenWindowEmpty_ThenPinpointClearsAndClaims_RecorderClearsWithoutAdvance": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Store-Item Link) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Inse",
         "85283.SetFilterOnRowVersion_UpperBoundExcludesLaterRows": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (Item) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
@@ -339,22 +291,21 @@
         "85288.GivenLineMovedWhileDetectionMissedIt_WhenMarkOnlyRequeueRuns_ThenBothLocationsHeal": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (Item) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
         "85288.GivenSingleItemRepush_ThenCascadeClearsAndBumps_SkipsIneligible_AndConvergesInOneCycle": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Spfy Entity Metafield) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Ins",
         "85314.SourceNavigationResolvesRecordId": "NotRun: out-of-scope: a part's link value failed its validation as the host opened, on a part with only one of AutoSplitKey and DelayedInsert or another host than a Document page (not pinned)",
-        "85315.GivenInvoiceCaptureStage1_WhenFeatureOffThenOn_ThenNcStage1_ThenSpfyStage1AndStage2Rows": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
         "85339.GivenTwoRunsDifferingOnlyInItemCount_WhenReportRuns_ThenDatabaseRoundTripsAreEqualAndBounded": "NotRun: out-of-scope: arithmetic other than the difference of two reads of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, n",
         "85340.GivenTwoRunsDifferingOnlyInDepartmentCount_WhenReportRuns_ThenDatabaseRoundTripsAreEqual": [
           "NotRun: out-of-scope: arithmetic other than the difference of two reads of a SQL counter value (SessionInformation.SqlStatementsExecuted or SqlRowsRead): the corpus pins only that a counter is not negative and the sign of its change around pinned operations, n",
           "Test exceeded 20s timeout."
         ],
         "85397.GivenAStoreAppearsBeforeThePageSaves_WhenTheDisableIsPersisted_ThenItIsRolledBack": "NotRun: out-of-scope: a Modify of a NPR Feature buffer that its own rolled-back write left, with table extension or database triggers: not pinned",
-        "85397.GivenDataLogIntegrationNeedingSeed_WhenMigrationRunsInForeground_ThenSeededCutOverAndDataLogTornDown": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85397.GivenDataLogIntegrationNeedingSeed_WhenMigrationRunsInForeground_ThenSeededCutOverAndDataLogTornDown": "NotRun: out-of-scope: FieldRef.CalcField() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field so",
         "85458.BiReadReturnsStoredFieldsAndTheSystemIdAsId": "NotRun: out-of-scope: Database.MinimumActiveRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (LastUsedRowVersion is not pinned there)",
         "85458.MetadataSurvivesAnUnknownLanguageTag": "NotRun: out-of-scope: DotNet new System.Globalization.CultureInfo raised the .NET exception System.Globalization.CultureNotFoundException: Culture is not supported. (Parameter 'culture')",
         "85463.GivenMemberCardWithCardNumber_WhenReportRuns_ThenAQrCodeIsProduced": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
         "85463.GivenMemberCardWithoutCardNumber_WhenReportRuns_ThenItPrintsWithoutQrCodeAndWithoutError": "NotRun: out-of-scope: the SaveAsXml data file column QRBlob, a type with no pinned .NET type",
         "85463.GivenMemberWithoutPhotoPrintedAfterMemberWithPhoto_WhenReportRuns_ThenTheSecondCardHasNoPhoto": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
         "85463.GivenUserWithoutUserSetup_WhenReportRuns_ThenTheCardStillPrints": "NotRun: out-of-scope: DotNet Microsoft.Dynamics.Nav.MX.BarcodeProviders.QRCodeProvider.GetBarcodeStream raised the .NET exception System.TypeInitializationException: The type initializer for 'Windows.Win32.PInvokeGdiPlus' threw an exception. <- System.DllNotFo",
-        "85482.JQRun_CreatesTaskAndAdvancesOnlyLinkedStoreMark": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
-        "85482.JQRun_EntryAboveTheBoundary_IsExcludedAndTheMarkStopsBelowIt": "NotRun: out-of-scope: RecordRef.GetTable of a record: a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field sorted descendin",
+        "85482.JQRun_CreatesTaskAndAdvancesOnlyLinkedStoreMark": "NotRun: out-of-scope: RecordRef.GetPosition() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field",
+        "85482.JQRun_EntryAboveTheBoundary_IsExcludedAndTheMarkStopsBelowIt": "NotRun: out-of-scope: RecordRef.GetPosition() of a RecordRef that took a record handed by value whose view the probe did not measure (a filter in filter group 1 or in a group other than -1, 0, 2 and 4, the caller standing in a group other than 0 and 2, a field",
         "85487.CopyToCreditMemo_NonAdyenCaptureRequested_KeepsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85487.CopyToCreditMemo_PostedInvoiceCaptured_KeepsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85487.CopyToCreditMemo_PostedInvoiceWithCaptureInFlight_ClearsCaptureOnCopy": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
@@ -371,31 +322,17 @@
         "85553.CreditMemoForAnInvoicePaidByVoucherAndCardReversesBoth": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85553.CreditMemoForFirstPartialInvoiceRefundsOnlyItsVoucherShare": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85563.GetVarietyValue_SyncIsSupported": "NotRun: out-of-scope: a find filtered or sorted on SystemRowVersion of a table (NPR Variety Value) with rows the open transaction inserted before a row version sent ahead of them: BC gives them their row version when it sends them, this runtime the Insert's",
-        "85574.CorrectiveCreditMemoOnPricesExclVATInvoice_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CorrectiveCreditMemo_KeepsRevaluedInvoiceRateWhenItsPostingDateMoves": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CorrectiveCreditMemo_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
+        "85574.CorrectiveCreditMemoOnPricesExclVATInvoice_WritesOffIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditMemoForInvoicePostedBeforeThisChange_WritesOffWhatWasIssued": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditMemoForOtherInvoice_IsNotTiedToIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.CreditRevaluedByUser_ConvertsVoucherWriteOff": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85574.PartialCreditOfCard_RoundsItsShareDown": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.PartialCredit_WritesOffShareOfIssuedAmount": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
+        "85574.PartialCreditOfCard_RoundsItsShareDown": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
         "85574.ShopifyInvoiceCopiedToNewOrder_IsNotProtected": "NotRun: out-of-scope: TransferFields from field NPR Sales Ticket No. of Sales Invoice Header into field NPR Sales Ticket No. of Sales Header, one of them declared ObsoleteState = Removed, for these types or apps (not measured)",
-        "85600.CROPurchCalc_ItemChargeOnOneOfTwoLines_StaysOnItsLine": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemChargeOnPartlyInvoicedReceipt_PrintsInvoicedShare": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemChargeOnSameInvoice_PrintsItAndPostedMargin": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ItemPricedAtTwoRetailLocations_PrintsInvoiceLocationPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ServiceItemLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROPurchCalc_ZeroQuantityLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.CROTransferCalc_ItemOnlyInMiddleActivePriceList_PrintsItsPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnOneOfTwoLines_StaysOnItsLine": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnPartlyInvoicedReceipt_PrintsInvoicedShare": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemChargeOnSameInvoice_PrintsItAndPostedMargin": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ItemPricedAtTwoRetailLocations_PrintsInvoiceLocationPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ServiceItemLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSPurchCalc_ZeroQuantityLine_IsLeftOut": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
-        "85600.RSTransferCalc_ItemOnlyInMiddleActivePriceList_PrintsItsPrice": "NotRun: out-of-scope: Format of Date (day <NUM>) with length 11 and a format string (not pinned)",
+        "85600.CROPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: an error in a SaveAs of report \"NPR CRO Ret. Purch. Price Calc\", which has a layout of this kind or an extension (whether SaveAs raises it or answers false is not pinned): Price for the Item <CODE> has not been found in any Price Lists fo",
+        "85600.RSPurchCalc_NoPriceAtInvoiceLocation_RaisesError": "NotRun: out-of-scope: an error in a SaveAs of report \"NPR RS Ret. Purch. Price Calc.\", which has a layout of this kind or an extension (whether SaveAs raises it or answers false is not pinned): Price for the Item <CODE> has not been found in any Price Lists fo",
         "85606.GivenPerPeriodRegisterWithBlockedDeferralAccount_WhenNightlyJobRuns_ThenWholeRegisterIsUndone": "NotRun: out-of-scope: A guarded Codeunit.Run ends while Consistent(false) marks table G/L Entry in a shape no probe measured (marks, outcome, record argument, Commit or nesting)",
         "85629.Sync_CouponTypeDeletedWithoutTrigger_ReturnsChildItemsAsItem": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
@@ -405,11 +342,11 @@
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
-        "85629.Sync_CouponTypeEnabledBySubscriberDuringModify_ReturnsChildItemAsCoupon": [
+        "85629.Sync_CouponTypeEnabled_ReturnsChildItemsAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
-        "85629.Sync_CouponTypeEnabled_ReturnsChildItemsAsCoupon": [
+        "85629.Sync_CouponTypeEnabledBySubscriberDuringModify_ReturnsChildItemAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
@@ -429,15 +366,15 @@
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
+        "85629.Sync_EcomCouponLinesDeletedWithoutTrigger_ReturnsItemsAsItem": [
+          "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
+          "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
+        ],
         "85629.Sync_EcomCouponLineVariantCodeCleared_ReturnsItemAsCoupon": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
         "85629.Sync_EcomCouponLineVariantCodeSet_ReturnsItemAsItem": [
-          "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
-          "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
-        ],
-        "85629.Sync_EcomCouponLinesDeletedWithoutTrigger_ReturnsItemsAsItem": [
           "NotRun: out-of-scope: Database.LastUsedRowVersion after a read other than Get, FindFirst, FindLast, FindSet, IsEmpty, Count or CalcSums (not pinned)",
           "NotRun: out-of-scope: Database.LastUsedRowVersion after an Insert or Modify without a new row version after an Insert (not pinned)"
         ],
@@ -499,8 +436,8 @@
         ],
         "85653.GivenSaleWithItemAndAttachedComment_WhenReceiptContentIsBuilt_ThenTheCommentLineHasTheIdComment": "NotRun: out-of-scope: format string `<Precision,2:3><Sign><Integer><Decimals><Comma,.>`: the `<Comma` element is pinned for six strings only",
         "85660.RegenerationDoesNotRecreateForeignSales": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
-        "85660.RegenerationFailsWhenNOSalesAreSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationFailsWhenNoNOUnitHasAuditLogOn": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
+        "85660.RegenerationFailsWhenNOSalesAreSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsForeignAuditRecords": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsSaleEndOfDeletedPOSEntry": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
         "85660.RegenerationKeepsSaleEndSignedByAnotherHandler": "NotRun: out-of-scope: DotNet System.Security.Cryptography.RSACryptoServiceProvider.SignData raised the .NET exception Interop+Crypto+OpenSslCryptographicException: error:<NUM>:digital envelope routines::invalid digest; the text AL would see is not pinned (ADR-",
@@ -522,6 +459,9 @@
         "85676.FeatureRegistrationPreservesMigratedDescriptions": "NotRun: out-of-scope: SystemRowVersion of a row of NPR Spfy Store-Item Link that the open transaction inserted before a row version sent ahead of it: BC gives the row its row version when it sends it, this runtime the Insert's"
       },
       "acceptedFailures": {
+        "85013.SetTicketAttribute": "The field Attribute Code of table Attribute Value Set contains a value (INVALID) that cannot be found in the related table (Attribute). ran after refused test ListTicketItems (XmlPort \"NPR TM List Ticket Items\": property description of fieldattribute code is n",
+        "85039.BrokenTicketSignatureChain": "Assert.IsTrue failed. Validation must happen with error after data tamper ran after refused test MonthlyPeriodArchiveSignature (format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`), refused t",
+        "85052.BoardingPassReqLEGAirportCode1Leg": "Assert.IsTrue failed. <HEX20>\\\\AGP > <HEX3> (<HEX8>) <DATE> <HEX20>\\<HEX20>\\\\<HEX3> > <HEX3> (<HEX8>) <DATE>\\AGP > <HEX3> (<HEX8>) <DATE> ran after refused test BoardingPassReqToday1Leg (ClearAll of a global codeunit variable whose instance another variable sh",
         "85256.ManualEnable_OnBeforeValidate_DeclineReverts": "The External Job Queue Refresher is supported only on cloud environments, so this feature cannot be enabled on OnPrem.",
         "85672.FinishOnNewCompanyAfterGoingBackSavesEnableAndSAFTValues": "Assert.IsTrue failed. Finish must be enabled after the certificate upload.",
         "85672.FinishOnNewCompanySavesEnableAndSAFTValues": "Assert.IsTrue failed. Finish must be enabled after the certificate upload.",
@@ -531,68 +471,8 @@
   },
   "bcOverrides": {
     "28": {
-      "off": {
-        "acceptedNotRun": {
-          "85020.ItemDiscountSaleCashPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleAndReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleCashAndEftPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemSaleCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleEftPayment_Z": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ItemSaleCashPayment_Z: did not run (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned))): part of its reach is not known (Init. Server Printer Table.Ge",
-          "85020.ItemSaleForeignCurrencyPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemSaleVoucherPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85081.SelectContact": "NotRun: out-of-scope: GoToKey on a list that serves its rows from OnFindRecord, with a full window of rows (the rows the client asks for are not implemented)",
-          "85100.MergeSimilarLines_LineCarriesAnAttachedComment_ThatLineIsNotMerged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CancelLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CreateLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.PayLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.ShowLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85109.ApplyPOSInfoActionOnSaleLines": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountAmountWithMixedDiscountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountBenefitItemListsTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountBenefitItemsTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountPercentTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTotalDiscountIsTriggeredCorrectlyWithTotalDiscountPercentAndMixedDiscount": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTwoLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTwoLevelTotalDiscountPercentTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85347.CommentAddedToAnAddOnAfterSending_PadSentAgain_DishStationsFlagged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85347.CommentsOfAddOns_SentToKitchen_ListedAfterTheirAddOnInTheDishModifiers": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85374.PostSale_NoCollidingLineNos_PostedLineNosMatchTheSourceLineNos": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85376.EndSale_ManyWaiterPadLines_BillsEachOfThemExactlyOnce": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)"
-        }
-      },
-      "on": {
-        "acceptedNotRun": {
-          "85020.ItemDiscountSaleCashPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleAndReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleCashAndEftPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemSaleCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleEftPayment_Z": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ItemSaleCashPayment_Z: did not run (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned))): part of its reach is not known (Init. Server Printer Table.Ge",
-          "85020.ItemSaleForeignCurrencyPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85020.ItemSaleVoucherPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
-          "85081.SelectContact": "NotRun: out-of-scope: GoToKey on a list that serves its rows from OnFindRecord, with a full window of rows (the rows the client asks for are not implemented)",
-          "85100.MergeSimilarLines_LineCarriesAnAttachedComment_ThatLineIsNotMerged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CancelLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CreateLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.PayLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.ShowLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85109.ApplyPOSInfoActionOnSaleLines": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountAmountWithMixedDiscountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountBenefitItemListsTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountBenefitItemsTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfThreeLevelTotalDiscountPercentTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTotalDiscountIsTriggeredCorrectlyWithTotalDiscountPercentAndMixedDiscount": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTwoLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85148.CheckIfTwoLevelTotalDiscountPercentTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85347.CommentAddedToAnAddOnAfterSending_PadSentAgain_DishStationsFlagged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85347.CommentsOfAddOns_SentToKitchen_ListedAfterTheirAddOnInTheDishModifiers": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85374.PostSale_NoCollidingLineNos_PostedLineNosMatchTheSourceLineNos": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85376.EndSale_ManyWaiterPadLines_BillsEachOfThemExactlyOnce": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)"
-        }
-      }
+      "off": {},
+      "on": {}
     },
     "29": {
       "off": {
@@ -602,15 +482,10 @@
           "85020.ItemSaleAndReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85020.ItemSaleCashAndEftPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85020.ItemSaleCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleEftPayment_Z": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ItemSaleCashPayment_Z: did not run (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned))): part of its reach is not known (Init. Server Printer Table.Ge",
           "85020.ItemSaleForeignCurrencyPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85020.ItemSaleVoucherPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85081.SelectContact": "NotRun: out-of-scope: GoToKey on a list that serves its rows from OnFindRecord, with a full window of rows (the rows the client asks for are not implemented)",
           "85100.MergeSimilarLines_LineCarriesAnAttachedComment_ThatLineIsNotMerged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CancelLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CreateLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.PayLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.ShowLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85109.ApplyPOSInfoActionOnSaleLines": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85141.ItemCard_NonEditable": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85148.CheckIfThreeLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
@@ -625,6 +500,9 @@
           "85347.CommentsOfAddOns_SentToKitchen_ListedAfterTheirAddOnInTheDishModifiers": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85374.PostSale_NoCollidingLineNos_PostedLineNosMatchTheSourceLineNos": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85376.EndSale_ManyWaiterPadLines_BillsEachOfThemExactlyOnce": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)"
+        },
+        "acceptedFailures": {
+          "85020.ItemSaleEftPayment_Z": "Assert.AreEqual failed. Expected:<18.09> (Decimal). Actual:<72.36> (Decimal). Value of \"Direct Item Net Sales (LCY)\" is not correct.. ran after refused test ItemSaleCashPayment_Z (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)),"
         }
       },
       "on": {
@@ -634,15 +512,10 @@
           "85020.ItemSaleAndReturnCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85020.ItemSaleCashAndEftPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85020.ItemSaleCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85020.ItemSaleEftPayment_Z": "NotRun: out-of-scope: an earlier test of this codeunit was refused while it ran (ItemSaleCashPayment_Z: did not run (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned))): part of its reach is not known (Init. Server Printer Table.Ge",
           "85020.ItemSaleForeignCurrencyPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85020.ItemSaleVoucherPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85081.SelectContact": "NotRun: out-of-scope: GoToKey on a list that serves its rows from OnFindRecord, with a full window of rows (the rows the client asks for are not implemented)",
           "85100.MergeSimilarLines_LineCarriesAnAttachedComment_ThatLineIsNotMerged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CancelLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.CreateLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.PayLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
-          "85101.ShowLayaway": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85109.ApplyPOSInfoActionOnSaleLines": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85141.ItemCard_NonEditable": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85148.CheckIfThreeLevelTotalDiscountAmountTriggeredOnTotalPressed": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
@@ -657,6 +530,9 @@
           "85347.CommentsOfAddOns_SentToKitchen_ListedAfterTheirAddOnInTheDishModifiers": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85374.PostSale_NoCollidingLineNos_PostedLineNosMatchTheSourceLineNos": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85376.EndSale_ManyWaiterPadLines_BillsEachOfThemExactlyOnce": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)"
+        },
+        "acceptedFailures": {
+          "85020.ItemSaleEftPayment_Z": "Assert.AreEqual failed. Expected:<18.09> (Decimal). Actual:<72.36> (Decimal). Value of \"Direct Item Net Sales (LCY)\" is not correct.. ran after refused test ItemSaleCashPayment_Z (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)),"
         }
       }
     }

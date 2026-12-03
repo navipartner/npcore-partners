@@ -41,6 +41,11 @@ function normalizeErrorSignature(raw) {
   return String(raw || '')
     .replace(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '<GUID>')
     .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<DATETIME>')
+    .replace(/\b[0-9a-f]{20}\b/g, '<HEX20>')
+    .replace(
+      /\b([A-Z0-9]{3}) > [0-9A-F]{3} \([0-9A-F]{8}\) (?:\d{2}\/\d{2}\/\d{2}|\d{4}-\d{2}-\d{2})\b/g,
+      (_, orig) => `${orig === 'AGP' ? 'AGP' : '<HEX3>'} > <HEX3> (<HEX8>) <DATE>`
+    )
     .replace(/The time zone ID '[^']+'/g, "The time zone ID '<TZ>'")
     .replace(/\b[A-Z]{2,5}\d{5,}\b/g, '<CODE>')
     .replace(/\b\d{5,}\b/g, '<NUM>')
@@ -372,12 +377,14 @@ if (!isFiltered && baseline) {
   }
 }
 
+const formatRawMsg = (t) => String(testMsg(t) || '').replace(/\s+/g, ' ').trim();
+
 if (newFailures.length > 0) {
   console.error('\nNew or changed AL test failures (not matching baseline signature):');
   for (const t of newFailures.slice(0, 40)) {
     const id = testId(t);
     const expected = acceptedFailures[id];
-    console.error(`  ${id}: ${normalizeErrorSignature(testMsg(t))}`);
+    console.error(`  ${id}: ${formatRawMsg(t)}`);
     if (expected) {
       console.error(`    expected baseline: ${JSON.stringify(expected)}`);
     }
@@ -389,7 +396,7 @@ if (newNotRun.length > 0) {
   for (const t of newNotRun.slice(0, 40)) {
     const id = testId(t);
     const expected = acceptedNotRun[id];
-    console.error(`  ${id}: ${normalizeErrorSignature(testMsg(t))}`);
+    console.error(`  ${id}: ${formatRawMsg(t)}`);
     if (expected) {
       console.error(`    expected baseline: ${JSON.stringify(expected)}`);
     }
