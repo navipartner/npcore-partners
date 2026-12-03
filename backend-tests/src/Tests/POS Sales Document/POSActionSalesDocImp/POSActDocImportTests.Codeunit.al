@@ -487,7 +487,9 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
         SetPosSaleCustomer(POSSale,
                            SalesHeader."Bill-to Customer No.");
 
-        SalesDocViewString := StrSubstNo('Sorting(No.) Order(Ascending) Where(No.=Const(%1))', SalesHeader."No.");
+        // Leave SalesDocViewString empty: SetPosSaleCustomer already scopes the lookup to this test's customer,
+        // whereas Where(No.=Const(...)) on an empty Sales List triggers Sales Header."No." - OnValidate on real BC.
+        SalesDocViewString := '';
 
         POSSession.GetSale(POSSale);
         POSSale.GetCurrentSale(SalePOS);
@@ -584,7 +586,9 @@ codeunit 85092 "NPR POS Act. Doc. Import Tests"
         SetPosSaleCustomer(POSSale,
                            SalesHeader."Bill-to Customer No.");
 
-        SalesDocViewString := StrSubstNo('Sorting(No.) Order(Ascending) Where(No.=Const(%1))', SalesHeader."No.");
+        // Leave SalesDocViewString empty: SetPosSaleCustomer already scopes the lookup to this test's customer,
+        // whereas Where(No.=Const(...)) on an empty Sales List triggers Sales Header."No." - OnValidate on real BC.
+        SalesDocViewString := '';
 
         POSSession.GetSale(POSSale);
         POSSale.GetCurrentSale(SalePOS);
