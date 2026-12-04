@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -48,6 +48,7 @@ function parseArgs(argv) {
   let bcMajor = null;
   let skipTests = false;
   let compareApp = false;
+  let printCompareVersion = false;
   let compareVersionOverride = process.env.AL_COMPILE_COMPARE_VERSION || '';
   let cacheDir = process.env.AL_COMPILE_CACHE_DIR || path.join(os.homedir(), '.cache', 'npcore-al-compile');
 
@@ -61,6 +62,8 @@ function parseArgs(argv) {
       skipTests = true;
     } else if (a === '--compare-app') {
       compareApp = true;
+    } else if (a === '--print-compare-version') {
+      printCompareVersion = true;
     } else if (a === '--compare-version' && argv[i + 1]) {
       compareVersionOverride = argv[++i];
       compareApp = true;
@@ -74,6 +77,10 @@ function parseArgs(argv) {
     }
   }
 
+  if (printCompareVersion) {
+    return { bcMajor, skipTests, compareApp, printCompareVersion, compareVersionOverride, cacheDir };
+  }
+
   if (bcMajor === null) {
     const appJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'Application/app.json'), 'utf8'));
     bcMajor = Number(String(appJson.application || '27.0.0.0').split('.')[0]);
@@ -81,7 +88,7 @@ function parseArgs(argv) {
   if (!Number.isInteger(bcMajor) || bcMajor < 24 || bcMajor > 40) {
     throw new Error(`Invalid --bc major version: ${bcMajor}`);
   }
-  return { bcMajor, skipTests, compareApp, compareVersionOverride, cacheDir };
+  return { bcMajor, skipTests, compareApp, printCompareVersion, compareVersionOverride, cacheDir };
 }
 
 function compareVersions(a, b) {
@@ -101,8 +108,9 @@ function compareVersions(a, b) {
   return String(pa.pre || '').localeCompare(String(pb.pre || ''));
 }
 
-async function fetchJson(url, options = {}) {
-  const res = await fetch(url, options);
+async function fetchJson(url, options = {}, timeoutMs = 30_000) {
+  const fetchOptions = options.signal ? options : { ...options, signal: AbortSignal.timeout(timeoutMs) };
+  const res = await fetch(url, fetchOptions);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status} ${res.statusText} fetching ${url}${body ? `: ${body.slice(0, 300)}` : ''}`);
@@ -110,8 +118,9 @@ async function fetchJson(url, options = {}) {
   return res.json();
 }
 
-async function fetchBuffer(url, options = {}) {
-  const res = await fetch(url, options);
+async function fetchBuffer(url, options = {}, timeoutMs = 120_000) {
+  const fetchOptions = options.signal ? options : { ...options, signal: AbortSignal.timeout(timeoutMs) };
+  const res = await fetch(url, fetchOptions);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status} ${res.statusText} fetching ${url}${body ? `: ${body.slice(0, 300)}` : ''}`);
@@ -280,6 +289,23 @@ function selectCompareAppEntry(nupkgBuf, appName, bcMajor) {
   return candidates[0];
 }
 
+async function resolveCompareVersion(wfConfig, compareVersionOverride) {
+  if (compareVersionOverride) {
+    return compareVersionOverride;
+  }
+  const mode = String(wfConfig.useCompareAppVersion || '').trim();
+  if (mode === 'appsource') {
+    if (!wfConfig.appSourceProductId) {
+      throw new Error('Workflows.config.json is missing appSourceProductId for useCompareAppVersion="appsource"');
+    }
+    return resolveAppSourceAppVersion(wfConfig.appSourceProductId);
+  }
+  if (mode && mode !== 'latest') {
+    return mode;
+  }
+  throw new Error(`Unsupported useCompareAppVersion="${mode}" without --compare-version`);
+}
+
 async function ensureCompareApp({ bcMajor, appManifest, wfConfig, compareVersionOverride, cacheDir }) {
   const azurePat = process.env.DEVOPS_AZURE_DEVOPS_TOKEN;
   if (!azurePat) {
@@ -288,20 +314,11 @@ async function ensureCompareApp({ bcMajor, appManifest, wfConfig, compareVersion
     );
   }
 
-  let resolvedCompareVersion = compareVersionOverride;
-  if (!resolvedCompareVersion) {
-    const mode = String(wfConfig.useCompareAppVersion || '').trim();
-    if (mode === 'appsource') {
-      if (!wfConfig.appSourceProductId) {
-        throw new Error('Workflows.config.json is missing appSourceProductId for useCompareAppVersion="appsource"');
-      }
-      resolvedCompareVersion = await resolveAppSourceAppVersion(wfConfig.appSourceProductId);
-      console.log(`[al-compile] Resolved live AppSource compare version: ${resolvedCompareVersion}`);
-    } else if (mode && mode !== 'latest') {
-      resolvedCompareVersion = mode;
-    } else {
-      throw new Error(`Unsupported useCompareAppVersion="${mode}" without --compare-version`);
-    }
+  const resolvedCompareVersion = await resolveCompareVersion(wfConfig, compareVersionOverride);
+  if (!compareVersionOverride && String(wfConfig.useCompareAppVersion || '').trim() === 'appsource') {
+    console.log(`[al-compile] Resolved live AppSource compare version: ${resolvedCompareVersion}`);
+  } else if (compareVersionOverride) {
+    console.log(`[al-compile] Using provided compare version: ${resolvedCompareVersion}`);
   }
 
   const nugetPkgVersion = toNuGetCompareVersion(resolvedCompareVersion);
@@ -731,6 +748,26 @@ function summarizeErrorLog(errorLogPath) {
   return { errors, warningCount };
 }
 
+function emitAlcSummary({ label, status, errors, warningCount, sec }) {
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    for (const err of errors.slice(0, 50)) {
+      const loc = err.file ? `file=${err.file},line=${err.line},col=${err.col}` : '';
+      console.log(`::error ${loc}::${err.ruleId}: ${err.message}`);
+    }
+  }
+
+  console.log(
+    `[al-compile] ${label} finished in ${sec}s (exit=${status}, errors=${errors.length}, warnings=${warningCount})`
+  );
+}
+
+function flushBufferedAlcResult(res) {
+  console.log(`[al-compile] Compiled ${res.label} (analyzers: ${res.analyzers.join(', ')})`);
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  emitAlcSummary(res);
+}
+
 function runAlc({
   label,
   compiler,
@@ -740,6 +777,8 @@ function runAlc({
   rulesetPath,
   analyzers,
   errorLogPath,
+  buffered = false,
+  activeChildren = null,
 }) {
   const analyzerFlags = analyzers.map((name) => {
     const dll = ANALYZER_DLLS[name];
@@ -763,37 +802,102 @@ function runAlc({
     `/errorlog:${errorLogPath}`,
   ];
 
-  console.log(
-    `[al-compile] Compiling ${label} (analyzers: ${analyzers.join(', ')})...`
-  );
+  if (!buffered) {
+    console.log(
+      `[al-compile] Compiling ${label} (analyzers: ${analyzers.join(', ')})...`
+    );
+  }
   const t0 = Date.now();
   const cmd = compiler.useDotnet ? 'dotnet' : compiler.alcPath;
   const cmdArgs = compiler.useDotnet ? [compiler.alcPath, ...args] : args;
-  const res = spawnSync(cmd, cmdArgs, {
-    cwd: REPO_ROOT,
-    stdio: 'inherit',
-  });
-  const sec = ((Date.now() - t0) / 1000).toFixed(1);
-  const { errors, warningCount } = summarizeErrorLog(errorLogPath);
 
-  if (process.env.GITHUB_ACTIONS === 'true') {
-    for (const err of errors.slice(0, 50)) {
-      const loc = err.file ? `file=${err.file},line=${err.line},col=${err.col}` : '';
-      console.log(`::error ${loc}::${err.ruleId}: ${err.message}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, cmdArgs, {
+      cwd: REPO_ROOT,
+      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    });
+    if (activeChildren) activeChildren.add(child);
+
+    let stdout = '';
+    let stderr = '';
+    if (buffered) {
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString('utf8');
+      });
+    }
+
+    child.on('error', (err) => {
+      if (activeChildren) activeChildren.delete(child);
+      reject(err);
+    });
+
+    child.on('close', (status, signal) => {
+      if (activeChildren) activeChildren.delete(child);
+      try {
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        const { errors, warningCount } = summarizeErrorLog(errorLogPath);
+        const result = {
+          label,
+          analyzers,
+          status,
+          ok: status === 0 && errors.length === 0,
+          errors,
+          warningCount,
+          sec,
+          stdout,
+          stderr,
+        };
+        if (!buffered) {
+          emitAlcSummary(result);
+        }
+        resolve(result);
+      } catch (err) {
+        reject(
+          new Error(
+            `Failed to process alc result for ${label} (exit=${status}, signal=${signal}): ${err.message}`
+          )
+        );
+      }
+    });
+  });
+}
+
+function prepareTestManifest(origBuf, bcMajor, runtimeVer, preprocessorSymbols, appId) {
+  const manifest = JSON.parse(origBuf.toString('utf8'));
+  manifest.platform = '1.0.0.0';
+  manifest.application = `${bcMajor}.0.0.0`;
+  manifest.runtime = runtimeVer;
+  manifest.preprocessorSymbols = preprocessorSymbols;
+  for (const dep of manifest.dependencies || []) {
+    if (dep.publisher === 'Microsoft' || dep.id === appId) {
+      dep.version = `${bcMajor}.0.0.0`;
     }
   }
-
-  console.log(
-    `[al-compile] ${label} finished in ${sec}s (exit=${res.status}, errors=${errors.length}, warnings=${warningCount})`
-  );
-  return { ok: res.status === 0 && errors.length === 0, errors, warningCount, sec };
+  return JSON.stringify(manifest, null, 2);
 }
 
 async function main() {
-  const { bcMajor, skipTests, compareApp, compareVersionOverride, cacheDir } = parseArgs(process.argv.slice(2));
+  const {
+    bcMajor,
+    skipTests,
+    compareApp,
+    printCompareVersion,
+    compareVersionOverride,
+    cacheDir,
+  } = parseArgs(process.argv.slice(2));
+  const wfConfig = JSON.parse(fs.readFileSync(WORKFLOWS_CONFIG_PATH, 'utf8'));
+
+  if (printCompareVersion) {
+    const version = await resolveCompareVersion(wfConfig, compareVersionOverride);
+    process.stdout.write(`${version}\n`);
+    return;
+  }
+
   const runtimeVer = `${bcMajor - 11}.0`;
   const preprocessorSymbols = [`BC${bcMajor}`, `BC${bcMajor}00`];
-  const wfConfig = JSON.parse(fs.readFileSync(WORKFLOWS_CONFIG_PATH, 'utf8'));
   const configuredAnalyzers = Array.isArray(wfConfig.analyzers)
     ? wfConfig.analyzers
     : ['CodeCop', 'UICop', 'AppSourceCop'];
@@ -829,6 +933,7 @@ async function main() {
   ]);
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `npcore-alc-bc${bcMajor}-`));
+  const activeChildren = new Set();
 
   const restoreProjectFiles = () => {
     try {
@@ -846,6 +951,13 @@ async function main() {
   };
 
   const onSignal = (sig) => {
+    for (const child of activeChildren) {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
     restoreProjectFiles();
     fs.rmSync(workDir, { recursive: true, force: true });
     process.exit(sig === 'SIGINT' ? 130 : 143);
@@ -880,11 +992,15 @@ async function main() {
       workDir,
       'application'
     );
-    const compiledAppDir = path.join(workDir, 'compiled');
+    // Keep Application output in a read-only input directory separate from test app outputs so
+    // parallel test compilations never observe each other's partially written .app files.
+    const compiledAppDir = path.join(workDir, 'compiled-app');
+    const compiledTestsDir = path.join(workDir, 'compiled-tests');
     fs.mkdirSync(compiledAppDir, { recursive: true });
+    fs.mkdirSync(compiledTestsDir, { recursive: true });
     const appOutPath = path.join(compiledAppDir, `NaviPartner_NP Retail_${bcMajor}.app`);
 
-    const appRes = runAlc({
+    const appRes = await runAlc({
       label: `Application (BC${bcMajor})`,
       compiler,
       projectDir: path.join(REPO_ROOT, 'Application'),
@@ -893,6 +1009,7 @@ async function main() {
       rulesetPath: appRuleset,
       analyzers: configuredAnalyzers,
       errorLogPath: path.join(workDir, 'application-errorlog.json'),
+      activeChildren,
     });
 
     if (!appRes.ok) {
@@ -901,80 +1018,67 @@ async function main() {
     }
 
     if (!skipTests) {
-      const testManifest = JSON.parse(origTestAppJson.toString('utf8'));
-      testManifest.platform = '1.0.0.0';
-      testManifest.application = `${bcMajor}.0.0.0`;
-      testManifest.runtime = runtimeVer;
-      testManifest.preprocessorSymbols = preprocessorSymbols;
-      for (const dep of testManifest.dependencies || []) {
-        if (dep.publisher === 'Microsoft') {
-          dep.version = `${bcMajor}.0.0.0`;
-        } else if (dep.id === appManifest.id) {
-          dep.version = `${bcMajor}.0.0.0`;
-        }
-      }
-      fs.writeFileSync(testAppJsonPath, JSON.stringify(testManifest, null, 2), 'utf8');
-
-      const testRuleset = buildEffectiveRuleset(
-        path.join(REPO_ROOT, 'backend-tests', wfConfig.rulesetFile || 'main.ruleset.json'),
-        workDir,
-        'backend-tests'
-      );
-      // Skip AppSourceCop on test app (matches navipartner/devops CompileApp.ps1).
+      // Skip AppSourceCop on test apps (matches navipartner/devops CompileApp.ps1).
       const testAnalyzers = configuredAnalyzers.filter((a) => a !== 'AppSourceCop');
-      const testOutPath = path.join(compiledAppDir, `NaviPartner_NP Retail Tests_${bcMajor}.app`);
+      const testSpecs = [];
 
-      const testRes = runAlc({
+      fs.writeFileSync(
+        testAppJsonPath,
+        prepareTestManifest(origTestAppJson, bcMajor, runtimeVer, preprocessorSymbols, appManifest.id),
+        'utf8'
+      );
+      testSpecs.push({
         label: `backend-tests (BC${bcMajor})`,
-        compiler,
         projectDir: path.join(REPO_ROOT, 'backend-tests'),
-        packageCachePaths: [symbolsDir, compiledAppDir],
-        outAppPath: testOutPath,
-        rulesetPath: testRuleset,
-        analyzers: testAnalyzers,
+        outAppPath: path.join(compiledTestsDir, `NaviPartner_NP Retail Tests_${bcMajor}.app`),
+        rulesetPath: buildEffectiveRuleset(
+          path.join(REPO_ROOT, 'backend-tests', wfConfig.rulesetFile || 'main.ruleset.json'),
+          workDir,
+          'backend-tests'
+        ),
         errorLogPath: path.join(workDir, 'backend-tests-errorlog.json'),
       });
 
-      if (!testRes.ok) {
-        process.exitCode = 1;
-      }
-
       if (origPropTestAppJson !== null) {
-        const propManifest = JSON.parse(origPropTestAppJson.toString('utf8'));
-        propManifest.platform = '1.0.0.0';
-        propManifest.application = `${bcMajor}.0.0.0`;
-        propManifest.runtime = runtimeVer;
-        propManifest.preprocessorSymbols = preprocessorSymbols;
-        for (const dep of propManifest.dependencies || []) {
-          if (dep.publisher === 'Microsoft') {
-            dep.version = `${bcMajor}.0.0.0`;
-          } else if (dep.id === appManifest.id) {
-            dep.version = `${bcMajor}.0.0.0`;
-          }
-        }
-        fs.writeFileSync(propTestAppJsonPath, JSON.stringify(propManifest, null, 2), 'utf8');
-
-        const propRuleset = buildEffectiveRuleset(
-          path.join(REPO_ROOT, 'property-tests', wfConfig.rulesetFile || 'main.ruleset.json'),
-          workDir,
-          'property-tests'
+        fs.writeFileSync(
+          propTestAppJsonPath,
+          prepareTestManifest(origPropTestAppJson, bcMajor, runtimeVer, preprocessorSymbols, appManifest.id),
+          'utf8'
         );
-        const propOutPath = path.join(compiledAppDir, `NaviPartner_NP Retail Property Tests_${bcMajor}.app`);
-
-        const propRes = runAlc({
+        testSpecs.push({
           label: `property-tests (BC${bcMajor})`,
-          compiler,
           projectDir: path.join(REPO_ROOT, 'property-tests'),
-          packageCachePaths: [symbolsDir, compiledAppDir],
-          outAppPath: propOutPath,
-          rulesetPath: propRuleset,
-          analyzers: testAnalyzers,
+          outAppPath: path.join(compiledTestsDir, `NaviPartner_NP Retail Property Tests_${bcMajor}.app`),
+          rulesetPath: buildEffectiveRuleset(
+            path.join(REPO_ROOT, 'property-tests', wfConfig.rulesetFile || 'main.ruleset.json'),
+            workDir,
+            'property-tests'
+          ),
           errorLogPath: path.join(workDir, 'property-tests-errorlog.json'),
         });
+      }
 
-        if (!propRes.ok) {
-          process.exitCode = 1;
-        }
+      const parallel = testSpecs.length > 1;
+      if (parallel) {
+        console.log(
+          `[al-compile] Compiling ${testSpecs.map((s) => s.label).join(' and ')} in parallel...`
+        );
+      }
+      const results = await Promise.all(
+        testSpecs.map((spec) =>
+          runAlc({
+            ...spec,
+            compiler,
+            packageCachePaths: [symbolsDir, compiledAppDir],
+            analyzers: testAnalyzers,
+            buffered: parallel,
+            activeChildren,
+          })
+        )
+      );
+      for (const res of results) {
+        if (parallel) flushBufferedAlcResult(res);
+        if (!res.ok) process.exitCode = 1;
       }
     }
   } finally {
