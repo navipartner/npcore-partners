@@ -1,7 +1,7 @@
-table 6059917 "NPR Spfy Legacy Return Buffer"
+table 6059917 "NPR Spfy Refund Buffer"
 {
     Access = Internal;
-    Caption = 'Shopify Legacy Return Buffer';
+    Caption = 'Shopify Refund Buffer';
     TableType = Temporary;
     DataClassification = SystemMetadata;
 

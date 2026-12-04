@@ -174,10 +174,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_FillsHeaderLinesAndTransactions()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         CardTxnWithoutProcessedAt: Text;
         GiftCardProcessedAt: DateTime;
@@ -189,7 +189,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
             CardTxnWithoutProcessedAt + ',' + _Lib.RefundTxnJson('2', 'gift_card', 200, _Lib.Lcy(), '9001'), _Lib.Lcy()));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '555', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '555', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The header carries the order, the presentment currency and no exchange
         TempReturnBuffer.Get('555');
@@ -224,10 +224,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedRefundsIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -238,7 +238,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '556', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '556', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('refunds');
@@ -247,10 +247,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedReverseFulfillmentIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -261,7 +261,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '558', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '558', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('reverseFulfillmentOrders');
@@ -270,10 +270,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_MixedDispositions_KeepsRestockedLocationAndFlagsNotRestocked()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A return line disposed both as restocked and rejected keeps the restocked location and is flagged as not fully restocked.
@@ -282,7 +282,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
             _Lib.RefundTxnJson('6', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.MixedDispositionsJson('71001', '71002')));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '559', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '559', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The restocked disposition's location is kept even though the rejected disposition is processed after it
         TempLineBuffer.FindFirst();
@@ -296,7 +296,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     procedure Mgt_FindPostedDocument_MatchesCreditMemoOfSameStore()
     var
         LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         PostedDocNo: Code[20];
         Succeeded: Boolean;
     begin
@@ -309,7 +309,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.InsertPostedCrMemoWithReturnIds('SCM-LR1', 'SPFYLRM1', '777');
 
         // [WHEN] Looking the return up for store 1
-        Succeeded := SpfyLegacyReturnMgt.FindPostedDocumentForReturn('SPFYLRM1', "NPR Spfy Legacy Return Source"::Return, '777', PostedDocNo);
+        Succeeded := SpfyRefundMgt.FindPostedDocumentForReturn('SPFYLRM1', "NPR Spfy Legacy Return Source"::Return, '777', PostedDocNo);
 
         // [THEN] The credit memo must be found for its own store
         _Assert.IsTrue(Succeeded, 'The credit memo must be found for its own store.');
@@ -322,7 +322,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     procedure Mgt_FindPostedDocument_IgnoresOtherStores()
     var
         LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         PostedDocNo: Code[20];
         Succeeded: Boolean;
     begin
@@ -335,7 +335,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.InsertPostedCrMemoWithReturnIds('SCM-LR2', 'SPFYLRM4', '777');
 
         // [WHEN] Looking the return up for store 2
-        Succeeded := SpfyLegacyReturnMgt.FindPostedDocumentForReturn('SPFYLRM5', "NPR Spfy Legacy Return Source"::Return, '777', PostedDocNo);
+        Succeeded := SpfyRefundMgt.FindPostedDocumentForReturn('SPFYLRM5', "NPR Spfy Legacy Return Source"::Return, '777', PostedDocNo);
 
         // [THEN] Another store must not match on the return id alone
         _Assert.IsFalse(Succeeded, 'Another store must not match on the return id alone.');
@@ -1709,10 +1709,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_GiftCardLine_IsFlaggedWithoutSku()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] Parsing a return whose line item carries the NP gift card property marks the line as a gift card, with no SKU and the refunded gross as its amount.
@@ -1720,7 +1720,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseGiftCard('560', '9560', '#9560', '760', 2, 100, '71001', _Lib.RefundTxnJson('60', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '560', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '560', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The single line is a gift card line without a SKU, worth the refunded 100
         _Assert.AreEqual(1, TempLineBuffer.Count(), 'One line expected.');
@@ -4344,10 +4344,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_GiftCardFlagWrittenAsTrue_IsFlagged()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A returned line whose _is_giftcard property is written as "true", which the legacy order import treats as a gift card, is flagged as a gift card on the return as well.
@@ -4355,7 +4355,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseGiftCard('569', '9569', '#9569', '769', 1, 50, '71001', _Lib.RefundTxnJson('69', 'shopify_payments', 50, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"key":"_is_giftcard","value":"1"', '"key":"_is_giftcard","value":"true"'));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '569', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '569', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line is a gift card line
         TempLineBuffer.FindFirst();
@@ -4365,10 +4365,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_ShopifyNativeGiftCard_IsFlagged()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A returned Shopify-native gift card line, marked isGiftCard with no NP property, is flagged as a gift card line.
@@ -4376,7 +4376,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseGiftCard('570', '9570', '#9570', '770', 1, 50, '71001', _Lib.RefundTxnJson('70', 'shopify_payments', 50, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"isGiftCard":false,"customAttributes":[{"key":"_is_giftcard","value":"1"},{"key":"_np_voucher_type","value":"np-giftcard"}]', '"isGiftCard":true,"customAttributes":[]'));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '570', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '570', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line is a gift card line
         TempLineBuffer.FindFirst();
@@ -4504,10 +4504,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TwoRestockedDispositions_FirstLocationWins()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A return line restocked twice, to two locations, keeps the first restock location and is not flagged as not restocked.
@@ -4516,7 +4516,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
             _Lib.RefundTxnJson('74', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.TwoRestockedDispositionsJson('71001', '71002')));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '574', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '574', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The first restock location is kept and the line counts as restocked
         TempLineBuffer.FindFirst();
@@ -4527,10 +4527,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_RefundLineForAnotherOrderLine_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -4541,7 +4541,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '575', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '575', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and the unmatched order line item
         _Assert.ExpectedError('#9575-R1');
@@ -4551,10 +4551,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_MissingTaxesIncludedIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -4566,7 +4566,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '586', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '586', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the missing flag
         _Assert.ExpectedError('taxesIncluded');
@@ -4575,10 +4575,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_ZeroQuantityLine_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A returned line with no quantity is refused with an error naming the return and the line item, instead of a return line that cannot be built.
@@ -4586,7 +4586,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseParcelQuantities('587', '9587', '#9587', 'SPFYSNOW', '58601', 0, 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('87', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '587', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '587', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and the line item
         _Assert.ExpectedError('#9587-R1');
@@ -4597,10 +4597,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedOrderAdjustmentsIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -4611,7 +4611,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '576', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '576', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('orderAdjustments');
@@ -4620,10 +4620,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_GiftCardFlagWrittenAsOn_IsFlagged()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A returned line whose _is_giftcard property is written as "ON", in any letter case, is flagged as a gift card, as it is on the order import.
@@ -4631,7 +4631,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseGiftCard('577', '9577', '#9577', '777', 1, 50, '71001', _Lib.RefundTxnJson('77', 'shopify_payments', 50, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"key":"_is_giftcard","value":"1"', '"key":"_is_giftcard","value":"ON"'));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '577', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '577', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line is a gift card line
         TempLineBuffer.FindFirst();
@@ -5300,10 +5300,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedReturnLineItemsIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -5314,7 +5314,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '580', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '580', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('returnLineItems');
@@ -5323,10 +5323,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedReverseFulfillmentLinesIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -5337,7 +5337,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '581', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '581', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('reverseFulfillmentOrders.lineItems');
@@ -5346,10 +5346,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedRefundTransactionsIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -5360,7 +5360,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '582', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '582', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('refunds.transactions');
@@ -5369,10 +5369,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedRefundLineItemsIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -5383,7 +5383,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '583', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '583', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('refunds.refundLineItems');
@@ -5392,10 +5392,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TruncatedRefundShippingLinesIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -5406,7 +5406,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '584', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '584', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the truncated connection
         _Assert.ExpectedError('refunds.refundShippingLines');
@@ -5460,10 +5460,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_GiftCardKeyWithoutUnderscore_IsFlagged()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
         // [SCENARIO] A returned line whose gift card property key is written without the leading underscore, which the legacy order import accepts, is flagged as a gift card on the return as well.
@@ -5471,7 +5471,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponseGiftCard('591', '9591', '#9591', '791', 1, 50, '71001', _Lib.RefundTxnJson('93', 'shopify_payments', 50, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"key":"_is_giftcard"', '"key":"is_giftcard"'));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '591', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '591', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line is a gift card line
         TempLineBuffer.FindFirst();
@@ -6227,10 +6227,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_MissingOrderIsAnError()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -6242,7 +6242,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1042', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1042', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error is the missing-value error and names the order
         _Assert.IsTrue(StrPos(GetLastErrorText(), 'Required value missing') > 0, 'The missing order must raise the required-value error: ' + GetLastErrorText());
@@ -8167,10 +8167,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_OrderLineSkuWinsOverARenamedVariantSku()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -8182,7 +8182,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '1096', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '1096', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line carries the order line's SKU
         TempLineBuffer.FindFirst();
@@ -8192,10 +8192,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_OnlySuccessfulRefundTransactionsCount()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         TransactionsJson: Text;
     begin
@@ -8207,7 +8207,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(_Lib.ReturnDetailResponse('1097', '9197', '#9197', 'SPFYSNOW', '1097', 1, 100, 25, 25, '71001', TransactionsJson, _Lib.Lcy()));
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '1097', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '1097', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] One refund transaction of 100 is recorded
         _Assert.AreEqual(1, TempRefundTxnBuffer.Count(), 'Only the successful refund counts.');
@@ -8457,10 +8457,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_RefundsFewerUnitsThanReturned_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -8472,7 +8472,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1122', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1122', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return, the SKU and both quantities
         _Assert.ExpectedError('#9222-R1');
@@ -8483,10 +8483,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_ReturnedLineWithoutARefundLine_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
         SecondRefundLine: Text;
@@ -8500,7 +8500,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1124', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1124', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and says no unit of the line was refunded
         _Assert.ExpectedError('#9224-R1');
@@ -8951,10 +8951,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_RefundWithoutAnyRefundLine_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
         RefundLine: Text;
@@ -8968,7 +8968,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1132', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1132', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and says no unit of the line was refunded
         _Assert.ExpectedError('#9232-R1');
@@ -8978,10 +8978,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_GiftCardLineRefundedShort_IsNamedByItsTitle()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -8993,7 +8993,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1133', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1133', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and the line's title, not a blank
         _Assert.ExpectedError('#9233-R1');
@@ -9038,10 +9038,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TwoParcelsRefundedAsOne_IsRefused()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -9053,7 +9053,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1135', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1135', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error says 2 units were returned and 1 refunded
         _Assert.ExpectedError('returns 2 units');
@@ -9063,10 +9063,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_TwoRefundsOfOneLine_AddUpToTheReturnedQuantity()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         EdgesToken: JsonToken;
         FirstRefund: JsonToken;
@@ -9085,7 +9085,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Edges.Add(SecondRefund);
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '1137', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '1137', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The line carries both refunds and both transactions are recorded
         TempLineBuffer.FindFirst();
@@ -9834,10 +9834,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_ClosedExchangeReturnWithAShortRefund_IsNotRefusedForTheQuantity()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -9851,7 +9851,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        SpfyLegacyReturnAPI.ParseReturnDetail('', '1151', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail('', '1151', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The return is flagged as an exchange and the line keeps its returned quantity
         TempReturnBuffer.FindFirst();
@@ -10177,10 +10177,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     [Test]
     procedure ReturnApi_ParseDetail_LineWithoutAnOrderLine_IsRefusedAsUnsupported()
     var
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
         ResponseText: Text;
     begin
@@ -10192,7 +10192,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Response.ReadFrom(ResponseText);
 
         // [WHEN] The response is parsed
-        asserterror SpfyLegacyReturnAPI.ParseReturnDetail('', '1158', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        asserterror SpfyRefundAPI.ParseReturnDetail('', '1158', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
 
         // [THEN] The error names the return and says the line has no order line behind it
         _Assert.ExpectedError('#9258-R1');

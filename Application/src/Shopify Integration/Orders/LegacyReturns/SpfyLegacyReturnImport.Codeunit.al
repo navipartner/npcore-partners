@@ -9,13 +9,13 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
     end;
 
     var
-        _SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        _SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         _Builder: Codeunit "NPR Spfy Refund Doc. Builder";
         // Locked: the Sentry filter matches the English text.
 
     internal procedure SetGraphQLClient(GraphQLClient: Interface "NPR Spfy IGraphQL Client")
     begin
-        _SpfyLegacyReturnAPI.SetGraphQLClient(GraphQLClient);
+        _SpfyRefundAPI.SetGraphQLClient(GraphQLClient);
     end;
 
     local procedure ImportReturn(var QueueRow: Record "NPR Spfy NC Return Queue")
@@ -23,11 +23,12 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
         ShopifyStore: Record "NPR Spfy Store";
         SalesHeader: Record "Sales Header";
         Settlement: Record "NPR Spfy Refund Settlement";
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
         SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         Outcome: Enum "NPR Spfy Refund Build Outcome";
         OutcomeMessage: Text;
         AppliedAmount: Decimal;
@@ -52,7 +53,7 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
             _Builder.CheckAppliedInvoiceStillOpen(SalesHeader, RowCaption(QueueRow), AppliedAmount);
         end;
         if not DraftExists then
-            if SpfyLegacyReturnMgt.FindDraftForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", SalesHeader) then begin
+            if SpfyRefundMgt.FindDraftForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", SalesHeader) then begin
                 DraftExists := true;
                 // A draft the other engine built must pass the same checks as ours before posting.
                 FetchDetail(QueueRow, ShopifyStore.Code, TempReturnBuffer, TempLineBuffer, TempOtherLineBuffer, TempRefundTxnBuffer);
@@ -61,7 +62,7 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
                     SetOutcome(QueueRow, Outcome::Waiting, OutcomeMessage);
                     exit;
                 end;
-                _Builder.VerifyDocumentCoversRefund(SalesHeader, ShopifyStore, _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), _Builder.RefundTotal(TempRefundTxnBuffer));
+                _Builder.VerifyDocumentCoversRefund(SalesHeader, ShopifyStore, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), _Builder.RefundTotal(TempRefundTxnBuffer));
                 _Builder.StampRefundDateOnPaymentLines(SalesHeader, TempRefundTxnBuffer);
                 _Builder.SetQuantitiesToPost(SalesHeader);
                 // Settlement is ours, as in the builder.
@@ -132,7 +133,7 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
         QueueRow.Modify();
     end;
 
-    local procedure FetchDetail(QueueRow: Record "NPR Spfy NC Return Queue"; ShopifyStoreCode: Code[20]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    local procedure FetchDetail(QueueRow: Record "NPR Spfy NC Return Queue"; ShopifyStoreCode: Code[20]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         RefundId: Text[30];
     begin
@@ -140,21 +141,21 @@ codeunit 6151170 "NPR Spfy Legacy Return Import"
         TempOtherLineBuffer.DeleteAll();
         if QueueRow."Source Doc. Type" = QueueRow."Source Doc. Type"::Refund then begin
             RefundId := QueueRow."Source Doc. ID";
-            _SpfyLegacyReturnAPI.GetRefundDetail(ShopifyStoreCode, RefundId, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+            _SpfyRefundAPI.GetRefundDetail(ShopifyStoreCode, RefundId, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
             // One request per other refund of the order, so only when the builder will use them.
             if _Builder.NeedsOtherRefunds(ShopifyStoreCode, TempReturnBuffer, TempLineBuffer) then
-                _SpfyLegacyReturnAPI.GetOtherRefundLines(ShopifyStoreCode, RefundId, TempReturnBuffer, TempOtherLineBuffer);
+                _SpfyRefundAPI.GetOtherRefundLines(ShopifyStoreCode, RefundId, TempReturnBuffer, TempOtherLineBuffer);
         end else
-            _SpfyLegacyReturnAPI.GetReturnDetail(ShopifyStoreCode, QueueRow."Source Doc. ID", TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+            _SpfyRefundAPI.GetReturnDetail(ShopifyStoreCode, QueueRow."Source Doc. ID", TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
         TempReturnBuffer.Get(QueueRow."Source Doc. ID");
     end;
 
     local procedure RowCaption(QueueRow: Record "NPR Spfy NC Return Queue"): Text[50]
     begin
-        exit(_SpfyLegacyReturnAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"));
+        exit(_SpfyRefundAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"));
     end;
 
-    local procedure DeriveRowFieldsFromDetail(var QueueRow: Record "NPR Spfy NC Return Queue"; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure DeriveRowFieldsFromDetail(var QueueRow: Record "NPR Spfy NC Return Queue"; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     begin
         QueueRow."Source Doc. Name" := TempReturnBuffer."Return Name";
         QueueRow."Order No." := CopyStr(TempReturnBuffer."Order Name", 1, MaxStrLen(QueueRow."Order No."));

@@ -3,17 +3,17 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     Access = Internal;
 
     var
-        _SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        _SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         _OrderMgt: Codeunit "NPR Spfy Order Mgt.";
         _SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-        _SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        _SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         _DiscrepancyAccountMissingErr: Label 'Shopify refunded %1 beyond the lines of %2, but %3 is blank on the %4. Set it so the amount can be posted.', Comment = '%1 = amount paid beyond the lines, %2 = Shopify document caption, %3 = Refund Discrepancy G/L Acc. caption, %4 = Shopify Store table caption';
         _ShipmentNotFoundErr: Label 'No posted %1 of this store carries Shopify line item %2 of %3 for the quantity refunded, so the item charge cannot be assigned. Handle it manually.', Comment = '%1 = Sales Shipment Line table caption, %2 = Shopify order line item id, %3 = Shopify document caption';
 
     /// <summary>
     /// Builds a stamped Sales Return Order from parsed Shopify detail, or says why it waits or has nothing to credit; never reads or writes a queue row.
     /// </summary>
-    internal procedure BuildReturnOrder(ShopifyStore: Record "NPR Spfy Store"; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; var SalesHeader: Record "Sales Header"; var UsedLocationFallback: Boolean; var OutcomeMessage: Text) Outcome: Enum "NPR Spfy Refund Build Outcome"
+    internal procedure BuildReturnOrder(ShopifyStore: Record "NPR Spfy Store"; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; var SalesHeader: Record "Sales Header"; var UsedLocationFallback: Boolean; var OutcomeMessage: Text) Outcome: Enum "NPR Spfy Refund Build Outcome"
     var
         NpEcStore: Record "NPR NpEc Store";
         Customer: Record Customer;
@@ -34,7 +34,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     begin
         UsedLocationFallback := false;
         OutcomeMessage := '';
-        DisplayName := _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
+        DisplayName := _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
         CheckSourceIsImportable(TempReturnBuffer);
         if RefundStillPending(TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::Waiting);
@@ -88,7 +88,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         VerifyDocumentCoversRefund(SalesHeader, ShopifyStore, DisplayName, ExpectedTotal);
         AppliedAmount := ApplyToOpenInvoice(ShopifyStore.Code, TempReturnBuffer."Order Id", DisplayName, ExpectedTotal, SalesHeader);
         InsertPaymentLines(SalesHeader, ShopifyStore.Code, TempReturnBuffer."Return Id", DisplayName, TempRefundTxnBuffer, DroppedAmount + AppliedAmount, AppliedAmount > 0);
-        _SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), _SpfyLegacyReturnMgt.SourceDocIdType(TempReturnBuffer."Source Type"), TempReturnBuffer."Return Id", false);
+        _SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), _SpfyRefundMgt.SourceDocIdType(TempReturnBuffer."Source Type"), TempReturnBuffer."Return Id", false);
         _SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", ShopifyStore.Code, false);
         WriteSettlement(ShopifyStore.Code, SalesHeader, TempReturnBuffer, TempRefundTxnBuffer, AppliedAmount);
         exit(Outcome::Built);
@@ -97,7 +97,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// Records what the posting has to settle for this document, keyed by the ids the document is stamped with.
     /// </summary>
-    internal procedure WriteSettlement(ShopifyStoreCode: Code[20]; SalesHeader: Record "Sales Header"; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; AppliedAmount: Decimal)
+    internal procedure WriteSettlement(ShopifyStoreCode: Code[20]; SalesHeader: Record "Sales Header"; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; AppliedAmount: Decimal)
     var
         Settlement: Record "NPR Spfy Refund Settlement";
         GiftCardId: Text[30];
@@ -112,11 +112,11 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         SummariseGiftCardRefund(TempRefundTxnBuffer, GiftCardId, GiftCardRefundAmount, VoucherRefundAmount, VoucherRefundAmountLCY, MultipleGiftCards);
         // A card left without its share keeps Shopify's balance above BC's, and the balance sync would later take the difference back off the card.
         if MultipleGiftCards then
-            Error(GiftCardsAmbiguousErr, _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+            Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
         if VoucherRefundAmount > 0 then begin
             VoucherNo := ResolveVoucherNo(ShopifyStoreCode, TempReturnBuffer."Order Id", GiftCardId, VoucherAmbiguous);
             if VoucherAmbiguous then
-                Error(GiftCardsAmbiguousErr, _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+                Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
         end;
         if not Settlement.Get(ShopifyStoreCode, TempReturnBuffer."Source Type", TempReturnBuffer."Return Id") then begin
             Settlement.Init();
@@ -125,7 +125,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             Settlement."Shopify Id" := TempReturnBuffer."Return Id";
             Settlement.Insert();
         end;
-        Settlement."Display Name" := _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
+        Settlement."Display Name" := _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
         Settlement."Order Id" := TempReturnBuffer."Order Id";
         Settlement."Return Order No." := SalesHeader."No.";
         Settlement."Gift Card Refund Amount" := GiftCardRefundAmount;
@@ -145,7 +145,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// Sums the refund money that stays with Shopify as a customer liability (gift cards and store credit), and the gift cards' own share,
     /// also in LCY as Shopify booked it when its shop currency is the LCY, as the order import books the card's payment.
     /// </summary>
-    local procedure SummariseGiftCardRefund(var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; var GiftCardId: Text[30]; var GiftCardRefundAmount: Decimal; var VoucherRefundAmount: Decimal; var VoucherRefundAmountLCY: Decimal; var MultipleGiftCards: Boolean)
+    local procedure SummariseGiftCardRefund(var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; var GiftCardId: Text[30]; var GiftCardRefundAmount: Decimal; var VoucherRefundAmount: Decimal; var VoucherRefundAmountLCY: Decimal; var MultipleGiftCards: Boolean)
     var
         GLSetup: Record "General Ledger Setup";
         GiftCardIds: List of [Text];
@@ -161,10 +161,10 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         TempRefundTxnBuffer.Reset();
         if TempRefundTxnBuffer.FindSet() then
             repeat
-                if _SpfyLegacyReturnMgt.IsStoreCreditRefundTxn(TempRefundTxnBuffer) then
+                if _SpfyRefundMgt.IsStoreCreditRefundTxn(TempRefundTxnBuffer) then
                     GiftCardRefundAmount += TempRefundTxnBuffer.Amount
                 else
-                    if _SpfyLegacyReturnMgt.IsGiftCardRefundTxn(TempRefundTxnBuffer) then begin
+                    if _SpfyRefundMgt.IsGiftCardRefundTxn(TempRefundTxnBuffer) then begin
                         GiftCardRefundAmount += TempRefundTxnBuffer.Amount;
                         VoucherRefundAmount += TempRefundTxnBuffer.Amount;
                         if (TempRefundTxnBuffer."Amount (Store Currency)" <> 0) and ((TempRefundTxnBuffer."Store Currency Code" = '') or (TempRefundTxnBuffer."Store Currency Code" = GLSetup."LCY Code")) then
@@ -189,7 +189,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// Refusals before anything is built or adopted: a return that is not closed or carries an exchange, a refund that belongs to a return.
     /// </summary>
-    internal procedure CheckSourceIsImportable(var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary)
+    internal procedure CheckSourceIsImportable(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary)
     var
         ExchangeNotSupportedErr: Label 'Shopify return %1 contains an exchange line. Exchanges are not imported; handle this return manually.', Comment = '%1 = Shopify return name';
         ReturnNotClosedErr: Label 'Shopify return %1 is %2, not closed, so it is not imported yet. The row is retried; once the return is closed, Discard Draft and Retry queues it again.', Comment = '%1 = Shopify return name, %2 = Shopify return status';
@@ -197,7 +197,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     begin
         if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Refund then begin
             if TempReturnBuffer."Belongs to Return" then
-                Error(RefundOfAReturnErr, _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+                Error(RefundOfAReturnErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
             exit;
         end;
         if TempReturnBuffer.Status <> 'CLOSED' then
@@ -236,7 +236,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         _OrderMgt.ResolveCustomer(NpEcStore, Email, Phone, BillingCity, BillingAdd1, BillingAdd2, CountryCode, PostCode, ShopifyCustomerID, CustomerName, Customer, SpfyStoreCustomerLink);
     end;
 
-    local procedure LineCaption(TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary): Text
+    local procedure LineCaption(TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary): Text
     begin
         if TempLineBuffer.SKU <> '' then
             exit(TempLineBuffer.SKU);
@@ -246,13 +246,13 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// A refund transaction Shopify has not completed yet may still succeed, so the document waits rather than failing on the total.
     /// </summary>
-    internal procedure RefundStillPending(var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var WaitingMessage: Text): Boolean
+    internal procedure RefundStillPending(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var WaitingMessage: Text): Boolean
     var
         WaitingForPendingRefundMsg: Label 'Waiting until Shopify completes %1 pending refund transaction(s) of Shopify %2; it is imported then.', Comment = '%1 = number of pending transactions, %2 = Shopify document caption';
     begin
         if TempReturnBuffer."Pending Refund Txns" <= 0 then
             exit(false);
-        WaitingMessage := StrSubstNo(WaitingForPendingRefundMsg, TempReturnBuffer."Pending Refund Txns", _SpfyLegacyReturnAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+        WaitingMessage := StrSubstNo(WaitingForPendingRefundMsg, TempReturnBuffer."Pending Refund Txns", _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
         exit(true);
     end;
 
@@ -260,7 +260,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// An order BC never invoiced: not imported yet when BC has no Sales Order for it, or never to be invoiced when Shopify cancelled it, or when its Sales Order has nothing left to post and Shopify shipped nothing, so BC received nothing for it.
     /// A fulfilled order is shipped and invoiced by the order import whatever was refunded since, so its refund waits for the invoice even while the Sales Order shows nothing to post.
     /// </summary>
-    local procedure OrderNeverInvoiced(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var Outcome: Enum "NPR Spfy Refund Build Outcome"; var OutcomeMessage: Text): Boolean
+    local procedure OrderNeverInvoiced(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var Outcome: Enum "NPR Spfy Refund Build Outcome"; var OutcomeMessage: Text): Boolean
     var
         TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
         SalesHeader: Record "Sales Header";
@@ -294,7 +294,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// The order's other refunds only share out units the order import left off the invoices and count against this refund's cancels, so the import fetches them only when the refund is measured and one of those applies.
     /// </summary>
-    internal procedure NeedsOtherRefunds(ShopifyStoreCode: Code[20]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary): Boolean
+    internal procedure NeedsOtherRefunds(ShopifyStoreCode: Code[20]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary): Boolean
     var
         TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
         Invoiced: Dictionary of [Text, Decimal];
@@ -410,7 +410,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// Invoices made from posted shipments (Get Shipment Lines, Combine Shipments) carry no Shopify stamps, so what BC invoiced could not be measured from them.
     /// The order's shipments still show what was invoiced; more there than on the stamped invoices means part of the order was invoiced outside its Sales Order.
     /// </summary>
-    local procedure CheckInvoicedThroughOrder(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary)
+    local procedure CheckInvoicedThroughOrder(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary)
     var
         Invoiced: Dictionary of [Text, Decimal];
         ShipmentInvoiced: Dictionary of [Text, Decimal];
@@ -498,7 +498,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// Takes the units the order import left off the order's invoices out of the refund: BC never invoiced them and never received their money, so they are not credited.
     /// </summary>
-    local procedure AllocateDroppedUnits(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary) DroppedAmount: Decimal
+    local procedure AllocateDroppedUnits(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary) DroppedAmount: Decimal
     var
         Invoiced: Dictionary of [Text, Decimal];
         LineItemIds: List of [Text];
@@ -507,7 +507,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         RoundingPrecision: Decimal;
     begin
         CollectInvoiced(ShopifyStoreCode, TempReturnBuffer."Order Id", Invoiced);
-        RoundingPrecision := _SpfyLegacyReturnAPI.AmountRoundingPrecision(ShopifyStoreCode, TempReturnBuffer."Presentment Currency Code");
+        RoundingPrecision := _SpfyRefundAPI.AmountRoundingPrecision(ShopifyStoreCode, TempReturnBuffer."Presentment Currency Code");
         TempLineBuffer.Reset();
         if TempLineBuffer.FindSet() then
             repeat
@@ -530,7 +530,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// Dropped units never shipped, so across the order's refunds they go to CANCEL, then NO_RESTOCK, then LEGACY_RESTOCK, then the rest, oldest refund first within a kind.
     /// Gift cards follow the same rule, as BC invoices them only once Shopify fulfils them; auto-fulfilled NP gift cards are the exception.
     /// </summary>
-    local procedure AllocateLineItem(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; OrderName: Text; LineItemId: Text; InvoicedQuantity: Decimal; OtherRefundsIncomplete: Boolean; RoundingPrecision: Decimal; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary) DroppedAmount: Decimal
+    local procedure AllocateLineItem(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; OrderName: Text; LineItemId: Text; InvoicedQuantity: Decimal; OtherRefundsIncomplete: Boolean; RoundingPrecision: Decimal; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary) DroppedAmount: Decimal
     var
         Dropped: Decimal;
         CancelQuantity: Decimal;
@@ -584,7 +584,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// The order import invoices an NP gift card whose voucher type has Auto-Fulfill before Shopify fulfils it, so a cancel does not show that it was left off the invoices.
     /// The sale's vouchers carry the type it was sold under; without a posted sale nothing was invoiced and either rule drops every card.
     /// </summary>
-    local procedure IsAutoFulfilledGiftCard(ShopifyStoreCode: Code[20]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary): Boolean
+    local procedure IsAutoFulfilledGiftCard(ShopifyStoreCode: Code[20]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary): Boolean
     var
         TempSalesInvoiceLine: Record "Sales Invoice Line" temporary;
         VoucherEntry: Record "NPR NpRv Voucher Entry";
@@ -616,7 +616,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// For an auto-fulfilled NP gift card a cancel does not show that the card was left off the invoices.
     /// The first import invoices every card still fulfillable, so the dropped cards are the ones refunded before it, which are the oldest refunds whatever their restock type; a later refund never takes a card an older one already took, and the rest are credited.
     /// </summary>
-    local procedure AllocateGiftCardLineItem(LineItemId: Text; Dropped: Decimal; RoundingPrecision: Decimal; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary) DroppedAmount: Decimal
+    local procedure AllocateGiftCardLineItem(LineItemId: Text; Dropped: Decimal; RoundingPrecision: Decimal; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary) DroppedAmount: Decimal
     var
         Remaining: Decimal;
     begin
@@ -638,7 +638,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// The quantity of one restock kind for the line item; in the other refunds' buffer, of the earlier or the later ones only.
     /// </summary>
-    local procedure SumOfKind(var TempBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; LineItemId: Text; Kind: Integer; OtherRefunds: Boolean; Later: Boolean): Decimal
+    local procedure SumOfKind(var TempBuffer: Record "NPR Spfy Refund Line Buffer" temporary; LineItemId: Text; Kind: Integer; OtherRefunds: Boolean; Later: Boolean): Decimal
     begin
         SetKindFilter(TempBuffer, LineItemId, Kind);
         if OtherRefunds then
@@ -647,7 +647,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         exit(TempBuffer.Quantity);
     end;
 
-    local procedure SetKindFilter(var TempBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; LineItemId: Text; Kind: Integer)
+    local procedure SetKindFilter(var TempBuffer: Record "NPR Spfy Refund Line Buffer" temporary; LineItemId: Text; Kind: Integer)
     begin
         TempBuffer.Reset();
         TempBuffer.SetRange("Order Line Item Id", LineItemId);
@@ -670,7 +670,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         exit(B);
     end;
 
-    local procedure DropFromLine(var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var Remaining: Decimal; RoundingPrecision: Decimal): Decimal
+    local procedure DropFromLine(var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var Remaining: Decimal; RoundingPrecision: Decimal): Decimal
     var
         LineDropped: Decimal;
     begin
@@ -683,7 +683,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         exit(DropUnits(TempLineBuffer, LineDropped, RoundingPrecision));
     end;
 
-    local procedure DropUnits(var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; Units: Decimal; RoundingPrecision: Decimal) DroppedAmount: Decimal
+    local procedure DropUnits(var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; Units: Decimal; RoundingPrecision: Decimal) DroppedAmount: Decimal
     begin
         if Units <= 0 then
             exit(0);
@@ -702,7 +702,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         TempLineBuffer.Modify();
     end;
 
-    local procedure RestocksAnything(var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary) Restocks: Boolean
+    local procedure RestocksAnything(var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary) Restocks: Boolean
     begin
         TempLineBuffer.Reset();
         TempLineBuffer.SetFilter("Restock Type", '%1|%2', 'RETURN', 'LEGACY_RESTOCK');
@@ -710,7 +710,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         TempLineBuffer.Reset();
     end;
 
-    local procedure ResolveHeaderLocation(ShopifyStoreCode: Code[20]; NpEcStore: Record "NPR NpEc Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var LocationCode: Code[10]; var UsedFallback: Boolean)
+    local procedure ResolveHeaderLocation(ShopifyStoreCode: Code[20]; NpEcStore: Record "NPR NpEc Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var LocationCode: Code[10]; var UsedFallback: Boolean)
     var
         Location: Record Location;
         SpfyStoreLinkMgt: Codeunit "NPR Spfy Store Link Mgt.";
@@ -749,7 +749,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         Error(NoLocationErr, Location.TableCaption(), ReturnName, NpEcStore.TableCaption(), NpEcStore.FieldCaption(LocationCode));
     end;
 
-    local procedure CreateSalesHeader(ShopifyStore: Record "NPR Spfy Store"; NpEcStore: Record "NPR NpEc Store"; Customer: Record Customer; LocationCode: Code[10]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var SalesHeader: Record "Sales Header")
+    local procedure CreateSalesHeader(ShopifyStore: Record "NPR Spfy Store"; NpEcStore: Record "NPR NpEc Store"; Customer: Record Customer; LocationCode: Code[10]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var SalesHeader: Record "Sales Header")
     var
         SpfyDocumentRate: Codeunit "NPR Spfy Document Rate";
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
@@ -781,7 +781,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         SalesHeader.Modify(true);
     end;
 
-    local procedure CreateSalesLines(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; SalesHeader: Record "Sales Header")
+    local procedure CreateSalesLines(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; SalesHeader: Record "Sales Header")
     var
         LineNo: Integer;
     begin
@@ -800,7 +800,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         until TempLineBuffer.Next() = 0;
     end;
 
-    local procedure CreateItemLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
+    local procedure CreateItemLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
     var
         Item: Record Item;
         ItemVariant: Record "Item Variant";
@@ -842,7 +842,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// A returned gift card is credited on the account its sale was posted on, and the vouchers that sale issued are attached for reversal at posting.
     /// </summary>
-    local procedure CreateGiftCardLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
+    local procedure CreateGiftCardLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
     var
         SalesInvoiceHeader: Record "Sales Invoice Header";
         TempSalesInvoiceLine: Record "Sales Invoice Line" temporary;
@@ -879,7 +879,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// Quantity, price and gross amount as refunded, stamped with the Shopify line item it credits.
     /// </summary>
-    local procedure SetQuantityAndAmounts(var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var SalesLine: Record "Sales Line")
+    local procedure SetQuantityAndAmounts(var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var SalesLine: Record "Sales Line")
     begin
         SalesLine.Validate(Quantity, TempLineBuffer.Quantity);
         // Before anything that depends on them, such as an item charge assignment.
@@ -895,7 +895,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// A line refunded while the customer keeps the goods reduces the sale on its original shipment and creates no stock.
     /// </summary>
-    local procedure CreateItemChargeLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
+    local procedure CreateItemChargeLine(ShopifyStore: Record "NPR Spfy Store"; ReturnName: Text[50]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; SalesHeader: Record "Sales Header"; LineNo: Integer)
     var
         SalesLine: Record "Sales Line";
         TempSalesShipmentLine: Record "Sales Shipment Line" temporary;
@@ -1208,7 +1208,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// Credits what the refund leaves unexplained as discounts given after the sale that BC still owes, each with the VAT of the line it reduces.
     /// The rest is refused: BC may have invoiced the reduced price and never received it.
     /// </summary>
-    local procedure BookUnexplainedRefund(SalesHeader: Record "Sales Header"; ShopifyStore: Record "NPR Spfy Store"; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; OrderToken: JsonToken; DisplayName: Text[50]; ExpectedTotal: Decimal)
+    local procedure BookUnexplainedRefund(SalesHeader: Record "Sales Header"; ShopifyStore: Record "NPR Spfy Store"; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; OrderToken: JsonToken; DisplayName: Text[50]; ExpectedTotal: Decimal)
     var
         TempInvoicedLine: Record "Sales Invoice Line" temporary;
         SalesLine: Record "Sales Line";
@@ -1223,7 +1223,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         Unexplained := ExpectedTotal - DocumentTotal(SalesHeader);
         if Unexplained <= 0 then
             exit;
-        RoundingPrecision := _SpfyLegacyReturnAPI.AmountRoundingPrecision(ShopifyStore.Code, TempReturnBuffer."Presentment Currency Code");
+        RoundingPrecision := _SpfyRefundAPI.AmountRoundingPrecision(ShopifyStore.Code, TempReturnBuffer."Presentment Currency Code");
         CollectInvoicedLineItems(ShopifyStore.Code, TempReturnBuffer."Order Id", TempInvoicedLine);
         Remaining := Unexplained;
         if TempInvoicedLine.FindSet() then
@@ -1309,7 +1309,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     begin
         if TempInvoicedLine.Quantity <= 0 then
             exit(0);
-        if not _SpfyLegacyReturnAPI.CurrentOrderLineGross(DocId, OrderToken, TempInvoicedLine."Description 2", TempInvoicedLine.Quantity, RoundingPrecision, CurrentGross) then
+        if not _SpfyRefundAPI.CurrentOrderLineGross(DocId, OrderToken, TempInvoicedLine."Description 2", TempInvoicedLine.Quantity, RoundingPrecision, CurrentGross) then
             exit(0);
         Owed := TempInvoicedLine."Amount Including VAT" - CurrentGross - DiscountAlreadyCredited(ShopifyStoreCode, CopyStr(TempInvoicedLine."Description 2", 1, 30));
         if Owed < 0 then
@@ -1388,7 +1388,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             Error(RefundTotalShortErr, TotalDocument, DisplayName, TotalRefund, TotalRefund - TotalDocument);
     end;
 
-    internal procedure RefundTotal(var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary): Decimal
+    internal procedure RefundTotal(var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary): Decimal
     begin
         TempRefundTxnBuffer.Reset();
         TempRefundTxnBuffer.CalcSums(Amount);
@@ -1484,7 +1484,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
                 OtherSalesHeader.SetRange("Applies-to Doc. No.", TempSalesInvoiceHeader."No.");
                 if OtherSalesHeader.FindSet() then
                     repeat
-                        if _SpfyAssignedIDMgt.GetAssignedShopifyID(OtherSalesHeader.RecordId(), _SpfyLegacyReturnMgt.SourceDocIdType(SourceDocType)) <> ShopifyId then begin
+                        if _SpfyAssignedIDMgt.GetAssignedShopifyID(OtherSalesHeader.RecordId(), _SpfyRefundMgt.SourceDocIdType(SourceDocType)) <> ShopifyId then begin
                             InvoiceNo := TempSalesInvoiceHeader."No.";
                             exit(true);
                         end;
@@ -1542,7 +1542,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// One payment line per refund transaction that pays anything out; what is not paid out comes off the card refunds, never off a gift card or store credit share.
     /// </summary>
-    local procedure InsertPaymentLines(SalesHeader: Record "Sales Header"; ShopifyStoreCode: Code[20]; ReturnId: Text[30]; DisplayName: Text[50]; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; Deduction: Decimal; AllowAdjust: Boolean)
+    local procedure InsertPaymentLines(SalesHeader: Record "Sales Header"; ShopifyStoreCode: Code[20]; ReturnId: Text[30]; DisplayName: Text[50]; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; Deduction: Decimal; AllowAdjust: Boolean)
     var
         PaymentLine: Record "NPR Magento Payment Line";
         PaymentMapping: Record "NPR Magento Payment Mapping";
@@ -1560,9 +1560,9 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         Remaining := Deduction;
         repeat
             Amount := TempRefundTxnBuffer.Amount;
-            IsLiability := _SpfyLegacyReturnMgt.IsStoreCreditRefundTxn(TempRefundTxnBuffer);
+            IsLiability := _SpfyRefundMgt.IsStoreCreditRefundTxn(TempRefundTxnBuffer);
             if not IsLiability then
-                IsLiability := _SpfyLegacyReturnMgt.IsGiftCardRefundTxn(TempRefundTxnBuffer);
+                IsLiability := _SpfyRefundMgt.IsGiftCardRefundTxn(TempRefundTxnBuffer);
             if (not IsLiability) and (Remaining > 0) then
                 if Remaining >= Amount then begin
                     Remaining -= Amount;
@@ -1612,14 +1612,14 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         until TempRefundTxnBuffer.Next() = 0;
     end;
 
-    local procedure StoreCurrencyShare(var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; Amount: Decimal): Decimal
+    local procedure StoreCurrencyShare(var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; Amount: Decimal): Decimal
     begin
         if (Amount = TempRefundTxnBuffer.Amount) or (TempRefundTxnBuffer.Amount = 0) then
             exit(TempRefundTxnBuffer."Amount (Store Currency)");
         exit(Round(TempRefundTxnBuffer."Amount (Store Currency)" * Amount / TempRefundTxnBuffer.Amount, 0.01));
     end;
 
-    internal procedure StampRefundDateOnPaymentLines(SalesHeader: Record "Sales Header"; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    internal procedure StampRefundDateOnPaymentLines(SalesHeader: Record "Sales Header"; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         PaymentLine: Record "NPR Magento Payment Line";
         TransactionId: Text[30];

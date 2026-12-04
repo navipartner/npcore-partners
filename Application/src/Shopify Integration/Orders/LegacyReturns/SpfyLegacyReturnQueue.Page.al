@@ -87,7 +87,7 @@ page 6150966 "NPR Spfy Legacy Return Queue"
                 var
                     SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
                     SpfyLegacyReturnProcessJQ: Codeunit "NPR Spfy Legacy Return Proc JQ";
-                    SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+                    SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
                     NotClaimedMsg: Label 'Shopify %1 was not processed: another session claimed it a moment ago, or since the list was shown it was dismissed, imported, found to have nothing to credit or deleted.', Comment = '%1 = Shopify document caption';
                 begin
                     SpfyLegacyReturnMgt.ErrorIfEcommerceFeatureEnabled();
@@ -99,7 +99,7 @@ page 6150966 "NPR Spfy Legacy Return Queue"
                         SpfyLegacyReturnMgt.ErrorIfReturnsSwitchedOff(Rec."Shopify Store Code");
                         SpfyLegacyReturnMgt.ErrorIfBeingProcessed(Rec);
                         if not SpfyLegacyReturnProcessJQ.ProcessRow(Rec) then
-                            Message(NotClaimedMsg, SpfyLegacyReturnAPI.DocumentCaption(Rec."Source Doc. Type", Rec."Source Doc. Name", Rec."Source Doc. ID"));
+                            Message(NotClaimedMsg, SpfyRefundAPI.DocumentCaption(Rec."Source Doc. Type", Rec."Source Doc. Name", Rec."Source Doc. ID"));
                     end;
                     CurrPage.Update(false);
                 end;

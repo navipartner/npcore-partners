@@ -1,4 +1,4 @@
-codeunit 6151148 "NPR Spfy Legacy Return API"
+codeunit 6151148 "NPR Spfy Refund API"
 {
     Access = Internal;
 
@@ -54,7 +54,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(CopyStr(StrSubstNo(ReturnCaptionLbl, Name), 1, 50));
     end;
 
-    internal procedure GetReturnDetail(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    internal procedure GetReturnDetail(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         ShopifyStore: Record "NPR Spfy Store";
         Response: JsonToken;
@@ -68,7 +68,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
             Error(ReturnNotFoundErr, ReturnId, ShopifyStore.TableCaption(), ShopifyStoreCode);
     end;
 
-    internal procedure GetRefundDetail(ShopifyStoreCode: Code[20]; RefundId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    internal procedure GetRefundDetail(ShopifyStoreCode: Code[20]; RefundId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         ShopifyStore: Record "NPR Spfy Store";
         Response: JsonToken;
@@ -85,7 +85,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
     /// The lines of the order's other Refund-action refunds, marked earlier or later than this one.
     /// What Shopify cannot return in full is flagged on the buffer, not refused: it matters only when units were left off. A failed request still raises.
     /// </summary>
-    internal procedure GetOtherRefundLines(ShopifyStoreCode: Code[20]; RefundId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    internal procedure GetOtherRefundLines(ShopifyStoreCode: Code[20]; RefundId: Text[30]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         Response: JsonToken;
         EarlierRefundIds: List of [Text];
@@ -170,7 +170,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
     /// <summary>
     /// Reads only the line items of another refund, so a refund the import could not build on its own never blocks this one; true when they could not all be read.
     /// </summary>
-    local procedure AddOtherRefundLines(ShopifyStoreCode: Code[20]; OtherRefundId: Text[30]; Later: Boolean; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary): Boolean
+    local procedure AddOtherRefundLines(ShopifyStoreCode: Code[20]; OtherRefundId: Text[30]; Later: Boolean; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary): Boolean
     var
         Response: JsonToken;
         RefundLinesRequest: Label 'query GetRefundLines($OrderId: ID!) { refund(id: $OrderId) { id createdAt refundLineItems(first: 250) { pageInfo { hasNextPage } edges { node { quantity restockType lineItem { id } } } } } }', Locked = true;
@@ -179,7 +179,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(ParseOtherRefundLines(OtherRefundId, Response, Later, TempOtherLineBuffer));
     end;
 
-    local procedure ParseOtherRefundLines(OtherRefundId: Text[30]; Response: JsonToken; Later: Boolean; var TempOtherLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary) Incomplete: Boolean
+    local procedure ParseOtherRefundLines(OtherRefundId: Text[30]; Response: JsonToken; Later: Boolean; var TempOtherLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary) Incomplete: Boolean
     var
         RefundToken: JsonToken;
         EdgesToken: JsonToken;
@@ -225,7 +225,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(50);
     end;
 
-    internal procedure ParseRefundDetail(ShopifyStoreCode: Code[20]; RefundId: Text[30]; Response: JsonToken; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    internal procedure ParseRefundDetail(ShopifyStoreCode: Code[20]; RefundId: Text[30]; Response: JsonToken; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         RefundToken: JsonToken;
         OrderToken: JsonToken;
@@ -274,7 +274,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         TempReturnBuffer.Modify();
     end;
 
-    local procedure ParseRefundLines(DocId: Text[30]; OrderName: Text; RefundToken: JsonToken; TaxesIncluded: Boolean; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure ParseRefundLines(DocId: Text[30]; OrderName: Text; RefundToken: JsonToken; TaxesIncluded: Boolean; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         EdgesToken: JsonToken;
         Edge: JsonToken;
@@ -344,7 +344,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
             Error(_TruncatedErr, DocId, 'transactions');
     end;
 
-    internal procedure ParseReturnDetail(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; Response: JsonToken; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary)
+    internal procedure ParseReturnDetail(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; Response: JsonToken; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
     var
         ReturnToken: JsonToken;
         OrderToken: JsonToken;
@@ -414,7 +414,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
             end;
     end;
 
-    local procedure ReadOrderBlock(OrderToken: JsonToken; var TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary; var TaxesIncluded: Boolean)
+    local procedure ReadOrderBlock(OrderToken: JsonToken; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TaxesIncluded: Boolean)
     begin
         TempReturnBuffer."Order Id" := _OrderMgt.GetNumericId(_JsonHelper.GetJText(OrderToken, 'id', true));
         TempReturnBuffer."Order Name" := CopyStr(_JsonHelper.GetJText(OrderToken, 'name', false), 1, MaxStrLen(TempReturnBuffer."Order Name"));
@@ -470,7 +470,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(false);
     end;
 
-    local procedure ReadLineItem(LineItemToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure ReadLineItem(LineItemToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         SpfyOrderApiHelper: Codeunit "NPR Spfy Order ApiHelper";
         Sku: Text;
@@ -520,7 +520,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(Amount);
     end;
 
-    local procedure ParseLines(ReturnId: Text[30]; ReturnToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure ParseLines(ReturnId: Text[30]; ReturnToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         EdgesToken: JsonToken;
         Edge: JsonToken;
@@ -547,7 +547,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         end;
     end;
 
-    local procedure ApplyDispositions(ReturnToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure ApplyDispositions(ReturnToken: JsonToken; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         OrdersToken: JsonToken;
         OrderEdge: JsonToken;
@@ -581,7 +581,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         TempLineBuffer.Reset();
     end;
 
-    local procedure ApplyRefundLineAmounts(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; ReturnToken: JsonToken; PresentmentCurrencyCode: Text; TaxesIncluded: Boolean; QuantitiesMustMatch: Boolean; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure ApplyRefundLineAmounts(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; ReturnToken: JsonToken; PresentmentCurrencyCode: Text; TaxesIncluded: Boolean; QuantitiesMustMatch: Boolean; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         RefundsToken: JsonToken;
         RefundEdge: JsonToken;
@@ -619,7 +619,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
     /// <summary>
     /// Shopify closes a return once it is marked returned, before or without a full refund; a line refunded for fewer units than it returns is refused.
     /// </summary>
-    local procedure CheckRefundedQuantities(ReturnToken: JsonToken; RefundedQuantities: Dictionary of [Text, Decimal]; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure CheckRefundedQuantities(ReturnToken: JsonToken; RefundedQuantities: Dictionary of [Text, Decimal]; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         ReturnedQuantities: Dictionary of [Text, Decimal];
         OrderLineItemId: Text;
@@ -651,7 +651,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         end;
     end;
 
-    local procedure DistributeRefundLineGross(ShopifyStoreCode: Code[20]; ReturnToken: JsonToken; OrderLineItemId: Text[30]; Gross: Decimal; VatRate: Decimal; PresentmentCurrencyCode: Text; var TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary)
+    local procedure DistributeRefundLineGross(ShopifyStoreCode: Code[20]; ReturnToken: JsonToken; OrderLineItemId: Text[30]; Gross: Decimal; VatRate: Decimal; PresentmentCurrencyCode: Text; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary)
     var
         TotalQuantity: Decimal;
         Remaining: Decimal;
@@ -709,7 +709,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
         exit(SpfyIntegrationMgt.AmountRoundingPrecision(CurrencyCode));
     end;
 
-    local procedure ParseRefundTransactions(ReturnId: Text[30]; ReturnToken: JsonToken; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary) PendingCount: Integer
+    local procedure ParseRefundTransactions(ReturnId: Text[30]; ReturnToken: JsonToken; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary) PendingCount: Integer
     var
         RefundsToken: JsonToken;
         RefundEdge: JsonToken;
@@ -726,7 +726,7 @@ codeunit 6151148 "NPR Spfy Legacy Return API"
     /// <summary>
     /// Reads one refund's successful REFUND transactions and counts those Shopify has not completed yet.
     /// </summary>
-    local procedure ParseTransactionsOfRefund(DocId: Text[30]; RefundNode: JsonToken; var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary; var LineNo: Integer; var PendingCount: Integer)
+    local procedure ParseTransactionsOfRefund(DocId: Text[30]; RefundNode: JsonToken; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; var LineNo: Integer; var PendingCount: Integer)
     var
         TxnsToken: JsonToken;
         TxnEdge: JsonToken;

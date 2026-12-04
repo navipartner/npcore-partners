@@ -776,7 +776,7 @@ codeunit 6184802 "NPR Spfy App Upgrade"
         QueueRow: Record "NPR Spfy Legacy Return Queue";
 #pragma warning restore AL0432
         Settlement: Record "NPR Spfy Refund Settlement";
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
     begin
         QueueRow.SetFilter("Sales Header Doc. No.", '<>%1', '');
         if QueueRow.FindSet() then
@@ -786,7 +786,7 @@ codeunit 6184802 "NPR Spfy App Upgrade"
                     Settlement."Shopify Store Code" := QueueRow."Shopify Store Code";
                     Settlement."Source Doc. Type" := QueueRow."Source Type";
                     Settlement."Shopify Id" := PlainSourceDocId(QueueRow);
-                    Settlement."Display Name" := SpfyLegacyReturnAPI.DocumentCaption(QueueRow."Source Type", QueueRow."Return Name", PlainSourceDocId(QueueRow));
+                    Settlement."Display Name" := SpfyRefundAPI.DocumentCaption(QueueRow."Source Type", QueueRow."Return Name", PlainSourceDocId(QueueRow));
                     Settlement."Order Id" := QueueRow."Order Id";
                     Settlement."Return Order No." := QueueRow."Sales Header Doc. No.";
 #pragma warning disable AL0432

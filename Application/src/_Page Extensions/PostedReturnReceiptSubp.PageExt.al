@@ -4,7 +4,7 @@ pageextension 6014480 "NPR Posted Return Rcpt. Subp." extends "Posted Return Rec
     {
         addlast(Control1)
         {
-            field("NPR Spfy Order Line ID"; _SpfyLegacyReturnMgt.GetOrderLineItemStamp(Rec.RecordId()))
+            field("NPR Spfy Order Line ID"; _SpfyRefundMgt.GetOrderLineItemStamp(Rec.RecordId()))
             {
                 Caption = 'Shopify Order Line ID';
                 Editable = false;
@@ -16,7 +16,7 @@ pageextension 6014480 "NPR Posted Return Rcpt. Subp." extends "Posted Return Rec
     }
 
     var
-        _SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        _SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         _ShopifyIntegrationIsEnabled: Boolean;
 
     trigger OnOpenPage()

@@ -8,11 +8,11 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
     procedure BuildReturnOrderWithoutQueue(StoreCode: Code[20]; DetailJson: Text; ShopifyId: Text[30]; var SalesHeader: Record "Sales Header"): Enum "NPR Spfy Refund Build Outcome"
     var
         ShopifyStore: Record "NPR Spfy Store";
-        TempReturnBuffer: Record "NPR Spfy Legacy Return Buffer" temporary;
-        TempLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempEarlierLineBuffer: Record "NPR Spfy Legacy Return Ln Buf" temporary;
-        TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary;
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary;
+        TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempEarlierLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary;
+        TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary;
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Builder: Codeunit "NPR Spfy Refund Doc. Builder";
         Response: JsonToken;
         OutcomeMessage: Text;
@@ -20,7 +20,7 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
     begin
         ShopifyStore.Get(StoreCode);
         Response.ReadFrom(DetailJson);
-        SpfyLegacyReturnAPI.ParseReturnDetail(StoreCode, ShopifyId, Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
+        SpfyRefundAPI.ParseReturnDetail(StoreCode, ShopifyId, Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
         TempReturnBuffer.Get(ShopifyId);
         exit(Builder.BuildReturnOrder(ShopifyStore, TempReturnBuffer, TempLineBuffer, TempEarlierLineBuffer, TempRefundTxnBuffer, SalesHeader, UsedLocationFallback, OutcomeMessage));
     end;

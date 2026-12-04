@@ -93,7 +93,7 @@ codeunit 6151172 "NPR Spfy Legacy Return Proc JQ"
     /// </summary>
     local procedure CountLostAttempt(var QueueRow: Record "NPR Spfy NC Return Queue"): Boolean
     var
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         AttemptLostErr: Label 'The last attempt to import Shopify %1 did not finish and its session was lost. The retry limit of %2 is reached, so it is not attempted again.', Comment = '%1 = Shopify document caption, %2 = retry limit';
     begin
         // Re-read under a lock: a page action may have claimed the row since the snapshot, and a blind Modify would collide with it.
@@ -108,7 +108,7 @@ codeunit 6151172 "NPR Spfy Legacy Return Proc JQ"
             exit(true);
         end;
         QueueRow.Validate(Status, QueueRow.Status::Error);
-        QueueRow."Last Error" := CopyStr(StrSubstNo(AttemptLostErr, SpfyLegacyReturnAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"), MaxRetryCount()), 1, MaxStrLen(QueueRow."Last Error"));
+        QueueRow."Last Error" := CopyStr(StrSubstNo(AttemptLostErr, SpfyRefundAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"), MaxRetryCount()), 1, MaxStrLen(QueueRow."Last Error"));
         QueueRow."Processed At" := CurrentDateTime();
         QueueRow.Modify();
         exit(false);
@@ -192,6 +192,7 @@ codeunit 6151172 "NPR Spfy Legacy Return Proc JQ"
 
     local procedure EmitSentryError(QueueRow: Record "NPR Spfy NC Return Queue")
     var
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         TransactionNameLbl: Label 'Shopify legacy return import failed: %1', Comment = '%1 = Shopify store code', Locked = true;
         ReportKey: Text;
     begin
@@ -202,7 +203,7 @@ codeunit 6151172 "NPR Spfy Legacy Return Proc JQ"
         if _ReportedToSentry.Contains(ReportKey) then
             exit;
         // The key is recorded only after a report, so a harmless failure at the same site never hides a later bug.
-        if _SpfyLegacyReturnMgt.ReportProgrammingBugToSentry(QueueRow."Shopify Store Code", QueueRow."Source Doc. ID", StrSubstNo(TransactionNameLbl, QueueRow."Shopify Store Code"), 'bc.shopify.legacyreturn.process.error') then
+        if SpfyRefundMgt.ReportProgrammingBugToSentry(QueueRow."Shopify Store Code", QueueRow."Source Doc. ID", StrSubstNo(TransactionNameLbl, QueueRow."Shopify Store Code"), 'bc.shopify.legacyreturn.process.error') then
             _ReportedToSentry.Add(ReportKey);
     end;
 }

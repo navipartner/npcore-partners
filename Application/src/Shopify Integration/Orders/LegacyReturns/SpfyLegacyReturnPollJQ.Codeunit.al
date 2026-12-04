@@ -25,6 +25,7 @@ codeunit 6151173 "NPR Spfy Legacy Return Poll JQ"
         TempQueueRow: Record "NPR Spfy NC Return Queue" temporary;
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         StartedAt: DateTime;
         MaxRunDuration: Duration;
         FailedStores: Text;
@@ -55,7 +56,7 @@ codeunit 6151173 "NPR Spfy Legacy Return Poll JQ"
                                 AppendFailure(FailedStores, ShopifyStore.Code, StrSubstNo(RefundsTruncatedErr, TruncatedOrders, RefundListSize()));
                         end else begin
                             AppendFailure(FailedStores, ShopifyStore.Code, GetLastErrorText());
-                            if _SpfyLegacyReturnMgt.ReportProgrammingBugToSentry(ShopifyStore.Code, '', StrSubstNo(PollFailedTransactionLbl, ShopifyStore.Code), 'bc.shopify.legacyreturn.poll.error') then;
+                            if SpfyRefundMgt.ReportProgrammingBugToSentry(ShopifyStore.Code, '', StrSubstNo(PollFailedTransactionLbl, ShopifyStore.Code), 'bc.shopify.legacyreturn.poll.error') then;
                         end;
                     Commit();
                 end;

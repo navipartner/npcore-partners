@@ -543,13 +543,13 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
     procedure InsertQueueRow(StoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; OrderId: Text[30]; SourceDocName: Text; var QueueRow: Record "NPR Spfy NC Return Queue")
     var
         SalesHeader: Record "Sales Header";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         Attempts: Integer;
     begin
         if QueueRow.FindSourceDoc(StoreCode, SourceDocType, ShopifyId) then
             QueueRow.Delete();
         // A draft left by an earlier run would be adopted instead of built; remove it so the test exercises the build.
-        while SpfyLegacyReturnMgt.FindDraftForReturn(StoreCode, SourceDocType, ShopifyId, SalesHeader) and (Attempts < 5) do begin
+        while SpfyRefundMgt.FindDraftForReturn(StoreCode, SourceDocType, ShopifyId, SalesHeader) and (Attempts < 5) do begin
             SalesHeader.Delete(true);
             Attempts += 1;
         end;

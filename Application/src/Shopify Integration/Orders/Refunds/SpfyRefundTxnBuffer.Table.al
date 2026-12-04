@@ -1,7 +1,7 @@
-table 6059954 "NPR Spfy Legacy Refund Txn Buf"
+table 6059954 "NPR Spfy Refund Txn Buffer"
 {
     Access = Internal;
-    Caption = 'Shopify Legacy Refund Transaction Buffer';
+    Caption = 'Shopify Refund Transaction Buffer';
     TableType = Temporary;
     DataClassification = SystemMetadata;
 

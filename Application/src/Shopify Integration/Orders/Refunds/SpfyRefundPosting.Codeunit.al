@@ -1,4 +1,4 @@
-codeunit 6151171 "NPR Spfy Legacy Return Posting"
+codeunit 6151171 "NPR Spfy Refund Posting"
 {
     Access = Internal;
 
@@ -198,7 +198,7 @@ codeunit 6151171 "NPR Spfy Legacy Return Posting"
         PaymentLine: Record "NPR Magento Payment Line";
         TempCardPaymentLine: Record "NPR Magento Payment Line" temporary;
         SpfyDocumentRate: Codeunit "NPR Spfy Document Rate";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
     begin
         if SalesCrMemoHeader."Currency Code" = '' then
             exit(0);
@@ -206,7 +206,7 @@ codeunit 6151171 "NPR Spfy Legacy Return Posting"
         PaymentLine.SetRange("Document No.", SalesCrMemoHeader."No.");
         if PaymentLine.FindSet() then
             repeat
-                if not SpfyLegacyReturnMgt.IsLiabilityGateway(PaymentLine."External Payment Method Code") then begin
+                if not SpfyRefundMgt.IsLiabilityGateway(PaymentLine."External Payment Method Code") then begin
                     TempCardPaymentLine := PaymentLine;
                     TempCardPaymentLine.Insert();
                 end;
@@ -375,7 +375,7 @@ codeunit 6151171 "NPR Spfy Legacy Return Posting"
         VoucherEntry: Record "NPR NpRv Voucher Entry";
         SalesCrMemoHeader: Record "Sales Cr.Memo Header";
         OtherSettlement: Record "NPR Spfy Refund Settlement";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         SourceDocType: Enum "NPR Spfy Legacy Return Source";
         ShopifyId: Text[30];
         HasSettlement: Boolean;
@@ -388,7 +388,7 @@ codeunit 6151171 "NPR Spfy Legacy Return Posting"
             repeat
                 if SalesCrMemoHeader.Get(VoucherEntry."Document No.") then begin
                     HasSettlement := false;
-                    if SpfyLegacyReturnMgt.GetSourceDocStamp(SalesCrMemoHeader.RecordId(), SourceDocType, ShopifyId) then
+                    if SpfyRefundMgt.GetSourceDocStamp(SalesCrMemoHeader.RecordId(), SourceDocType, ShopifyId) then
                         HasSettlement := OtherSettlement.Get(Settlement."Shopify Store Code", SourceDocType, ShopifyId);
                     if not HasSettlement then
                         Reversed += ReversalInDocumentCurrency(VoucherEntry.Amount, SalesCrMemoHeader, OtherSettlement, false)

@@ -2,119 +2,8 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
 {
     Access = Internal;
 
-    /// <summary>
-    /// The ID type a Shopify return or refund is stamped with on its documents: a return keeps the Entry ID, a refund has a type of its own, since its number may equal a return's.
-    /// </summary>
-    internal procedure SourceDocIdType(SourceDocType: Enum "NPR Spfy Legacy Return Source"): Enum "NPR Spfy ID Type"
-    begin
-        if SourceDocType = SourceDocType::Refund then
-            exit("NPR Spfy ID Type"::"Refund ID");
-        exit("NPR Spfy ID Type"::"Entry ID");
-    end;
-
-    /// <summary>
-    /// The Shopify return or refund a document is stamped with: a refund id first, else the Entry ID as a return's.
-    /// </summary>
-    internal procedure GetSourceDocStamp(DocumentRecordId: RecordId; var SourceDocType: Enum "NPR Spfy Legacy Return Source"; var ShopifyId: Text[30]): Boolean
     var
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-    begin
-        ShopifyId := SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentRecordId, SourceDocIdType(SourceDocType::Refund));
-        if ShopifyId <> '' then begin
-            SourceDocType := SourceDocType::Refund;
-            exit(true);
-        end;
-        SourceDocType := SourceDocType::Return;
-        ShopifyId := SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentRecordId, SourceDocIdType(SourceDocType::Return));
-        exit(ShopifyId <> '');
-    end;
-
-    /// <summary>
-    /// The Shopify order line a document line belongs to: its Entry ID, or the line a discount given after the sale credits.
-    /// </summary>
-    internal procedure GetOrderLineItemStamp(DocumentLineRecordId: RecordId): Text[30]
-    var
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-        LineItemId: Text[30];
-    begin
-        LineItemId := SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentLineRecordId, "NPR Spfy ID Type"::"Entry ID");
-        if LineItemId = '' then
-            LineItemId := SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentLineRecordId, "NPR Spfy ID Type"::"Post-Sale Disc. Line Item ID");
-        exit(LineItemId);
-    end;
-
-    internal procedure FindPostedDocumentForReturn(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; var PostedDocNo: Code[20]): Boolean
-    var
-        IsCreditMemo: Boolean;
-    begin
-        exit(FindPostedDocumentForReturn(ShopifyStoreCode, SourceDocType, ShopifyId, PostedDocNo, IsCreditMemo));
-    end;
-
-    /// <summary>
-    /// Finds a posted credit memo or return receipt stamped with the return or refund, credit memo first.
-    /// </summary>
-    internal procedure FindPostedDocumentForReturn(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; var PostedDocNo: Code[20]; var IsCreditMemo: Boolean): Boolean
-    var
-        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
-        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
-        ReturnReceiptHeader: Record "Return Receipt Header";
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-        RecRef: RecordRef;
-    begin
-        Clear(PostedDocNo);
-        IsCreditMemo := false;
-        if ShopifyId = '' then
-            exit(false);
-        // Table 114 sorts before 6660, so a credit memo is found first.
-        ShopifyAssignedID.SetCurrentKey("Table No.", "Shopify ID Type", "Shopify ID");
-        ShopifyAssignedID.SetFilter("Table No.", '%1|%2', Database::"Sales Cr.Memo Header", Database::"Return Receipt Header");
-        ShopifyAssignedID.SetRange("Shopify ID Type", SourceDocIdType(SourceDocType));
-        ShopifyAssignedID.SetRange("Shopify ID", ShopifyId);
-        if not ShopifyAssignedID.FindSet() then
-            exit(false);
-        repeat
-            if SpfyAssignedIDMgt.GetAssignedShopifyID(ShopifyAssignedID."BC Record ID", "NPR Spfy ID Type"::"Store Code") = ShopifyStoreCode then
-                if RecRef.Get(ShopifyAssignedID."BC Record ID") then
-                    case ShopifyAssignedID."Table No." of
-                        Database::"Sales Cr.Memo Header":
-                            begin
-                                RecRef.SetTable(SalesCrMemoHeader);
-                                PostedDocNo := SalesCrMemoHeader."No.";
-                                IsCreditMemo := true;
-                                exit(true);
-                            end;
-                        Database::"Return Receipt Header":
-                            begin
-                                RecRef.SetTable(ReturnReceiptHeader);
-                                PostedDocNo := ReturnReceiptHeader."No.";
-                                exit(true);
-                            end;
-                    end;
-        until ShopifyAssignedID.Next() = 0;
-        exit(false);
-    end;
-
-    internal procedure FindDraftForReturn(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; var SalesHeader: Record "Sales Header"): Boolean
-    var
-        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-        RecRef: RecordRef;
-    begin
-        if ShopifyId = '' then
-            exit(false);
-        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", SourceDocIdType(SourceDocType), ShopifyId, ShopifyAssignedID);
-        if not ShopifyAssignedID.FindSet() then
-            exit(false);
-        repeat
-            if SpfyAssignedIDMgt.GetAssignedShopifyID(ShopifyAssignedID."BC Record ID", "NPR Spfy ID Type"::"Store Code") = ShopifyStoreCode then
-                if RecRef.Get(ShopifyAssignedID."BC Record ID") then begin
-                    RecRef.SetTable(SalesHeader);
-                    if SalesHeader."Document Type" = SalesHeader."Document Type"::"Return Order" then
-                        exit(true);
-                end;
-        until ShopifyAssignedID.Next() = 0;
-        exit(false);
-    end;
+        _SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
 
     /// <summary>
     /// The queue row behind a Return Order, selected by its number and the return or refund the header carries and confirmed by the store.
@@ -126,7 +15,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
     begin
         if SalesHeader."No." = '' then
             exit(false);
-        if not GetSourceDocStamp(SalesHeader.RecordId(), SourceDocType, ShopifyId) then
+        if not _SpfyRefundMgt.GetSourceDocStamp(SalesHeader.RecordId(), SourceDocType, ShopifyId) then
             exit(false);
         QueueRow.Reset();
         QueueRow.SetCurrentKey("Sales Header Doc. No.");
@@ -166,9 +55,9 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
 
     local procedure RowCaption(QueueRow: Record "NPR Spfy NC Return Queue"): Text[50]
     var
-        SpfyLegacyReturnAPI: Codeunit "NPR Spfy Legacy Return API";
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
     begin
-        exit(SpfyLegacyReturnAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"));
+        exit(SpfyRefundAPI.DocumentCaption(QueueRow."Source Doc. Type", QueueRow."Source Doc. Name", QueueRow."Source Doc. ID"));
     end;
 
     internal procedure ErrorIfAlreadyPosted(QueueRow: Record "NPR Spfy NC Return Queue")
@@ -194,7 +83,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         PostedDocNo: Code[20];
         IsCreditMemo: Boolean;
     begin
-        if not FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
+        if not _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
             exit(false);
         if not IsCreditMemo then begin
             ReturnReceiptHeader.Get(PostedDocNo);
@@ -248,7 +137,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
     begin
-        if SpfyAssignedIDMgt.GetAssignedShopifyID(PostedRecordId, SourceDocIdType(QueueRow."Source Doc. Type")) <> QueueRow."Source Doc. ID" then
+        if SpfyAssignedIDMgt.GetAssignedShopifyID(PostedRecordId, _SpfyRefundMgt.SourceDocIdType(QueueRow."Source Doc. Type")) <> QueueRow."Source Doc. ID" then
             exit(false);
         exit(SpfyAssignedIDMgt.GetAssignedShopifyID(PostedRecordId, "NPR Spfy ID Type"::"Store Code") = QueueRow."Shopify Store Code");
     end;
@@ -340,7 +229,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         QueueRow.LockTable();
         QueueRow.Get(QueueRow."Entry No.");
         ErrorIfBeingProcessed(QueueRow);
-        if FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
+        if _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
             if IsCreditMemo then begin
                 QueueRow."Posted Doc. No." := PostedDocNo;
                 MarkImportedIfCreditMemoPosted(QueueRow);
@@ -382,9 +271,9 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         if QueueRow."Sales Header Doc. No." <> '' then
             if SalesHeader.Get(SalesHeader."Document Type"::"Return Order", QueueRow."Sales Header Doc. No.") then
                 exit(SalesHeader."No.");
-        if FindDraftForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", SalesHeader) then
+        if _SpfyRefundMgt.FindDraftForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", SalesHeader) then
             exit(SalesHeader."No.");
-        if FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
+        if _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
             if not IsCreditMemo then
                 if ReturnReceiptHeader.Get(PostedDocNo) then
                     if ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
@@ -409,7 +298,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
             Error(DismissedRowDeleteErr, RowCaption(QueueRow));
         if IsCreditMemoPosted(QueueRow) then
             exit;
-        if FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then begin
+        if _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then begin
             if IsCreditMemo then
                 exit;
             if ReturnReceiptHeader.Get(PostedDocNo) then
@@ -623,55 +512,5 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
     begin
         if ReturnsSwitchedOff(ShopifyStoreCode) then
             Error(ReturnsSwitchedOffErr, ShopifyStore.TableCaption(), ShopifyStoreCode, ShopifyStore.FieldCaption("Sales Return Order Integration"));
-    end;
-
-    internal procedure IsGiftCardRefundTxn(var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary): Boolean
-    begin
-        exit((TempRefundTxnBuffer."Gift Card Id" <> '') or IsGiftCardGateway(TempRefundTxnBuffer.Gateway));
-    end;
-
-    /// <summary>
-    /// Shopify store credit is a customer liability like a gift card, but has no retail voucher behind it.
-    /// </summary>
-    internal procedure IsStoreCreditRefundTxn(var TempRefundTxnBuffer: Record "NPR Spfy Legacy Refund Txn Buf" temporary): Boolean
-    begin
-        exit(IsStoreCreditGateway(TempRefundTxnBuffer.Gateway));
-    end;
-
-    /// <summary>
-    /// A refund to a gift card or to store credit stays with Shopify as a customer liability; told apart by the gateway, which the refund payment lines carry too.
-    /// </summary>
-    internal procedure IsLiabilityGateway(Gateway: Text): Boolean
-    begin
-        exit(IsGiftCardGateway(Gateway) or IsStoreCreditGateway(Gateway));
-    end;
-
-    local procedure IsGiftCardGateway(Gateway: Text): Boolean
-    begin
-        exit(StrPos(UpperCase(Gateway), 'GIFT') > 0);
-    end;
-
-    local procedure IsStoreCreditGateway(Gateway: Text): Boolean
-    begin
-        exit(StrPos(UpperCase(Gateway), 'STORE_CREDIT') > 0);
-    end;
-
-    /// <summary>
-    /// Reports the last error to Sentry when it is a programming bug, tagged with the store and the return; true when it reported.
-    /// </summary>
-    internal procedure ReportProgrammingBugToSentry(ShopifyStoreCode: Code[20]; ReturnId: Text[30]; TransactionName: Text; Operation: Text): Boolean
-    var
-        Sentry: Codeunit "NPR Sentry";
-        SentryErrorHandling: Codeunit "NPR Sentry Error Handling";
-    begin
-        if not SentryErrorHandling.IsLastErrorAProgrammingBug() then
-            exit(false);
-        Sentry.InitScopeAndTransaction(TransactionName, Operation);
-        Sentry.AddTransactionTag('shopify.store_code', ShopifyStoreCode);
-        if ReturnId <> '' then
-            Sentry.AddTransactionTag('shopify.return_id', ReturnId);
-        Sentry.AddLastErrorIfProgrammingBug();
-        Sentry.FinalizeScope();
-        exit(true);
     end;
 }

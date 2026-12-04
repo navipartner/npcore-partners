@@ -30,14 +30,14 @@ table 6059994 "NPR Spfy Refund Settlement"
     internal procedure FindForSalesHeader(SalesHeader: Record "Sales Header"): Boolean
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
-        SpfyLegacyReturnMgt: Codeunit "NPR Spfy Legacy Return Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         SourceDocType: Enum "NPR Spfy Legacy Return Source";
         ShopifyId: Text[30];
         StoreCode: Text[30];
     begin
         if (SalesHeader."Document Type" <> SalesHeader."Document Type"::"Return Order") or (SalesHeader."No." = '') then
             exit(false);
-        if not SpfyLegacyReturnMgt.GetSourceDocStamp(SalesHeader.RecordId(), SourceDocType, ShopifyId) then
+        if not SpfyRefundMgt.GetSourceDocStamp(SalesHeader.RecordId(), SourceDocType, ShopifyId) then
             exit(false);
         StoreCode := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code");
         if StoreCode = '' then
