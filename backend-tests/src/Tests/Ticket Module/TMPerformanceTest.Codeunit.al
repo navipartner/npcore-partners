@@ -348,7 +348,6 @@ codeunit 85050 "NPR TM Performance Test"
     var
         POSPostingProfile: Record "NPR POS Posting Profile";
         NPRLibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
-        TicketRequestMgr: Codeunit "NPR TM Ticket Request Manager";
     begin
         //Clean any previous mock session
         _POSSession.ClearAll();
@@ -361,7 +360,6 @@ codeunit 85050 "NPR TM Performance Test"
             NPRLibraryPOSMasterData.CreatePOSUnit(_POSUnit, _POSStore.Code, POSPostingProfile.Code);
             NPRLibraryPOSMasterData.CreatePOSPaymentMethod(_POSPaymentMethod, _POSPaymentMethod."Processing Type"::CASH, '', false);
 
-            TicketRequestMgr.ExpireReservationRequests();
             _Initialized := true;
         end;
 

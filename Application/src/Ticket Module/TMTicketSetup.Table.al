@@ -309,6 +309,9 @@
             Caption = 'Expire Reservations With Job Queue';
             DataClassification = CustomerContent;
             InitValue = true;
+            ObsoleteState = Pending;
+            ObsoleteTag = '2026-11-24';
+            ObsoleteReason = 'Reservations expire only in the job queue. The value has no effect.';
 
             trigger OnValidate()
             var

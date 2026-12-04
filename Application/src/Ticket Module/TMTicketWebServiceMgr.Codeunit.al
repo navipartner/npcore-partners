@@ -72,8 +72,6 @@
         Lines: List of [Integer];
     begin
 
-        TicketRequestManager.ExpireReservationRequests();
-
         if (not Document.GetRoot(Reservation)) then
             exit;
 
@@ -328,8 +326,6 @@
         TicketNodeList: XmlNodeList;
     begin
 
-        TicketRequestManager.ExpireReservationRequests();
-
         if (not Document.GetRoot(TicketRequestElement)) then
             exit;
 
@@ -465,8 +461,6 @@
         ResponseMessage: Text;
     begin
 
-        TicketRequestManager.ExpireReservationRequests();
-
         if (not Document.GetRoot(Element)) then
             exit;
 
@@ -511,8 +505,6 @@
         InvalidToken: Label 'A request for %1 and schedule entry %2 was not found for token %3.';
         InvalidChangeRequestToken: Label 'Invalid token %1.';
     begin
-        TicketRequestManager.ExpireReservationRequests();
-
         if (not Document.GetRoot(Element)) then
             exit;
 
@@ -619,8 +611,6 @@
         RevokeQty: Integer;
     begin
 
-        TicketRequestManager.ExpireReservationRequests();
-
         if (not Document.GetRoot(Element)) then
             exit;
 
@@ -659,8 +649,6 @@
         i: Integer;
         Token: Text[100];
     begin
-
-        TicketRequestManager.ExpireReservationRequests();
 
         if (not Document.GetRoot(Element)) then
             exit;

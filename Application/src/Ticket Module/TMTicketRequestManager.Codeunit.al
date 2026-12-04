@@ -1332,33 +1332,10 @@
     end;
 
 #if not (BC17 or BC18 or BC19 or BC20 or BC21)
-    internal procedure ExpireReservationRequestsV2_Inline() ExpiredCount: Integer
-    var
-        TicketSetup: Record "NPR TM Ticket Setup";
-        CapacityWebHook: Codeunit "NPR TM CapacityWebHook";
-    begin
-        if (not TicketSetup.Get()) then
-            TicketSetup.Init();
-
-        if (TicketSetup.ExpireReservationWithJobQueue) then
-            exit;
-
-        ExpiredCount := ExpireReservationRequestsV2_Worker(30);
-
-        CapacityWebHook.EmitTouchedEntries();
-    end;
-
     internal procedure ExpireReservationRequestsV2_JobQueue() ExpiredCount: Integer
     var
-        TicketSetup: Record "NPR TM Ticket Setup";
         CapacityWebHook: Codeunit "NPR TM CapacityWebHook";
     begin
-        if (not TicketSetup.Get()) then
-            TicketSetup.Init();
-
-        if (not TicketSetup.ExpireReservationWithJobQueue) then
-            exit;
-
         ExpiredCount := ExpireReservationRequestsV2_Worker(30);
 
         CapacityWebHook.EmitTouchedEntries();
@@ -1525,12 +1502,6 @@
         Session.LogMessage('NPR_TM_TicketRequestExpiry', MessageText, MsgVerbosity, DataClassification::SystemMetadata, TelemetryScope::All, CustomDimensions);
     end;
 #endif
-
-    procedure ExpireReservationRequests()
-    begin
-        ExpireReservationRequestsV2_Inline();
-        exit;
-    end;
 
     // Requests older than this are expired and deleted no matter what: an abandoned sale must not pin
     // its requests forever, and a day-old basket holds stale slot resolutions.

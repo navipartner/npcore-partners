@@ -726,18 +726,18 @@ codeunit 85392 "NPR TM TicketExpiryTest"
         AgeToken(Token1);
         AgeToken(Token2);
 
-        Assert.AreEqual(2, TicketRequestManager.ExpireReservationRequestsV2_Inline(), 'Phase 1 must report both expired tokens.');
+        Assert.AreEqual(2, TicketRequestManager.ExpireReservationRequestsV2_JobQueue(), 'Phase 1 must report both expired tokens.');
 
         ReceiptNo := 'EXPTEST-04';
         StampReceiptWithOpenSale(Token1, ReceiptNo);
         AgeToken(Token1);
         AgeToken(Token2);
 
-        Assert.AreEqual(2, TicketRequestManager.ExpireReservationRequestsV2_Inline(), 'Phase 2 must count the deleted and the retained token alike.');
+        Assert.AreEqual(2, TicketRequestManager.ExpireReservationRequestsV2_JobQueue(), 'Phase 2 must count the deleted and the retained token alike.');
         Assert.IsTrue(TokenRowsExist(Token1), 'The open-sale token must be retained.');
         Assert.IsFalse(TokenRowsExist(Token2), 'The token without a sale must be deleted.');
 
-        Assert.AreEqual(0, TicketRequestManager.ExpireReservationRequestsV2_Inline(), 'A retained token must not re-enter the sweep before its retention lapses.');
+        Assert.AreEqual(0, TicketRequestManager.ExpireReservationRequestsV2_JobQueue(), 'A retained token must not re-enter the sweep before its retention lapses.');
 
         RemoveOpenSale(ReceiptNo);
     end;
@@ -755,8 +755,6 @@ codeunit 85392 "NPR TM TicketExpiryTest"
                 TicketSetup.Init();
                 TicketSetup.Insert();
             end;
-            TicketSetup.ExpireReservationWithJobQueue := false;
-            TicketSetup.Modify();
 
             _ItemNo := LibraryTicketModule.CreateScenario_SmokeTest();
             _Initialized := true;
@@ -812,7 +810,7 @@ codeunit 85392 "NPR TM TicketExpiryTest"
         TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
     begin
         _SweepStartedAt := CurrentDateTime();
-        TicketRequestManager.ExpireReservationRequests();
+        TicketRequestManager.ExpireReservationRequestsV2_JobQueue();
     end;
 
     local procedure CreateRegisteredToken() Token: Text[100]

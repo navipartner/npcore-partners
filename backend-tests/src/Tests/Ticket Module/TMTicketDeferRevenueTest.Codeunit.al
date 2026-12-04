@@ -1057,7 +1057,6 @@ codeunit 85183 "NPR TM TicketDeferRevenueTest"
     var
         POSPostingProfile: Record "NPR POS Posting Profile";
         LibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
-        TicketRequestMgr: Codeunit "NPR TM Ticket Request Manager";
         PeriodRegister: Record "NPR POS Period Register";
     begin
         _POSSession.ClearAll();
@@ -1077,7 +1076,6 @@ codeunit 85183 "NPR TM TicketDeferRevenueTest"
             PeriodRegister."Posting Compression" := PeriodRegister."Posting Compression"::"Per POS Entry";
             PeriodRegister.Modify();
 
-            TicketRequestMgr.ExpireReservationRequests();
             _Initialized := true;
         end;
 

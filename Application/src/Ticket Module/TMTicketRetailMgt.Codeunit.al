@@ -658,7 +658,6 @@
 
     procedure UpdateTicketOnSaleLineInsert(SaleLinePOS: Record "NPR POS Sale Line")
     var
-        TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
         Sentry: Codeunit "NPR Sentry";
         Span: Codeunit "NPR Sentry Span";
     begin
@@ -670,12 +669,7 @@
             exit;
 
         // This is a ticket event
-#if (BC17 or BC18 or BC19 or BC20 or BC21)
-        TicketRequestManager.LockResources('UpdateTicketOnSaleLineInsert');
-#endif
         Sentry.StartSpan(Span, 'bc.ticket.insert-sale-line: item:' + SaleLinePOS."No." + ' qty:' + Format(SaleLinePOS.Quantity));
-
-        TicketRequestManager.ExpireReservationRequests();
 
         if (SaleLinePOS.Quantity > 0) then
             NewTicketSales(SaleLinePOS);

@@ -951,6 +951,190 @@ codeunit 85012 "NPR Library - Ticket XML API"
 
     end;
 
+    procedure MakeReservationConfirmAndValidateArrival(OrderCount: Integer; ItemNumber: Code[20]; Quantity: Integer; MemberNumber: Code[20]; ScannerStation: Code[10]; var Token: Text[100]; var ResponseMessage: Text): Boolean
+    var
+        TicketAdmissionBOM: Record "NPR TM Ticket Admission BOM";
+        TempBlob: Codeunit "Temp Blob";
+        TicketWebService: Codeunit "NPR TM Ticket WebService";
+        ReserveConfirmArrive: XMLport "NPR TM Ticket Reserv.AndArrive";
+        IStream: InStream;
+        OStream: OutStream;
+        OrderNumber: Integer;
+        NameSpace: Text;
+        XmlDec: XmlDeclaration;
+        XmlDoc: XmlDocument;
+        ResponseDoc: XmlDocument;
+        ResponseRoot: XmlElement;
+        Reservation: XmlElement;
+        TicketAdmission: XmlElement;
+        Tickets: XmlElement;
+    begin
+        TicketAdmissionBOM.SetFilter("Item No.", '=%1', ItemNumber);
+
+        NameSpace := 'urn:microsoft-dynamics-nav/xmlports/x6060118';
+
+        XmlDoc := XmlDocument.Create();
+        XmlDec := XmlDeclaration.Create('1.0', 'utf-8', 'yes');
+        XmlDoc.SetDeclaration(XmlDec);
+
+        Reservation := XmlElement.Create('reserve_tickets', NameSpace);
+        for OrderNumber := 1 to OrderCount do begin
+            TicketAdmissionBOM.FindSet();
+            repeat
+                TicketAdmission := XmlElement.Create('ticket', NameSpace);
+                TicketAdmission.SetAttribute('external_id', ItemNumber);
+                TicketAdmission.SetAttribute('line_no', Format(OrderNumber, 0, 9));
+                TicketAdmission.SetAttribute('qty', Format(Quantity, 0, 9));
+                TicketAdmission.SetAttribute('admission_code', TicketAdmissionBOM."Admission Code");
+                TicketAdmission.SetAttribute('admission_schedule_entry', Format(0, 0, 9));
+                TicketAdmission.SetAttribute('member_number', MemberNumber);
+                Reservation.Add(TicketAdmission);
+            until (TicketAdmissionBOM.Next() = 0);
+        end;
+
+        Tickets := XmlElement.Create('tickets', NameSpace);
+        Tickets.Add(Reservation);
+        XmlDoc.Add(Tickets);
+
+        TempBlob.CreateOutStream(OStream, TextEncoding::UTF8);
+        XmlDoc.WriteTo(OStream);
+        TempBlob.CreateInStream(IStream, TextEncoding::UTF8);
+        ReserveConfirmArrive.SetSource(IStream);
+
+        TicketWebService.MakeTicketReservationConfirmAndValidateArrival(ReserveConfirmArrive, ScannerStation);
+
+        Clear(TempBlob);
+        TempBlob.CreateOutStream(OStream, TextEncoding::UTF8);
+        ReserveConfirmArrive.SetDestination(OStream);
+        ReserveConfirmArrive.Export();
+        TempBlob.CreateInStream(IStream, TextEncoding::UTF8);
+        XmlDocument.ReadFrom(IStream, ResponseDoc);
+        ResponseDoc.GetRoot(ResponseRoot);
+
+        Token := CopyStr(GetFirstDescendantText(ResponseRoot, 'order_uid', NameSpace), 1, MaxStrLen(Token));
+        ResponseMessage := GetFirstDescendantText(ResponseRoot, 'message_text', NameSpace);
+        exit((Token <> '') and (GetFirstDescendantText(ResponseRoot, 'status', NameSpace) = Format(true, 0, 9)));
+    end;
+
+    procedure RevokeTicketReservation(ExternalTicketNo: Code[30]; PinCode: Code[10]; var RevokeToken: Text[100]; var ResponseMessage: Text): Boolean
+    var
+        TempBlob: Codeunit "Temp Blob";
+        TicketWebService: Codeunit "NPR TM Ticket WebService";
+        TicketRevoke: XMLport "NPR TM Ticket Revoke";
+        IStream: InStream;
+        OStream: OutStream;
+        NameSpace: Text;
+        ResponseCode: Text;
+        XmlDec: XmlDeclaration;
+        XmlDoc: XmlDocument;
+        ResponseDoc: XmlDocument;
+        ResponseRoot: XmlElement;
+        RequestElement: XmlElement;
+        RevokeElement: XmlElement;
+        TicketsElement: XmlElement;
+        TicketResultNodes: XmlNodeList;
+        TicketResultNode: XmlNode;
+        TokenAttribute: XmlAttribute;
+    begin
+        NameSpace := 'urn:microsoft-dynamics-nav/xmlports/x6060119';
+
+        XmlDoc := XmlDocument.Create();
+        XmlDec := XmlDeclaration.Create('1.0', 'utf-8', 'yes');
+        XmlDoc.SetDeclaration(XmlDec);
+
+        RequestElement := XmlElement.Create('Request', NameSpace);
+        RequestElement.Add(AddElement('TicketNumber', ExternalTicketNo, NameSpace));
+        RequestElement.Add(AddElement('PinCode', PinCode, NameSpace));
+
+        RevokeElement := XmlElement.Create('RevokeTicketRequest', NameSpace);
+        RevokeElement.Add(RequestElement);
+
+        TicketsElement := XmlElement.Create('Tickets', NameSpace);
+        TicketsElement.Add(RevokeElement);
+        XmlDoc.Add(TicketsElement);
+
+        TempBlob.CreateOutStream(OStream, TextEncoding::UTF8);
+        XmlDoc.WriteTo(OStream);
+        TempBlob.CreateInStream(IStream, TextEncoding::UTF8);
+        TicketRevoke.SetSource(IStream);
+
+        TicketWebService.RevokeReservation(TicketRevoke);
+
+        Clear(TempBlob);
+        TempBlob.CreateOutStream(OStream, TextEncoding::UTF8);
+        TicketRevoke.SetDestination(OStream);
+        TicketRevoke.Export();
+        TempBlob.CreateInStream(IStream, TextEncoding::UTF8);
+        XmlDocument.ReadFrom(IStream, ResponseDoc);
+        ResponseDoc.GetRoot(ResponseRoot);
+
+        ResponseCode := GetFirstDescendantText(ResponseRoot, 'ResponseCode', NameSpace);
+        ResponseMessage := GetFirstDescendantText(ResponseRoot, 'ResponseMessage', NameSpace);
+
+        RevokeToken := '';
+        TicketResultNodes := ResponseRoot.GetDescendantElements('Ticket', NameSpace);
+        if (TicketResultNodes.Get(1, TicketResultNode)) then
+            if (TicketResultNode.AsXmlElement().Attributes().Get('RevokeRequestToken', TokenAttribute)) then
+                RevokeToken := CopyStr(TokenAttribute.Value(), 1, MaxStrLen(RevokeToken));
+
+        exit((ResponseCode <> 'Error') and (RevokeToken <> ''));
+    end;
+
+    procedure ConfirmRevokeRequest(RevokeToken: Text[100]; ScannerStation: Code[10]; var ResponseMessage: Text): Boolean
+    var
+        TempBlob: Codeunit "Temp Blob";
+        TicketWebService: Codeunit "NPR TM Ticket WebService";
+        Confirmation: XMLport "NPR TM Ticket Confirmation";
+        IStream: InStream;
+        OStream: OutStream;
+        NameSpace: Text;
+        XmlDec: XmlDeclaration;
+        XmlDoc: XmlDocument;
+        TicketTokens: XmlElement;
+        Tickets: XmlElement;
+        Success: Boolean;
+    begin
+        if (RevokeToken = '') then begin
+            ResponseMessage := 'Token must not be blank.';
+            exit(false);
+        end;
+
+        NameSpace := 'urn:microsoft-dynamics-nav/xmlports/x6060117';
+
+        XmlDoc := XmlDocument.Create();
+        XmlDec := XmlDeclaration.Create('1.0', 'utf-8', 'yes');
+        XmlDoc.SetDeclaration(XmlDec);
+
+        TicketTokens := XmlElement.Create('ticket_tokens', NameSpace);
+        TicketTokens.Add(AddElement('ticket_token', RevokeToken, NameSpace));
+
+        Tickets := XmlElement.Create('tickets', NameSpace);
+        Tickets.Add(TicketTokens);
+        XmlDoc.Add(Tickets);
+
+        TempBlob.CreateOutStream(OStream, TextEncoding::UTF8);
+        XmlDoc.WriteTo(OStream);
+        TempBlob.CreateInStream(IStream, TextEncoding::UTF8);
+        Confirmation.SetSource(IStream);
+
+        Success := TicketWebService.ConfirmRevokeRequest(Confirmation, ScannerStation);
+        if (not Success) then
+            ResponseMessage := 'There was a problem with Confirm Revoke Request.';
+
+        exit(Success);
+    end;
+
+    local procedure GetFirstDescendantText(Root: XmlElement; LocalName: Text; NameSpace: Text): Text
+    var
+        Nodes: XmlNodeList;
+        Node: XmlNode;
+    begin
+        Nodes := Root.GetDescendantElements(LocalName, NameSpace);
+        if (not Nodes.Get(1, Node)) then
+            exit('');
+        exit(Node.AsXmlElement().InnerText());
+    end;
+
     procedure SetTicketAttribute(Token: Text[100]; AdmissionCodeArray: array[10] of Code[20]; AttributeCodeArray: array[10] of Code[10]; ValueArray: array[10] of Text[100]; var ResponseMessage: Text): Boolean
     var
         TmpBLOBbuffer: Record "NPR BLOB buffer" temporary;

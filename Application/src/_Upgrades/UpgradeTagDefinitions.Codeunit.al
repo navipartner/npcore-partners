@@ -378,6 +378,7 @@
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG TM Notif Address", 'LowercaseEmailNotifAddress'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG Member Chg Log GDPR"));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG MM Signup NP Email"));
+        PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPGTicket", 'EnsureReservationExpiryJob'));
     end;
 
     // Use methods to avoid hard-coding the tags. It is easy to remove afterwards because it's compiler-driven.
@@ -1243,6 +1244,8 @@
                 case UpgradeStep of
                     'CouponProfileForceAmountBoolToEnum':
                         exit('NPR-Update-TicketCouponProfile-ForceAmountBoolToEnum-20250416');
+                    'EnsureReservationExpiryJob':
+                        exit('NPR-TM-EnsureReservationExpiryJob-20261124');
                 end;
             Codeunit::"NPR UPG NP Pay POSPaymentSetup":
                 case UpgradeStep of
