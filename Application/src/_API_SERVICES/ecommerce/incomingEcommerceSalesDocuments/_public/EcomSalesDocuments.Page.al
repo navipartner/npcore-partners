@@ -148,6 +148,17 @@ page 6248189 "NPR Ecom Sales Documents"
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Posting Status field.';
                 }
+                field("Last Posting Error Message"; Rec."Last Posting Error Message")
+                {
+                    ApplicationArea = NPRRetail;
+                    ToolTip = 'Specifies the most recently recorded error from an attempt to post the sales document of this ecommerce document.';
+                    trigger OnDrillDown()
+                    var
+                        EcomPostingResult: Codeunit "NPR Ecom Posting Result";
+                    begin
+                        EcomPostingResult.ShowPostingError(Rec);
+                    end;
+                }
                 field(Amount; Rec.Amount)
                 {
                     ApplicationArea = NPRRetail;

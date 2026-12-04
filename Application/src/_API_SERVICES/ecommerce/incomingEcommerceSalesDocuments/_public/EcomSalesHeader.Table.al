@@ -424,6 +424,11 @@ table 6151258 "NPR Ecom Sales Header"
             DataClassification = CustomerContent;
             Caption = 'Last Capture Error Message';
         }
+        field(3; "Last Posting Error Message"; Text[500])
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Last Posting Error Message';
+        }
         field(5160; "Virtual Items Process Status"; Enum "NPR EcomVirtualItemDocStatus")
         {
             DataClassification = CustomerContent;
@@ -552,6 +557,7 @@ table 6151258 "NPR Ecom Sales Header"
         }
         key(CouponProcessing; "Document Type", "Creation Status", "Coupons Exist", "Capture Processing Status", "Coupon Processing Status", "Bucket Id") { }
         key(WalletProcessing; "Document Type", "Creation Status", "Attraction Wallets Exist", "Capture Processing Status", "Attr. Wallet Processing Status", "Bucket Id") { }
+        key(AutoPostWatch; "Document Type", "Creation Status", "Virtual Items Exist", "Posting Status") { }
         key(RowVersion; SystemRowVersion) { }
     }
 #if not BC17 and not BC18 and not BC19 and not BC20 and not BC21 and not BC22

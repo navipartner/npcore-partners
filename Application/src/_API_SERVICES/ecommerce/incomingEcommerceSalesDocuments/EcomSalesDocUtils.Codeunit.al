@@ -167,6 +167,7 @@ codeunit 6248601 "NPR Ecom Sales Doc Utils"
         Clear(EcomSalesHeader."Created By User Id");
 
         ClearEcomSalesHeaderErrorProcessingFields(EcomSalesHeader);
+        EcomSalesHeader."Last Posting Error Message" := '';
 
         EcomSalesHeader."Process Retry Count" := 0;
     end;

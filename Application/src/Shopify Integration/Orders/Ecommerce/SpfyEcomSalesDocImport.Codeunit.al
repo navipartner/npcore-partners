@@ -2118,6 +2118,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
     local procedure PostAndDeleteDocument(var LogEntry: Record "NPR Spfy Event Log Entry"; var SalesHeader: Record "Sales Header")
     var
+        PostErrorText: Text;
         Posted: Boolean;
     begin
         if LogEntry.Postponed then
@@ -2126,8 +2127,8 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         if LogEntry."Posting Status" <> LogEntry."Posting Status"::Invoiced then
             if OrderMgt.CheckThereAreLinesToPost(SalesHeader) then begin
                 Commit();
-                if not PostSalesDocument(SalesHeader) then
-                    Error(GetLastErrorText());
+                if not PostSalesDocument(SalesHeader, PostErrorText) then
+                    Error(PostErrorText);
                 Posted := true;
             end;
 
@@ -2144,11 +2145,20 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         end;
     end;
 
-    local procedure PostSalesDocument(var SalesHeader: Record "Sales Header") Success: Boolean
+    local procedure PostSalesDocument(var SalesHeader: Record "Sales Header"; var ErrorText: Text) Success: Boolean
     var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
         SalesPost: Codeunit "Sales-Post";
         WebPostDateCheck: Codeunit "NPR Web Post Date Check";
+        EcomPostingResult: Codeunit "NPR Ecom Posting Result";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        Outcome: Enum "NPR Ecom Post Outcome";
+        PostedNew: Boolean;
+        PostedBefore: Integer;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
+        ErrorText := '';
         WebPostDateCheck.UpdatePostingDateIfWebOrder(SalesHeader);
 
         case SalesHeader."Document Type" of
@@ -2162,12 +2172,24 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
                     SalesHeader.Receive := true;
                     SalesHeader.Invoice := true;
                 end;
-            else
+            else begin
+                ErrorText := GetLastErrorText();
                 exit;
+            end;
         end;
         Commit();
+        PostedBefore := EcomPostingResult.CountPostedDocuments(SalesHeader);
         Clear(SalesPost);
         Success := SalesPost.Run(SalesHeader);
+        if Success then
+            exit;
+        ErrorText := GetLastErrorText();
+        ErrorCode := GetLastErrorCode();
+        ErrorCallStack := GetLastErrorCallStack();
+        if not EcomSalesHeader.GetBySystemId(SalesHeader."NPR Inc Ecom Sale Id") then
+            exit;
+        Outcome := EcomPostingResult.SavePostingResult(EcomSalesHeader, SalesHeader, PostedBefore, true, ErrorText, PostedNew);
+        EcomSentry.LogPostingFailure(EcomSalesHeader, SalesHeader, Outcome, PostedNew, true, false, ErrorCode, ErrorCallStack);
     end;
 
     local procedure CheckIfPaymentLineExists(EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line")

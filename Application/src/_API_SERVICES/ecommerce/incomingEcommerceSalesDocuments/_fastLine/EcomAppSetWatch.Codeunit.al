@@ -43,42 +43,24 @@ codeunit 6248742 "NPR Ecom App Set Watch"
 
     local procedure EmitChangeDetected(ChangeDetail: Text)
     var
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         if _ChangeReported then
             exit;
         _ChangeReported := true;
 
-        Sentry.InitScopeAndTransaction('E-com App Set Watch', 'bc.e-com.appsetwatch');
-        Sentry.AddTransactionTag('appSetChanged', 'E-com job queues detected changes while this background session was running.');
-        Sentry.AddTransactionTag('appChange', CopyStr(ChangeDetail, 1, 200));
-        Sentry.FinalizeScope();
+        EcomSentry.LogAppSetChanged(ChangeDetail);
     end;
 
     local procedure EmitReadFailure()
     var
-        Sentry: Codeunit "NPR Sentry";
-        ReadFailedBeforeBaselineErrLbl: Label 'The ecommerce job queues cannot read NAV App Installed App, and this session never established a baseline, so it cannot tell whether an extension changed under it. It stops instead of processing records against an app set it cannot verify. Symptom to expect: the loops process nothing and the job queues retry on their next scheduled run until the read succeeds again. Cause: %1. This is a programming bug.', Locked = true;
-        ReadFailedAfterBaselineErrLbl: Label 'The ecommerce job queues can no longer read NAV App Installed App, so this session cannot tell whether an extension changed under the baseline it holds. It stops instead of processing further records against an app set it can no longer verify. Symptom to expect: the loops process nothing and the job queues retry on their next scheduled run until the read succeeds again. Cause: %1. This is a programming bug.', Locked = true;
-        ErrorText: Text;
-        ErrorCallStack: Text;
-        MessageTxt: Text;
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         if _ReadFailureReported then
             exit;
         _ReadFailureReported := true;
 
-        //This message is addressed to an developer, so it must not arrive in the job queue session's language.
-        Sentry.GetLastErrorInEnglish(ErrorText, ErrorCallStack);
-
-        if _BaselineTaken then
-            MessageTxt := StrSubstNo(ReadFailedAfterBaselineErrLbl, ErrorText)
-        else
-            MessageTxt := StrSubstNo(ReadFailedBeforeBaselineErrLbl, ErrorText);
-
-        Sentry.InitScopeAndTransaction('E-com App Set Watch', 'bc.e-com.appsetwatch');
-        Sentry.AddError(MessageTxt, ErrorCallStack);
-        Sentry.FinalizeScope();
+        EcomSentry.LogAppSetReadFailed(_BaselineTaken);
     end;
 
     internal procedure DiffersFromBaseline(var CurrentApps: Dictionary of [Guid, Guid]; var CurrentNames: Dictionary of [Guid, Text]; var ChangeDetail: Text): Boolean

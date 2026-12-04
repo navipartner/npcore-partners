@@ -6,6 +6,7 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
 
     var
         AttractionWalletFacade: Codeunit "NPR AttractionWalletFacade";
+        _MaxWalletRetryCount: Integer;
 
     trigger OnRun()
     begin
@@ -311,9 +312,12 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         ErrorText: Text;
         Success: Boolean;
         VirtualItemProcessingFailed: Boolean;
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        PrevDocStatusWasError: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
         BundleComponentsFailedErr: Label 'Cannot create wallet: one or more wallet virtual components failed to process. Line ID: %1.', Comment = '%1 - Parent external line ID';
     begin
         Success := AllBundleVirtualComponentsProcessed(ParentLine, VirtualItemProcessingFailed);
@@ -332,23 +336,20 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
 
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Wallet Process', 'bc.e-com.wallet.process');
-            Sentry.AddTransactionTag('e-com.externalNo', EcomSalesHeader."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.wallet.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.WalletProcessStage(), EcomSalesHeader, SentrySpan);
 
         Success := Codeunit.Run(Codeunit::"NPR EcomCreateWalletMgt", ParentLine);
         if not Success then begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
             ErrorText := GetLastErrorText();
-            Sentry.AddLastErrorIfProgrammingBug();
+            EcomSentry.ReportStageBug(EcomSentry.WalletProcessStage(), EcomSalesHeader);
         end;
-        HandleResponse(Success, EcomSalesHeader, ParentLine, UpdateRetryCount, ErrorText);
+        HandleResponse(Success, EcomSalesHeader, ParentLine, UpdateRetryCount, ErrorText, PrevDocStatusWasError);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        if EcomSentry.JustGaveUp(Success, ShowError, PrevDocStatusWasError, ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.WalletProcessStage(), ParentLine, ParentLine."Attr. Wallet Retry Count", _MaxWalletRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if not Success and ShowError then
             Error(ErrorText);
@@ -420,7 +421,7 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         EcomSalesHeader := EcomSalesHeader2;
     end;
 
-    local procedure HandleResponse(Success: Boolean; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text)
+    local procedure HandleResponse(Success: Boolean; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text; var PrevDocStatusWasError: Boolean)
     var
         EcomSalesHeader2: Record "NPR Ecom Sales Header";
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
@@ -431,9 +432,12 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
             IncEcomSalesDocSetup.Init();
         if IncEcomSalesDocSetup."Max Attr. Wallet Retry Count" <= 0 then
             IncEcomSalesDocSetup."Max Attr. Wallet Retry Count" := 3;
+        _MaxWalletRetryCount := IncEcomSalesDocSetup."Max Attr. Wallet Retry Count";
 
         EcomSalesHeader2.ReadIsolation := EcomSalesHeader2.ReadIsolation::UpdLock;
         EcomSalesHeader2.Get(EcomSalesHeader."Entry No.");
+        // Read under the lock, so an Error another session committed does not warn again.
+        PrevDocStatusWasError := EcomSalesHeader2."Attr. Wallet Processing Status" = EcomSalesHeader2."Attr. Wallet Processing Status"::Error;
 
         ParentLine.ReadIsolation := ParentLine.ReadIsolation::UpdLock;
         ParentLine.Get(ParentLine.RecordId());

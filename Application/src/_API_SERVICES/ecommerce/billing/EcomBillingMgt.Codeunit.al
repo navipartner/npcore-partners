@@ -68,6 +68,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
     local procedure ResolveCurrencyCode(CurrencyCode: Code[10]; StoreCode: Code[20]; ExternalNo: Code[20]): Code[10]
     var
         GeneralLedgerSetup: Record "General Ledger Setup";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         BlankCurrencyTok: Label 'No currency could be resolved for ecommerce order %1 in store %2. The billing event is registered without a currency.', Locked = true;
     begin
         if CurrencyCode <> '' then
@@ -75,7 +76,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
 
         GeneralLedgerSetup.GetRecordOnce();
         if GeneralLedgerSetup."LCY Code" = '' then
-            EmitSentryError(StrSubstNo(BlankCurrencyTok, ExternalNo, StoreCode), StoreCode, ExternalNo, 0D, '');
+            EcomSentry.LogBillingError(StrSubstNo(BlankCurrencyTok, ExternalNo, StoreCode), StoreCode, ExternalNo, 0D, '');
 
         exit(GeneralLedgerSetup."LCY Code");
     end;
@@ -90,6 +91,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
     internal procedure RegisterCapturedAmount(var EcomSalesHeader: Record "NPR Ecom Sales Header")
     var
         EcomBillingEvent: Record "NPR Ecom Billing Event";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         MissingOrderEventTok: Label 'No ecommerce billing order event row exists for ecommerce order %1, so no amount billing event was registered and the order is not billed.', Locked = true;
     begin
         if EcomSalesHeader."Document Source" <> EcomSalesHeader."Document Source"::Entria then
@@ -100,7 +102,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
         // A missing order event row is NOT an expected state. Every imported order has one, because
         // RegisterOrderImported is deliberately left unguarded - the order either imports whole or rolls back.
         if not GetOrderEvent(EcomBillingEvent, EcomSalesHeader."Document Source", EcomSalesHeader."Ecommerce Store Code", EcomSalesHeader."External No.") then begin
-            EmitSentryError(StrSubstNo(MissingOrderEventTok, EcomSalesHeader."External No."), EcomSalesHeader."Ecommerce Store Code", EcomSalesHeader."External No.", EcomSalesHeader."Received Date", '');
+            EcomSentry.LogBillingError(StrSubstNo(MissingOrderEventTok, EcomSalesHeader."External No."), EcomSalesHeader."Ecommerce Store Code", EcomSalesHeader."External No.", EcomSalesHeader."Received Date", '');
             exit;
         end;
 
@@ -252,6 +254,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
     /// </summary>
     local procedure GetOrderEvent(var EcomBillingEvent: Record "NPR Ecom Billing Event"; ChannelParam: Enum "NPR Ecom Sales Doc Source"; StoreCode: Code[20]; ExternalNo: Code[20]): Boolean
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         DuplicateOrderEventTok: Label 'More than one ecommerce billing count row exists for %1. This is a programming bug.', Locked = true;
     begin
         EcomBillingEvent.Reset();
@@ -263,35 +266,8 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
             exit(false);
 
         if EcomBillingEvent.Count() > 1 then
-            EmitSentryError(StrSubstNo(DuplicateOrderEventTok, StrSubstNo('%1/%2/%3', GetChannelName(ChannelParam), StoreCode, ExternalNo)), StoreCode, ExternalNo, 0D, '');
+            EcomSentry.LogBillingError(StrSubstNo(DuplicateOrderEventTok, StrSubstNo('%1/%2/%3', GetChannelName(ChannelParam), StoreCode, ExternalNo)), StoreCode, ExternalNo, 0D, '');
         exit(true);
-    end;
-
-    /// <summary>
-    /// The one place this feature reports to Sentry. Opens a scope only when no transaction is already active.
-    /// </summary>
-    /// <param name="ErrorCallStack">
-    /// The English call stack of a caught error, or blank when the message is authored by the caller rather than
-    /// derived from one - a caller reporting a state it found has no error to take a stack from.
-    /// </param>
-    local procedure EmitSentryError(ErrorText: Text; StoreCode: Code[20]; ExternalNo: Code[20]; ReceivedDate: Date; ErrorCallStack: Text)
-    var
-        Sentry: Codeunit "NPR Sentry";
-        OwnsTransaction: Boolean;
-        TransactionNameTok: Label 'Ecommerce Billing Registration: %1', Locked = true;
-    begin
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction(StrSubstNo(TransactionNameTok, ExternalNo), 'bc.e-com.billing.register');
-            Sentry.AddTransactionTag('e-com.store_code', StoreCode);
-            Sentry.AddTransactionTag('e-com.external_no', ExternalNo);
-            if ReceivedDate <> 0D then
-                Sentry.AddTransactionTag('e-com.received_date', Format(ReceivedDate, 0, 9));
-        end;
-        Sentry.AddError(ErrorText, ErrorCallStack);
-
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
     end;
 
     /// <summary>
@@ -301,6 +277,7 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
     internal procedure RegisterAmountEvent(var EcomSalesHeader: Record "NPR Ecom Sales Header")
     var
         EcomBillingMgt: Codeunit "NPR Ecom Billing Mgt.";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         Sentry: Codeunit "NPR Sentry";
         ErrorCallStack: Text;
         LastErrorText: Text;
@@ -315,10 +292,10 @@ codeunit 6151515 "NPR Ecom Billing Mgt."
         if EcomBillingMgt.Run(EcomSalesHeader) then
             exit;
 
-        // Snapshot the cause in English now, before EmitSentryError opens a scope and adds tags: a TryFunction
+        // Snapshot the cause in English now, before LogBillingError opens a scope and adds tags: a TryFunction
         // along the way would replace the last error with its own.
         Sentry.GetLastErrorInEnglish(LastErrorText, ErrorCallStack);
-        EmitSentryError(
+        EcomSentry.LogBillingError(
             StrSubstNo(FailureFormatTok, EcomSalesHeader."External No.", EcomSalesHeader."Ecommerce Store Code", LastErrorText),
             EcomSalesHeader."Ecommerce Store Code", EcomSalesHeader."External No.", EcomSalesHeader."Received Date", ErrorCallStack);
     end;

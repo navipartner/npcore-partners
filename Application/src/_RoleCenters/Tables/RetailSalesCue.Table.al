@@ -268,6 +268,13 @@
             CalcFormula = count("NPR Entria Order Imp. Failure" where(Status = const(Skipped)));
             Editable = false;
         }
+        field(2; "Ecom Virt. Item Post Failures"; Integer)
+        {
+            Caption = 'Ecom Orders with Virtual Items Failed to Post';
+            FieldClass = FlowField;
+            CalcFormula = count("NPR Ecom Sales Header" where("Document Type" = const(Order), "Creation Status" = const(Created), "Virtual Items Exist" = const(true), "Posting Status" = const(Pending), "Last Posting Error Message" = filter(<> '')));
+            Editable = false;
+        }
 #endif
     }
 

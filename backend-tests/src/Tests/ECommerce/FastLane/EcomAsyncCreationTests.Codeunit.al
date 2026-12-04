@@ -9,6 +9,7 @@ codeunit 85381 "NPR Ecom Async Creation Tests"
         _LibPOSMasterData: Codeunit "NPR Library - POS Master Data";
         _LibTicket: Codeunit "NPR Library - Ticket Module";
         _TestIntegration: Codeunit "NPR PG CI Test Integration";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
 
     [Test]
     procedure CreateLeavesDocumentPendingWithBucketId()
@@ -1112,6 +1113,7 @@ codeunit 85381 "NPR Ecom Async Creation Tests"
         // by an earlier codeunit would make RunEcomJobQueueOnce return having processed nothing and the
         // negative assertions below would pass for the wrong reason.
         EcomAppSetWatch.ResetForTest();
+        _EcomSentrySubs.Start();
     end;
 
     local procedure NextExternalNo(): Code[20]

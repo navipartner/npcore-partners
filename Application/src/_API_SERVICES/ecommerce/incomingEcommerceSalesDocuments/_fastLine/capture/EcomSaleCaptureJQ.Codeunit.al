@@ -71,6 +71,7 @@ codeunit 6248538 "NPR EcomSaleCaptureJQ"
         JQParamStrMgt: Codeunit "NPR Job Queue Param. Str. Mgt.";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
         EcomSaleDocCaptureProcess: Codeunit "NPR EcomSaleDocCaptureProcess";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         BucketFilter: Text;
     begin
         if not IncEcomSalesDocSetup.Get() then
@@ -93,7 +94,9 @@ codeunit 6248538 "NPR EcomSaleCaptureJQ"
                 Clear(EcomSaleDocCaptureProcess);
                 EcomSaleDocCaptureProcess.SetUpdateRetryCount(true);
                 EcomSaleDocCaptureProcess.SetShowError(false);
-                if EcomSaleDocCaptureProcess.Run(EcomSalesHeader) then;
+                if not EcomSaleDocCaptureProcess.Run(EcomSalesHeader) then
+                    EcomSentry.LogRunFailure(EcomSentry.CaptureProcessStage(), EcomSalesHeader);
+                EcomSentry.FlushLeftoverTransaction();
             until EcomSalesHeader.Next() = 0;
     end;
 

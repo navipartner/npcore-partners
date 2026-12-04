@@ -39,6 +39,7 @@ codeunit 6151117 "NPR EcomCreateCouponJQ"
 
     local procedure ProcessRecords(var JobQueueEntry: Record "Job Queue Entry");
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
         EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
@@ -60,6 +61,7 @@ codeunit 6151117 "NPR EcomCreateCouponJQ"
                 if EcomJobManagement.ApplicationChanged() then
                     exit;
                 EcomVirtualItemMgt.CreateCoupons(EcomSalesHeader, false, true);
+                EcomSentry.FlushLeftoverTransaction();
             until EcomSalesHeader.Next() = 0;
     end;
 #endif

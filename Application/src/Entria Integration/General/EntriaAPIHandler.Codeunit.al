@@ -55,8 +55,7 @@ codeunit 6150988 "NPR Entria API Handler"
             HttpStatusCode := 0;
 
             CreateRequestMsg(EntriaStore, RestMethod, Url, RequestMsg);
-            if not Client.Send(RequestMsg, ResponseMsg) then
-                Error(GetLastErrorText());
+            Client.Send(RequestMsg, ResponseMsg);
             HttpStatusCode := ResponseMsg.HttpStatusCode();
 
             Success := ResponseMsg.IsSuccessStatusCode();

@@ -7,33 +7,30 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
     var
         EcomCreateVchrTryProcess: Codeunit "NPR EcomCreateVchrTryProcess";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
 
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Voucher Process', 'bc.e-com.voucher.process');
-            EcomSalesHeader.SetLoadFields("External No.");
-            if EcomSalesHeader.Get(Rec."Document Entry No.") then
-                Sentry.AddTransactionTag('e-com.externalNo', EcomSalesHeader."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.voucher.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.VoucherProcessStage(), Rec, EcomSalesHeader, SentrySpan);
 
         Clear(EcomCreateVchrTryProcess);
         _Success := EcomCreateVchrTryProcess.Run(Rec);
-
-        if not _Success then
-            Sentry.AddLastErrorIfProgrammingBug();
+        if not _Success then begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+            EcomSentry.ReportStageBug(EcomSentry.VoucherProcessStage(), EcomSalesHeader);
+        end;
 
         HandleResponse(_Success, Rec, _UpdateRetryCount);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        if EcomSentry.JustGaveUp(_Success, _ShowError, _PrevDocStatusWasError, Rec."Virtual Item Process Status" = Rec."Virtual Item Process Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.VoucherProcessStage(), Rec, Rec."Virtual Item Proc Retry Count", _MaxRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if (not _Success) and _ShowError then
             Error(GetLastErrorText);
@@ -47,6 +44,8 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
     begin
         if not IncEcomSalesDocSetup.Get() then
             IncEcomSalesDocSetup.Init();
+        _MaxRetryCount := IncEcomSalesDocSetup."Max Virtual Item Retry Count";
+        _PrevDocStatusWasError := true;
 
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId);
@@ -75,6 +74,8 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
             EcomSalesLine."Virtual Item Process Status" := EcomSalesLine."Virtual Item Process Status"::Error;
             EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
             if EcomSalesHeader.Get(EcomSalesLine."Document Entry No.") then begin
+                // Read under the lock, so an Error another session committed does not warn again.
+                _PrevDocStatusWasError := EcomSalesHeader."Voucher Processing Status" = EcomSalesHeader."Voucher Processing Status"::Error;
 
                 if EcomSalesHeader."Voucher Processing Status" <> EcomSalesHeader."Voucher Processing Status"::Error then begin
                     EcomSalesHeader."Voucher Processing Status" := EcomSalesHeader."Voucher Processing Status"::Error;
@@ -186,5 +187,7 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
         _UpdateRetryCount: Boolean;
         _Success: Boolean;
         _ShowError: Boolean;
+        _MaxRetryCount: Integer;
+        _PrevDocStatusWasError: Boolean;
 }
 #endif

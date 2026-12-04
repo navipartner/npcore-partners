@@ -25,6 +25,7 @@ codeunit 85260 "NPR Entria Tests"
         _Assert: Codeunit Assert;
         _LibraryEntria: Codeunit "NPR Library - Entria";
         _LibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         _Initialized: Boolean;
         _StoreCode: Code[20];
         _StoreCodeLbl: Label 'NPRENT-TEST', Locked = true;
@@ -993,6 +994,327 @@ codeunit 85260 "NPR Entria Tests"
             'Document No. must survive a failure that carries none - blanking it leaves an operator a registry row that names no document at all.');
         _Assert.AreEqual(360, EntriaOrderImpFailure."Display No.",
             'Display No. must survive a failure that carries none - blanking it hides the order number the merchant sees in the Entria admin and quotes on the phone.');
+    end;
+
+    [Test]
+    procedure PlatformOverflowOfAPayloadValueSendsNoPartOfTheValue()
+    var
+        Store: Record "NPR Entria Store";
+        Failure: Record "NPR Entria Order Imp. Failure";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        TestSub: Codeunit "NPR Entria TestSub";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Order: JsonToken;
+        CreatedAt: DateTime;
+        OrderId: Text[100];
+        PaymentReference: Text;
+        SecondMarker: Text;
+        ImportSucceeded: Boolean;
+        DocumentNoTok: Label 'ZZ-PLATFORM-STACK', Locked = true;
+    begin
+        // [Scenario] An import overflow retains its failing procedure without sending the value embedded in its error text.
+
+        // [Given] An order with one retry left whose payment reference is 300 characters long, starts with one marker and
+        //         holds a second, four-character marker at characters 190 to 193, so that both markers are inside the
+        //         first 200 characters, the part of the value that BC puts into the error text. A subscriber copies
+        //         that reference into a 250-character variable inside the import, which raises a native platform error.
+        SecondMarker := 'QJZK';
+        PaymentReference := 'ZZSECRET-PSP This is a programming bug ' + PadStr('', 150, 'x') + SecondMarker + PadStr('', 107, 'x');
+        PrepareOverflowImport(DocumentNoTok, PaymentReference, Store, Order, OrderId, CreatedAt);
+        TestSub.FailImportWithOverflow();
+        BindSubscription(TestSub);
+
+        // [Given] Warnings are not suppressed: whatever the import sends is serialized for real and captured instead of sent.
+        _EcomSentrySubs.Stop();
+        Capture.Start();
+
+        // [When] The real import catches the error and spends its last retry.
+        ImportSucceeded := EntriaJQ.ProcessOrder(Store, Order, DocumentNoTok, OrderId, CreatedAt, 0);
+        UnbindSubscription(TestSub);
+        Capture.Stop();
+        _EcomSentrySubs.Start();
+
+        // [Then] BC retains the original value in the failure row, and Sentry receives only the safe event and frames.
+        _Assert.IsFalse(ImportSucceeded, 'The injected native error must fail the import');
+        Failure.Get(_StoreCode, OrderId);
+        _Assert.AreEqual(Failure.Status::Error, Failure.Status, 'The retry budget must be exhausted');
+        _Assert.IsTrue(Failure."Last Error".Contains('ZZSECRET-PSP'), 'The original platform error must contain the payment reference of the order');
+        _Assert.IsTrue(Failure."Last Error".Contains(SecondMarker), 'The original platform error must contain the second marker of the payment reference - without it the last check below inspects nothing');
+
+        _Assert.IsTrue(Capture.HasExceptionFrames('entria.import platform_bug', 'RaiseImportOverflow'), 'The platform exception must retain its kind and stable overflow throw site');
+        _Assert.IsFalse(Capture.Contains('ZZSECRET'), 'No message, frame or tag may contain the start of the payment reference of the order');
+        _Assert.IsFalse(Capture.Contains(SecondMarker), 'No message, frame or tag may contain the second marker of the payment reference of the order');
+    end;
+
+    [Test]
+    procedure OrdinaryOverflowOfAPayloadValueSendsNoPartOfTheValue()
+    var
+        Store: Record "NPR Entria Store";
+        Failure: Record "NPR Entria Order Imp. Failure";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        TestSub: Codeunit "NPR Entria TestSub";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Order: JsonToken;
+        CreatedAt: DateTime;
+        OrderId: Text[100];
+        PaymentReference: Text;
+        FirstMarker: Text;
+        SecondMarker: Text;
+        ImportSucceeded: Boolean;
+        DocumentNoTok: Label 'ZZ-ORDINARY-STACK', Locked = true;
+    begin
+        // [Scenario] An import overflow of an ordinary payment reference, which is reported as an import warning and not
+        //            as a programming bug, sends no part of the value embedded in its error text.
+
+        // [Given] An order with one retry left whose payment reference is 300 characters long, holds nothing that marks
+        //         the error as a programming bug, starts with one marker and holds a second, four-character marker at
+        //         characters 190 to 193, so that both markers are inside the first 200 characters, the part of the value
+        //         that BC puts into the error text. A subscriber copies that reference into a 250-character variable
+        //         inside the import, which raises a native overflow error.
+        FirstMarker := 'ZZSECRET';
+        SecondMarker := 'QJZK';
+        PaymentReference := FirstMarker + '-PSP ordinary payment reference ' + PadStr('', 149, 'x') + SecondMarker + PadStr('', 107, 'x');
+        PrepareOverflowImport(DocumentNoTok, PaymentReference, Store, Order, OrderId, CreatedAt);
+        TestSub.FailImportWithOverflow();
+        BindSubscription(TestSub);
+
+        // [Given] Warnings are not suppressed: whatever the import sends is serialized for real and captured instead of sent.
+        _EcomSentrySubs.Stop();
+        Capture.Start();
+
+        // [When] The real import catches the error and spends its last retry.
+        ImportSucceeded := EntriaJQ.ProcessOrder(Store, Order, DocumentNoTok, OrderId, CreatedAt, 0);
+        UnbindSubscription(TestSub);
+        Capture.Stop();
+        _EcomSentrySubs.Start();
+
+        // [Then] BC retains both markers in the failure row, the import warning was serialized, and no payload holds
+        //        either marker.
+        _Assert.IsFalse(ImportSucceeded, 'The injected native error must fail the import');
+        Failure.Get(_StoreCode, OrderId);
+        _Assert.IsTrue(Failure."Last Error".Contains(FirstMarker), 'The original error must contain the start of the payment reference of the order');
+        _Assert.IsTrue(Failure."Last Error".Contains(SecondMarker), 'The original error must contain the second marker of the payment reference of the order');
+        _Assert.IsTrue(Capture.HasExceptionFrames('entria.import order_import_failed', 'RaiseImportOverflow'), 'The ordinary import exception must retain its kind and stable overflow throw site');
+        _Assert.IsFalse(Capture.Contains(FirstMarker), 'No message, frame or tag may contain the start of the payment reference of the order');
+        _Assert.IsFalse(Capture.Contains(SecondMarker), 'No message, frame or tag may contain the second marker of the payment reference of the order');
+    end;
+
+    [Test]
+    procedure RequeuedPlatformOverflowDoesNotReportAgain()
+    var
+        Store: Record "NPR Entria Store";
+        Failure: Record "NPR Entria Order Imp. Failure";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        TestSub: Codeunit "NPR Entria TestSub";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Order: JsonToken;
+        CreatedAt: DateTime;
+        OrderId: Text[100];
+        Attempt: Integer;
+        RetryCountAfterRequeue: Integer;
+        DocumentNoTok: Label 'ZZ-PLATFORM-REQUEUE', Locked = true;
+        PlatformBugTxt: Label 'Entria order import failed with a platform error. This is a programming bug.', Locked = true;
+    begin
+        // [Scenario] Exhausting another retry budget for the same platform overflow does not report it again.
+
+        // [Given] A platform overflow that exhausted its retry budget and was reported in this session.
+        PrepareOverflowImport(DocumentNoTok, PadStr('ZZSECRET-PSP This is a programming bug', 300, 'x'), Store, Order, OrderId, CreatedAt);
+        TestSub.FailImportWithOverflow();
+        BindSubscription(TestSub);
+        _EcomSentrySubs.Stop();
+        Capture.Start();
+        _Assert.IsFalse(EntriaJQ.ProcessOrder(Store, Order, DocumentNoTok, OrderId, CreatedAt, 0), 'The first platform overflow must fail import');
+        Failure.Get(_StoreCode, OrderId);
+        _Assert.AreEqual(EntriaJQ.MaxRetries(), Failure."Retry Count", 'The first retry budget must be exhausted');
+        _Assert.AreEqual(1, Capture.Count(PlatformBugTxt, 'exception'), 'The first platform error must be reported before requeuing');
+
+        // [When] The same order is requeued and fails through another full retry budget in this session.
+        EntriaJQ.MarkOrderForRetry(Failure);
+        Failure.Modify(true);
+        Failure.Get(_StoreCode, OrderId);
+        RetryCountAfterRequeue := Failure."Retry Count";
+        for Attempt := 1 to EntriaJQ.MaxRetries() do
+            _Assert.IsFalse(EntriaJQ.ProcessOrder(Store, Order, DocumentNoTok, OrderId, CreatedAt, 0), 'The requeued import must still fail');
+        UnbindSubscription(TestSub);
+        Capture.Stop();
+        _EcomSentrySubs.Start();
+
+        // [Then] Reporting remains deduplicated and the import failure remains available to the operator.
+        Failure.Get(_StoreCode, OrderId);
+        _Assert.AreEqual(0, RetryCountAfterRequeue, 'Requeuing must reset the stored retry count');
+        _Assert.AreEqual(EntriaJQ.MaxRetries(), Failure."Retry Count", 'Every retry in the new budget must have been recorded');
+        _Assert.AreEqual(Failure.Status::Error, Failure.Status, 'The second retry budget must be exhausted');
+        _Assert.IsTrue(Failure."Last Error".Contains('ZZSECRET-PSP'), 'BC must still retain the original platform error');
+        _Assert.AreEqual(1, Capture.ExceptionCount(), 'Requeuing must not emit another exception of any kind');
+        _Assert.IsFalse(Capture.Contains('ZZSECRET'), 'Repeated failures must not leak the payload value');
+    end;
+
+    local procedure PrepareOverflowImport(DocumentNo: Code[20]; PaymentReference: Text; var Store: Record "NPR Entria Store"; var Order: JsonToken; var OrderId: Text[100]; var CreatedAt: DateTime)
+    var
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        Orders: JsonArray;
+    begin
+        Initialize();
+        _LibraryEntria.EnableEntriaStore(_StoreCodeLbl);
+        Store.Get(_StoreCode);
+        CreatedAt := CreateDateTime(DMY2Date(9, 11, 2026), 100000T);
+        OrderId := UniqueMedusaOrderId('overflow-stack');
+        _LibraryEntria.InsertOrderFailureRow(_StoreCode, OrderId, EntriaJQ.MaxRetries() - 1, 0DT);
+        _LibraryEntria.BuildOrderArrayWithPayments(Orders, DocumentNo, OrderId, CreatedAt, CreatedAt, 100, 100, PaymentReference);
+        Orders.Get(0, Order);
+    end;
+
+    [Test]
+    procedure KeepsFailingWarningIsSentOnceAtTheReArmLimit()
+    var
+        EntriaStore: Record "NPR Entria Store";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        OrdersArr: JsonArray;
+        OrderTkn: JsonToken;
+        OrderUpdatedAt: DateTime;
+        OrderId: Text[100];
+        ImportError: Text;
+        WarningsAtLimit: Integer;
+        DocumentNoTok: Label 'ZZ-DOC-REARMLIMIT', Locked = true;
+    begin
+        // [Scenario] Re-arming a failing order sends one warning when it reaches the retry limit.
+
+        // [Given] An unpaid order has been re-armed one fewer time than the warning threshold.
+        ImportError := CreateUnpaidOrderWithFailedImport(EntriaJQ, DocumentNoTok, EntriaStore, OrdersArr, OrderTkn, OrderId, OrderUpdatedAt);
+        ReArmAndFailImport(EntriaJQ, EntriaStore, OrderTkn, DocumentNoTok, OrderId, ImportError, OrderUpdatedAt, EntriaJQ.MaxRetries() - 1);
+        _Assert.AreEqual(0, _EcomSentrySubs.Attempts('order_keeps_failing'), 'No warning is due before the re-arm limit');
+
+        // [When] The order reaches the limit and then receives another fresher payload.
+        ReArmAndFailImport(EntriaJQ, EntriaStore, OrderTkn, DocumentNoTok, OrderId, ImportError, OrderUpdatedAt, 1);
+        WarningsAtLimit := _EcomSentrySubs.Attempts('order_keeps_failing');
+        ReArmAndFailImport(EntriaJQ, EntriaStore, OrderTkn, DocumentNoTok, OrderId, ImportError, OrderUpdatedAt, 1);
+
+        // [Then] The re-arm at the limit warns once and the next re-arm stays silent.
+        _Assert.AreEqual(1, WarningsAtLimit, 'The re-arm at the limit must warn');
+        _Assert.AreEqual(1, _EcomSentrySubs.Attempts('order_keeps_failing'), 'A later re-arm must not repeat the warning');
+    end;
+
+    [Test]
+    procedure ReArmWarningFailurePreservesFreshBudget()
+    var
+        EntriaStore: Record "NPR Entria Store";
+        EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        OrdersArr: JsonArray;
+        OrderTkn: JsonToken;
+        OrderUpdatedAt: DateTime;
+        OrderId: Text[100];
+        ImportError: Text;
+    begin
+        // [Scenario] A failed warning about repeated re-arming must not undo the re-arm that triggered it.
+
+        // [Given] An unpaid Entria order one re-arm below the retry limit, with a retry spent since its last re-arm,
+        //         and a warning subscriber that raises.
+        ImportError := CreateUnpaidOrderWithFailedImport(EntriaJQ, 'ZZ-DOC-REARMFAIL', EntriaStore, OrdersArr, OrderTkn, OrderId, OrderUpdatedAt);
+        _EcomSentrySubs.Start();
+        _EcomSentrySubs.SetFailBeforeSend(true);
+        ReArmAndFailImport(EntriaJQ, EntriaStore, OrderTkn, 'ZZ-DOC-REARMFAIL', OrderId, ImportError, OrderUpdatedAt, EntriaJQ.MaxRetries() - 1);
+        _Assert.AreEqual(0, _EcomSentrySubs.Attempts('order_keeps_failing'), 'Fixture: no warning is due before the re-arm that reaches the retry limit');
+
+        // [When] A fresher payload re-arms the order once more, which reaches the retry limit.
+        OrderUpdatedAt += 60 * 1000;
+        EntriaJQ.ReArmOnFresherPayload(_StoreCode, OrderId, OrderUpdatedAt);
+
+        // [Then] The warning was attempted once, and the row keeps its fresh budget, the timestamp of the payload, its
+        //        Pending status and the original import error.
+        _Assert.AreEqual(1, _EcomSentrySubs.Attempts('order_keeps_failing'), 'The re-arm warning failure must be exercised at the retry limit');
+        EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+        _Assert.AreEqual(0, EntriaOrderImpFailure."Retry Count", 'The fresh retry budget must survive logging');
+        _Assert.AreEqual(OrderUpdatedAt, EntriaOrderImpFailure."Order Updated At", 'The fresher payload timestamp must survive logging');
+        _Assert.AreEqual(EntriaOrderImpFailure.Status::Pending, EntriaOrderImpFailure.Status, 'The re-armed row must remain Pending');
+        _Assert.AreEqual(ImportError, EntriaOrderImpFailure."Last Error", 'Logging must preserve the original import error');
+        _EcomSentrySubs.Stop();
+    end;
+
+    [Test]
+    procedure ImportAfterFailedReArmWarningRecordsItsRetry()
+    var
+        EntriaStore: Record "NPR Entria Store";
+        EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        OrdersArr: JsonArray;
+        OrderTkn: JsonToken;
+        OrderUpdatedAt: DateTime;
+        OrderId: Text[100];
+        ImportError: Text;
+        BeforeImport: DateTime;
+        Imported: Boolean;
+    begin
+        // [Scenario] The import that follows a re-arm whose warning failed still runs, spends a retry and schedules the
+        //            next one, and does not attempt that warning again.
+
+        // [Given] An unpaid Entria order re-armed up to the retry limit, where the warning about the last re-arm raised.
+        ImportError := CreateUnpaidOrderWithFailedImport(EntriaJQ, 'ZZ-DOC-REARMNEXT', EntriaStore, OrdersArr, OrderTkn, OrderId, OrderUpdatedAt);
+        _EcomSentrySubs.Start();
+        _EcomSentrySubs.SetFailBeforeSend(true);
+        ReArmAndFailImport(EntriaJQ, EntriaStore, OrderTkn, 'ZZ-DOC-REARMNEXT', OrderId, ImportError, OrderUpdatedAt, EntriaJQ.MaxRetries() - 1);
+        OrderUpdatedAt += 60 * 1000;
+        EntriaJQ.ReArmOnFresherPayload(_StoreCode, OrderId, OrderUpdatedAt);
+        _Assert.AreEqual(1, _EcomSentrySubs.Attempts('order_keeps_failing'), 'Fixture: the warning about the last re-arm must have been attempted and failed');
+
+        // [Given] The retry time of the row is an hour in the past, so that a retry time left over from an earlier
+        //         failure cannot pass for a new one.
+        EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+        EntriaOrderImpFailure."Next Retry At" := CurrentDateTime() - 60 * 60 * 1000;
+        EntriaOrderImpFailure.Modify();
+        BeforeImport := CurrentDateTime();
+
+        // [When] The order is imported again.
+        Imported := EntriaJQ.ProcessOrder(EntriaStore, OrderTkn, 'ZZ-DOC-REARMNEXT', OrderId, OrderUpdatedAt, 0);
+
+        // [Then] The import ran and failed for the unpaid order, spent one retry, scheduled the next one for a time
+        //        after the backoff, stayed Pending and kept its business error. The failed warning was not attempted again.
+        _Assert.IsFalse(Imported, 'The next import should still execute and fail for the unpaid order');
+        EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+        _Assert.AreEqual(1, EntriaOrderImpFailure."Retry Count", 'The retry after re-arming must still be recorded');
+        _Assert.AreEqual(EntriaOrderImpFailure.Status::Pending, EntriaOrderImpFailure.Status, 'The failed import must remain eligible for retry');
+        // Allow 10 ms for SQL datetime rounding.
+        _Assert.IsTrue(EntriaOrderImpFailure."Next Retry At" >= BeforeImport + EntriaJQ.BackoffDuration(2) - 10, 'The next retry must wait for the second backoff step');
+        _Assert.AreEqual(ImportError, EntriaOrderImpFailure."Last Error", 'The next retry must retain its business error');
+        _Assert.AreEqual(1, _EcomSentrySubs.Attempts('order_keeps_failing'), 'The import after the re-arm must not attempt the failed warning again');
+        _EcomSentrySubs.Stop();
+    end;
+
+    local procedure CreateUnpaidOrderWithFailedImport(var EntriaJQ: Codeunit "NPR Entria Order Import JQ"; DocumentNo: Code[20]; var EntriaStore: Record "NPR Entria Store"; var OrdersArr: JsonArray; var OrderTkn: JsonToken; var OrderId: Text[100]; var OrderUpdatedAt: DateTime) ImportError: Text
+    var
+        EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure";
+    begin
+        Initialize();
+        _LibraryEntria.EnableEntriaStore(_StoreCodeLbl);
+        EntriaStore.Get(_StoreCode);
+        OrderUpdatedAt := CreateDateTime(DMY2Date(6, 2, 2024), 100000T);
+        OrderId := UniqueMedusaOrderId('medusa-log-fail');
+        _LibraryEntria.BuildOrderArrayWithNoPaymentLines(OrdersArr, DocumentNo, OrderId, OrderUpdatedAt, OrderUpdatedAt, 100);
+        OrdersArr.Get(0, OrderTkn);
+        _Assert.IsFalse(EntriaJQ.ProcessOrder(EntriaStore, OrderTkn, DocumentNo, OrderId, OrderUpdatedAt, 0), 'The unpaid order should fail import');
+        EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+        ImportError := EntriaOrderImpFailure."Last Error";
+        _Assert.AreNotEqual('', ImportError, 'The fixture must produce an import error');
+    end;
+
+    local procedure ReArmAndFailImport(var EntriaJQ: Codeunit "NPR Entria Order Import JQ"; EntriaStore: Record "NPR Entria Store"; var OrderTkn: JsonToken; DocumentNo: Code[20]; OrderId: Text[100]; ImportError: Text; var OrderUpdatedAt: DateTime; Rounds: Integer)
+    var
+        EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure";
+        ReArm: Integer;
+    begin
+        for ReArm := 1 to Rounds do begin
+            OrderUpdatedAt += 60 * 1000;
+            EntriaJQ.ReArmOnFresherPayload(_StoreCode, OrderId, OrderUpdatedAt);
+            EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+            _Assert.AreEqual(0, EntriaOrderImpFailure."Retry Count", 'Fixture: a re-arm must give a fresh retry budget');
+            _Assert.AreEqual(OrderUpdatedAt, EntriaOrderImpFailure."Order Updated At", 'Fixture: a re-arm must store the fresher payload timestamp');
+            _Assert.AreEqual(EntriaOrderImpFailure.Status::Pending, EntriaOrderImpFailure.Status, 'Fixture: a re-armed row must remain Pending');
+            _Assert.AreEqual(ImportError, EntriaOrderImpFailure."Last Error", 'Fixture: a re-arm must keep the original import error');
+            _Assert.IsFalse(EntriaJQ.ProcessOrder(EntriaStore, OrderTkn, DocumentNo, OrderId, OrderUpdatedAt, 0), 'Fixture: the import after a re-arm should fail for the unpaid order');
+            EntriaOrderImpFailure.Get(_StoreCode, OrderId);
+            _Assert.AreEqual(1, EntriaOrderImpFailure."Retry Count", 'Fixture: the retry after a re-arm must be recorded, so the next re-arm has a spent budget to reset');
+            _Assert.AreEqual(ImportError, EntriaOrderImpFailure."Last Error", 'Fixture: the retry after a re-arm must retain its business error');
+        end;
     end;
 
     [Test]
@@ -3676,6 +3998,75 @@ codeunit 85260 "NPR Entria Tests"
     end;
 
     [Test]
+    procedure ProcessOrderWithADuplicateDisplayIdStillSucceeds()
+    var
+        Failure: Record "NPR Entria Order Imp. Failure";
+        EntriaStore: Record "NPR Entria Store";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        OrdersArr: JsonArray;
+        OrderTkn: JsonToken;
+        OrderCreatedAt: DateTime;
+        DuplicateOrderId: Text[100];
+        WarningsAfterFirstImport: Integer;
+        RetryRowExistsAfterFirstImport: Boolean;
+        FirstImported: Boolean;
+        SecondImported: Boolean;
+    begin
+        // [Scenario] Importing the duplicate display ID twice clears its retry row and warns once. Both imports succeed
+        //            and leave the existing document with the original Medusa order.
+
+        // [Given] a document imported from Medusa order 'medusa-rundup-a'
+        Initialize();
+        _LibraryEntria.EnableEntriaStore(_StoreCodeLbl);
+        EntriaStore.Get(_StoreCode);
+        OrderCreatedAt := CreateDateTime(DMY2Date(6, 2, 2024), 100000T);
+        _LibraryEntria.CreateEcomOrderHeader(_StoreCode, 'ZZ-DOC-RUNDUP');
+        SetMedusaOrderId('ZZ-DOC-RUNDUP', 'medusa-rundup-a');
+
+        // [Given] Another Medusa order with the same display id is queued for retry.
+        DuplicateOrderId := UniqueMedusaOrderId('medusa-rundup-b');
+        _LibraryEntria.InsertOrderFailureRow(_StoreCode, DuplicateOrderId, 1, 0DT);
+        _LibraryEntria.BuildOrderArrayWithNoPaymentLines(OrdersArr, 'ZZ-DOC-RUNDUP', DuplicateOrderId, OrderCreatedAt, OrderCreatedAt, 100);
+        OrdersArr.Get(0, OrderTkn);
+
+        // [When] The duplicate is imported twice.
+        FirstImported := EntriaJQ.ProcessOrder(EntriaStore, OrderTkn, 'ZZ-DOC-RUNDUP', DuplicateOrderId, OrderCreatedAt, 0);
+        WarningsAfterFirstImport := _EcomSentrySubs.Attempts('duplicate_display_id');
+        RetryRowExistsAfterFirstImport := Failure.Get(_StoreCode, DuplicateOrderId);
+        SecondImported := EntriaJQ.ProcessOrder(EntriaStore, OrderTkn, 'ZZ-DOC-RUNDUP', DuplicateOrderId, OrderCreatedAt, 0);
+
+        // [Then] Both imports succeed. The first clears the retry row and warns, and the existing document keeps its original order.
+        _Assert.AreEqual(1, WarningsAfterFirstImport, 'The first duplicate must warn');
+        _Assert.AreEqual(1, _EcomSentrySubs.Attempts('duplicate_display_id'), 'Repeating the duplicate import must not warn again');
+        _Assert.IsFalse(RetryRowExistsAfterFirstImport, 'The first successful import must clear the retry row for the incoming order');
+        _Assert.IsTrue(FirstImported, 'The first import of a duplicate display id should still succeed');
+        _Assert.IsTrue(SecondImported, 'The second import of a duplicate display id should still succeed');
+        EcomSalesHeader.SetRange("Ecommerce Store Code", _StoreCode);
+        EcomSalesHeader.SetRange("External No.", 'ZZ-DOC-RUNDUP');
+        _Assert.AreEqual(1, EcomSalesHeader.Count(), 'The duplicate must not create a second document');
+        EcomSalesHeader.FindFirst();
+        _Assert.AreEqual('medusa-rundup-a', EcomSalesHeader."External Document Id", 'The duplicate must not replace the Medusa order id of the existing document');
+    end;
+
+    local procedure UniqueMedusaOrderId(Prefix: Text): Text[100]
+    begin
+        exit(CopyStr(Prefix + '-' + DelChr(Format(CreateGuid()), '=', '{}-'), 1, 100));
+    end;
+
+    local procedure SetMedusaOrderId(DocumentNo: Code[20]; MedusaOrderId: Text[100])
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+    begin
+        EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::Order);
+        EcomSalesHeader.SetRange("Ecommerce Store Code", _StoreCode);
+        EcomSalesHeader.SetRange("External No.", DocumentNo);
+        EcomSalesHeader.FindFirst();
+        EcomSalesHeader."External Document Id" := MedusaOrderId;
+        EcomSalesHeader.Modify();
+    end;
+
+    [Test]
     procedure ListPathRegistryLookupIsScopedToTheStore()
     var
         EntriaStore: Record "NPR Entria Store";
@@ -4543,6 +4934,169 @@ codeunit 85260 "NPR Entria Tests"
     end;
 
     [Test]
+    procedure FailedListRequestKeepsPlatformErrorCodeAndTextInWarning()
+    var
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Payload: JsonObject;
+        Value: JsonToken;
+        Tags: JsonObject;
+        WarningText: Text;
+        ErrorCode: Text;
+        Diagnostic: Text;
+        ExpectedErrorCode: Text;
+        ExpectedDiagnostic: Text;
+        Index: Integer;
+        StoreCode: Code[20];
+    begin
+        // [Scenario] A list request that fails before receiving a response reports the BC transport cause.
+        // [Given] The store uses a loopback URL so the send fails locally before BC receives a response.
+        Initialize();
+        StoreCode := 'ZZ-ENT-LOOPBACK';
+        PrepareSingleListFetchStore(StoreCode, 'http://127.0.0.1:1/');
+        GetLoopbackListRequestError(StoreCode, ExpectedErrorCode, ExpectedDiagnostic);
+        _EcomSentrySubs.Stop();
+        Capture.Start();
+
+        // [When] The import job attempts the list fetch.
+        EntriaJQ.ProcessEnabledStores();
+        Capture.Stop();
+        _EcomSentrySubs.Start();
+
+        // [Then] The warning retains the platform code and the nonempty diagnostic recorded on its transaction.
+        _Assert.AreEqual(1, Capture.ExceptionCount(), 'Expected one list-fetch warning.');
+        _Assert.AreEqual(2, Capture.PayloadCount(), 'Expected the warning and its transaction.');
+        for Index := 1 to Capture.PayloadCount() do begin
+            Payload.ReadFrom(Capture.GetPayload(Index));
+            if Payload.SelectToken('$.exception.values[0].value', Value) then
+                WarningText := Value.AsValue().AsText()
+            else begin
+                _Assert.AreEqual('transaction', Payload.GetText('type'), 'Expected the list-fetch transaction.');
+                Tags := Payload.GetObject('tags');
+            end;
+        end;
+        _Assert.AreEqual(StoreCode, Tags.GetText('entria.store_code'), 'Store on the failed request.');
+        _Assert.IsFalse(Tags.Contains('http.status_code'), 'A failed send received no HTTP status.');
+        ErrorCode := Tags.GetText('entria.error_code');
+        _Assert.IsTrue(ErrorCode.StartsWith('HttpRequest:') and (StrLen(ErrorCode) > StrLen('HttpRequest:')),
+            'Expected the original HttpRequest error code from the failed Send. Received ' + ErrorCode + '.');
+        _Assert.AreEqual(ExpectedErrorCode, ErrorCode, 'Transport code from the direct list request.');
+        Diagnostic := Tags.GetText('entria.error');
+        _Assert.IsTrue((Diagnostic.Trim() <> '') and (StrLen(Diagnostic) <= 199), 'Expected a nonempty transport diagnostic within the tag limit.');
+        _Assert.AreEqual(ExpectedDiagnostic, Diagnostic, 'Transport diagnostic from the direct list request.');
+        AssertWarningDetail(WarningText, 'reason=list_fetch_failed');
+        AssertWarningDetail(WarningText, 'entria.error_code=' + ErrorCode);
+        AssertWarningDetail(WarningText, 'entria.error=' + Diagnostic);
+    end;
+
+    local procedure AssertWarningDetail(WarningText: Text; Detail: Text)
+    begin
+        _Assert.IsTrue(WarningText.Contains(', ' + Detail + ', ') or WarningText.EndsWith(', ' + Detail + ')'),
+            'Expected the complete warning detail: ' + Detail);
+    end;
+
+    local procedure GetLoopbackListRequestError(StoreCode: Code[20]; var ErrorCode: Text; var Diagnostic: Text)
+    var
+        Store: Record "NPR Entria Store";
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        Orders: JsonArray;
+        NextCursor: Text;
+        InvalidCursor: Boolean;
+        PreviousLanguageId: Integer;
+        ControlChars: Text[3];
+    begin
+        Store.Get(StoreCode);
+        ClearLastError();
+        if EntriaJQ.GetOrderList(Store, Orders, '', 40, 0DT, NextCursor, InvalidCursor) then
+            _Assert.Fail('Expected the direct loopback list request to fail.');
+        ErrorCode := GetLastErrorCode();
+        PreviousLanguageId := GlobalLanguage();
+        GlobalLanguage(1033);
+        Diagnostic := GetLastErrorText();
+        GlobalLanguage(PreviousLanguageId);
+        ClearLastError();
+        ControlChars := '   ';
+        ControlChars[1] := 13;
+        ControlChars[2] := 10;
+        ControlChars[3] := 9;
+        Diagnostic := CopyStr(DelChr(Diagnostic, '=', ControlChars), 1, 199);
+    end;
+
+    [Test]
+    [HandlerFunctions('MockRejectedOrderList')]
+    procedure RejectedListResponseBodyNeverReachesSentry()
+    var
+        EntriaJQ: Codeunit "NPR Entria Order Import JQ";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        StoreCode: Code[20];
+    begin
+        // [SCENARIO] The list-fetch warning must never carry Entria's response body: the order-list endpoint returns
+        //            customer emails and addresses. Only a failed request, which has no response, may include BC's
+        //            error text. A rejected response keeps its status code and nothing of its body.
+
+        // [GIVEN] One enabled store whose list request Entria rejects with HTTP 400 and a body holding a customer email
+        Initialize();
+        StoreCode := 'ZZ-ENT-REJECTED';
+        PrepareSingleListFetchStore(StoreCode, 'https://entria.test/');
+        _MockRequestCount := 0;
+
+        // [GIVEN] The warning is not suppressed: it is serialized for real and its payloads are captured instead of sent
+        _EcomSentrySubs.Stop();
+        Capture.Start();
+
+        // [WHEN] The import job's store loop runs the real list fetch against the rejecting mock
+        EntriaJQ.ProcessEnabledStores();
+        Capture.Stop();
+        _EcomSentrySubs.Start();
+
+        // [THEN] The rejected request was serialized as one warning event that keeps the status code, and one transaction
+        _Assert.AreEqual(1, _MockRequestCount,
+            'The list request must reach the mock exactly once - a 400 is not retried, and no request means the scenario never ran.');
+        _Assert.AreEqual(1, Capture.Count('NPR Ecom Sentry Warning(entria.import list_fetch_failed)', 'http.status_code=400'),
+            'A rejected list request must serialize exactly one list-fetch warning that keeps the HTTP status - without that payload the checks below inspect nothing.');
+        _Assert.AreEqual(1, Capture.Count('"type":"transaction"', StoreCode),
+            'The transaction the warning opens must be captured too - its name and its unshortened tags are sent along with the warning.');
+
+        // [THEN] No payload holds error text or the customer email from the response body
+        _Assert.IsFalse(Capture.Contains('entria.error=') or Capture.Contains('"entria.error":'),
+            'A rejected response must not put error text into the warning or its transaction tags - that text quotes Entria''s response body.');
+        _Assert.IsFalse(Capture.Contains(RejectedListSecretTok()),
+            'No Sentry payload may contain any part of Entria''s response body - it carries customer data.');
+    end;
+
+    [HttpClientHandler]
+    procedure MockRejectedOrderList(Request: TestHttpRequestMessage; var Response: TestHttpResponseMessage): Boolean
+    begin
+        _MockRequestCount += 1;
+        Response.HttpStatusCode := 400;
+        Response.ReasonPhrase := 'Bad Request';
+        Response.Content.WriteFrom('{"message":"Invalid filter","email":"' + RejectedListSecretTok() + '"}');
+        exit(false);
+    end;
+
+    local procedure RejectedListSecretTok(): Text
+    begin
+        exit('zz-secret-buyer@example.com');
+    end;
+
+    /// <summary>
+    /// Leaves exactly one store visible to the import job's store loop, pointed at the given URL and able to send:
+    /// an api key and HttpClient requests allowed. The store code must match ZZ-ENT-* so Initialize() deletes it.
+    /// </summary>
+    local procedure PrepareSingleListFetchStore(StoreCode: Code[20]; EntriaUrl: Text[250])
+    var
+        EntriaStore: Record "NPR Entria Store";
+    begin
+        _LibraryEntria.DisableAllStores();
+        _LibraryEntria.SetStore(StoreCode, true, true);
+        EntriaStore.Get(StoreCode);
+        EntriaStore."Entria Url" := EntriaUrl;
+        EntriaStore.Modify();
+        _LibraryEntria.EnsureStoreAPIKey(StoreCode);
+        _LibraryEntria.SetHttpClientRequestsAllowed(true);
+    end;
+
+    [Test]
     procedure EntriaUrlIsNormalisedBeforeItIsAccepted()
     var
         NormalizedUrl: Text;
@@ -5137,6 +5691,8 @@ codeunit 85260 "NPR Entria Tests"
         _LibraryEntria.SetHttpClientRequestsAllowed(false);
         _LibraryEntria.ClearStoreAPIKey(_StoreCodeLbl);
 
+        _EcomSentrySubs.Start();
+
         if not _Initialized then begin
             _Initialized := true;
             _LibraryEntria.EnsureSetupExists();
@@ -5162,6 +5718,5 @@ codeunit 85260 "NPR Entria Tests"
     begin
         _LastMessageTxt := Msg;
     end;
-
 }
 #endif

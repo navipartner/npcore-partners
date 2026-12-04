@@ -44,6 +44,58 @@ codeunit 85494 "NPR Library - Sentry Capture"
         exit(Matches);
     end;
 
+    procedure HasExceptionFrames(WarningKind: Text; ThrowingProcedure: Text): Boolean
+    var
+        Payload: Text;
+        EventJson: JsonObject;
+        FramesToken: JsonToken;
+        Frames: JsonArray;
+        KindFrame: JsonToken;
+        ThrowSiteFrame: JsonToken;
+    begin
+        foreach Payload in _Payloads do begin
+            EventJson.ReadFrom(Payload);
+            if EventJson.SelectToken('$.exception.values[0].stacktrace.frames', FramesToken) then begin
+                Frames := FramesToken.AsArray();
+                if Frames.Count() >= 2 then begin
+                    Frames.Get(Frames.Count() - 1, KindFrame);
+                    Frames.Get(Frames.Count() - 2, ThrowSiteFrame);
+                    if (KindFrame.AsObject().GetText('function') = 'NPR Ecom Sentry Warning(' + WarningKind + ')') and
+                       ThrowSiteFrame.AsObject().GetText('function').EndsWith('.' + ThrowingProcedure) and
+                       HasStableFrames(Frames)
+                    then
+                        exit(true);
+                end;
+            end;
+        end;
+        exit(false);
+    end;
+
+    local procedure HasStableFrames(Frames: JsonArray): Boolean
+    var
+        Frame: JsonToken;
+        FunctionName: Text;
+    begin
+        foreach Frame in Frames do begin
+            FunctionName := Frame.AsObject().GetText('function');
+            if FunctionName.Contains(' line ') or FunctionName.Contains(' version ') then
+                exit(false);
+        end;
+        exit(true);
+    end;
+
+    procedure ExceptionCount() Counted: Integer
+    var
+        Payload: Text;
+        EventJson: JsonObject;
+    begin
+        foreach Payload in _Payloads do begin
+            EventJson.ReadFrom(Payload);
+            if EventJson.Contains('exception') then
+                Counted += 1;
+        end;
+    end;
+
     procedure PayloadCount(): Integer
     begin
         exit(_Payloads.Count());

@@ -36,6 +36,7 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
                 IncEcomSalesWebhook.OnSalesReturnOrderCreated(SalesHeader.SystemId, SalesHeader."External Document No.", SalesHeader."NPR External Order No.", SalesHeader."NPR Inc Ecom Sale Id");
         end;
 
+        // A failed post must not fail the conversion: the document is created, and a retry would fail as already created.
         PostEcomSalesDoc(EcomSalesHeader, SalesHeader);
         EcomSalesDocImplEvents.OnAfterProcess(EcomSalesHeader, Success);
     end;
@@ -1059,7 +1060,12 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
         exit(WorkDate());
     end;
 
-    local procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header")
+    internal procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header")
+    begin
+        UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader, false);
+    end;
+
+    internal procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header"; CommittedLinesOnly: Boolean)
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         SaleLine: Record "Sales Line";
@@ -1072,6 +1078,8 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
             exit;
 
         SaleLine.Reset();
+        if CommittedLinesOnly then
+            SaleLine.ReadIsolation := IsolationLevel::ReadCommitted;
         SaleLine.SetRange("Document Type", SalesHeader."Document Type");
         SaleLine.SetRange("Document No.", SalesHeader."No.");
         if SaleLine.IsEmpty then begin
@@ -1412,6 +1420,7 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
         CancelPointsPaymentLines(EcomSalesHeader);
 
         EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Canceled;
+        EcomSalesHeader."Last Posting Error Message" := '';
         EcomSalesHeader.Modify(true);
 
         // Call appropriate webhook based on document type
@@ -1528,7 +1537,19 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
     var
         EcomSalesDocPost: Codeunit "NPR Ecom Sales Doc Post";
         EcomSalesDocImplEvents: Codeunit "NPR EcomSalesDocImplEvents";
+        EcomPostingResult: Codeunit "NPR Ecom Posting Result";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        Outcome: Enum "NPR Ecom Post Outcome";
         Handled: Boolean;
+        SalesOrderNotFound: Boolean;
+        PostRunSucceeded: Boolean;
+        SalesPostFailed: Boolean;
+        PostedNew: Boolean;
+        PostedBefore: Integer;
+        ErrorText: Text;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
+        SalesOrderNotFoundLbl: Label 'No sales order was found for ecommerce document %1, so it was not posted.', Comment = '%1 = ecommerce document external no.';
     begin
         EcomSalesDocImplEvents.OnBeforePostEcomSalesDoc(EcomSalesHeader, SalesHeader, Handled);
         if Handled then
@@ -1541,8 +1562,21 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
             exit;
 
         Commit();
+        PostedBefore := EcomPostingResult.CountPostedDocuments(SalesHeader);
         Clear(EcomSalesDocPost);
-        Success := EcomSalesDocPost.Run(EcomSalesHeader);
+        PostRunSucceeded := EcomSalesDocPost.Run(EcomSalesHeader);
+        if not PostRunSucceeded then begin
+            ErrorText := GetLastErrorText();
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+        end else begin
+            EcomSalesDocPost.GetResult(ErrorText, ErrorCode, ErrorCallStack, SalesOrderNotFound, SalesPostFailed);
+            if SalesOrderNotFound then
+                ErrorText := StrSubstNo(SalesOrderNotFoundLbl, EcomSalesHeader."External No.");
+        end;
+        Outcome := EcomPostingResult.SavePostingResult(EcomSalesHeader, SalesHeader, PostedBefore, (not PostRunSucceeded) or SalesPostFailed, ErrorText, PostedNew);
+        Success := Outcome in [Outcome::Posted, Outcome::NothingToRecord];
+        EcomSentry.LogPostingFailure(EcomSalesHeader, SalesHeader, Outcome, PostedNew, PostRunSucceeded, SalesOrderNotFound, ErrorCode, ErrorCallStack);
     end;
 
     internal procedure GetApiVersion(): Date

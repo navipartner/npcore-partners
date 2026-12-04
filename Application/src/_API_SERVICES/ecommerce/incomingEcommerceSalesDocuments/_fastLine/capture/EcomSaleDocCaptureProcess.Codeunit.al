@@ -6,32 +6,35 @@ codeunit 6248656 "NPR EcomSaleDocCaptureProcess"
     trigger OnRun()
     var
         EcomTryCapture: Codeunit "NPR Ecom Try Capture";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Sales Document Capture Process', 'bc.e-com.capture.process');
-            Sentry.AddTransactionTag('e-com.externalNo', Rec."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.capture.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.CaptureProcessStage(), Rec, SentrySpan);
         Clear(EcomTryCapture);
         _Success := EcomTryCapture.Run(Rec);
 
-        if _Success then
+        if _Success then begin
             EcomTryCapture.GetResponse(_Success, _ErrorText);
+            EcomTryCapture.GetErrorDetails(ErrorCode, ErrorCallStack);
+        end else begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+        end;
 
         if not _Success then
-            Sentry.AddLastErrorIfProgrammingBug();
+            EcomSentry.ReportStageBug(EcomSentry.CaptureProcessStage(), Rec);
 
         HandleResponse(_Success, _ErrorText, _UpdateRetryCount, Rec);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        EcomSentry.LogCaptureRetriesSpent(Rec, _Success, _UpdateRetryCount, _MaxCaptureRetryCount);
+        if EcomSentry.JustGaveUp(_Success, _ShowError, _PrevStatusWasError, Rec."Capture Processing Status" = Rec."Capture Processing Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.CaptureProcessStage(), Rec, Rec."Capture Retry Count", _MaxCaptureRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if _Success then
             RegisterBillingAfterCapture(Rec);
@@ -50,9 +53,12 @@ codeunit 6248656 "NPR EcomSaleDocCaptureProcess"
     begin
         if not IncEcomSalesDocSetup.Get() then
             IncEcomSalesDocSetup.Init();
+        _MaxCaptureRetryCount := IncEcomSalesDocSetup."Max Capture Retry Count";
 
         EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
         EcomSalesHeader.Get(EcomSalesHeader.RecordId);
+        // Read under the lock, so an Error another session committed does not warn again.
+        _PrevStatusWasError := EcomSalesHeader."Capture Processing Status" = EcomSalesHeader."Capture Processing Status"::Error;
         if UpdateRetryCount then
             EcomSalesHeader."Capture Retry Count" += 1;
 
@@ -108,6 +114,8 @@ codeunit 6248656 "NPR EcomSaleDocCaptureProcess"
         _Success: Boolean;
         _ShowError: Boolean;
         _UpdateRetryCount: Boolean;
+        _MaxCaptureRetryCount: Integer;
+        _PrevStatusWasError: Boolean;
         _ErrorText: Text;
 }
 #endif

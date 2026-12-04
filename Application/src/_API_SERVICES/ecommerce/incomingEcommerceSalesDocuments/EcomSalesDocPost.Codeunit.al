@@ -3,6 +3,14 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
 {
     Access = Internal;
     TableNo = "NPR Ecom Sales Header";
+
+    var
+        _ErrorText: Text;
+        _ErrorCode: Text;
+        _ErrorCallStack: Text;
+        _SalesOrderNotFound: Boolean;
+        _SalesPostFailed: Boolean;
+
     trigger OnRun()
     begin
         PostSalesOrder(Rec);
@@ -72,6 +80,13 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
         Commit();
         Clear(SalesPost);
         Success := SalesPost.Run(SalesHeader);
+        // Read the last error only after a failed run: a successful post can leave a stale last error behind.
+        if not Success then begin
+            _SalesPostFailed := true;
+            _ErrorText := GetLastErrorText();
+            _ErrorCode := GetLastErrorCode();
+            _ErrorCallStack := GetLastErrorCallStack();
+        end;
     end;
 
     local procedure PostSalesOrder(var EcomSalesHeader: Record "NPR Ecom Sales Header") Success: Boolean
@@ -91,8 +106,10 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
         SalesHeader.Reset();
         SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
         SalesHeader.ReadIsolation := SalesHeader.ReadIsolation::UpdLock;
-        if not SalesHeader.FindFirst() then
+        if not SalesHeader.FindFirst() then begin
+            _SalesOrderNotFound := true;
             exit;
+        end;
 
         ResetPostingQuantityOnSalesOrders(SalesHeader);
         SalesOrderPrepareVirtualItemsForPosting(EcomSalesHeader, SalesHeader);
@@ -100,6 +117,16 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
         PostSalesOrder(SalesHeader);
 
         Success := true;
+    end;
+
+    // The Run result, not the error text: Error('') leaves the text empty.
+    internal procedure GetResult(var ErrorText: Text; var ErrorCode: Text; var ErrorCallStack: Text; var SalesOrderNotFound: Boolean; var SalesPostFailed: Boolean)
+    begin
+        SalesPostFailed := _SalesPostFailed;
+        ErrorText := _ErrorText;
+        ErrorCode := _ErrorCode;
+        ErrorCallStack := _ErrorCallStack;
+        SalesOrderNotFound := _SalesOrderNotFound;
     end;
 }
 #endif

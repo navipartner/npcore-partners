@@ -12,6 +12,7 @@ codeunit 85124 "NPR PG CI Test Integration" implements "NPR IPaymentGateway"
         _DidCancel: Boolean;
         _DidRunSetupCard: Boolean;
         _ShouldError: Boolean;
+        _ShouldErrorOnce: Boolean;
         _ShouldCommit: Boolean;
         _LastTransactionId: Text[250];
 
@@ -54,6 +55,11 @@ codeunit 85124 "NPR PG CI Test Integration" implements "NPR IPaymentGateway"
     begin
         _DidCapture := true;
 
+        if _ShouldErrorOnce then begin
+            _ShouldErrorOnce := false;
+            Error('Failure during capture');
+        end;
+
         if (_ShouldError) then
             Error('Failure during capture')
         else
@@ -89,6 +95,7 @@ codeunit 85124 "NPR PG CI Test Integration" implements "NPR IPaymentGateway"
         Clear(_DidCancel);
         Clear(_DidRunSetupCard);
         Clear(_ShouldError);
+        Clear(_ShouldErrorOnce);
         Clear(_ShouldCommit);
         Clear(_LastTransactionId);
     end;
@@ -121,6 +128,11 @@ codeunit 85124 "NPR PG CI Test Integration" implements "NPR IPaymentGateway"
     internal procedure SetShouldError()
     begin
         _ShouldError := true;
+    end;
+
+    internal procedure SetShouldErrorOnce()
+    begin
+        _ShouldErrorOnce := true;
     end;
 
     internal procedure SetShouldCommit()

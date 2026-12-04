@@ -1,13 +1,14 @@
 #if not BC17 and not BC18 and not BC19 and not BC20 and not BC21 and not BC22
 codeunit 85261 "NPR Entria TestSub"
 {
-    // Captures Item OnAfterModifyEvent state so the EntriaTests codeunit can
-    // verify that the production webhook subscriber's guards would evaluate as
+    // Injects platform errors into order imports. Also captures Item OnAfterModifyEvent state so the EntriaTests codeunit
+    // can verify that the production webhook subscriber's guards would evaluate as
     // expected. See the file-level comment in "NPR Entria Tests" for why we do
     // not subscribe directly to the EntriaIntegrWebhooks publisher.
     EventSubscriberInstance = Manual;
 
     var
+        _FailImport: Boolean;
         _OnAfterCalled: Boolean;
         _OnAfterCallCount: Integer;
         _OnAfterRecPrice: Decimal;
@@ -18,6 +19,7 @@ codeunit 85261 "NPR Entria TestSub"
 
     procedure Reset()
     begin
+        Clear(_FailImport);
         _OnAfterCalled := false;
         _OnAfterCallCount := 0;
         _OnAfterRecPrice := 0;
@@ -77,6 +79,30 @@ codeunit 85261 "NPR Entria TestSub"
         _OnAfterXRecNo := xItem."No.";
         _OnAfterXRecLoaded := xItem.AreFieldsLoaded("Unit Price");
         _OnAfterRecEntriaProduct := Rec."NPR Entria Product";
+    end;
+
+    procedure FailImportWithOverflow()
+    begin
+        _FailImport := true;
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Entria Integration Events", 'OnAfterDeserializeEntriaOrderHeader', '', false, false)]
+    local procedure FailOrderImport(RequestBody: JsonToken)
+    begin
+        if not _FailImport then
+            exit;
+        RaiseImportOverflow(RequestBody);
+    end;
+
+    local procedure RaiseImportOverflow(RequestBody: JsonToken)
+    var
+        PaymentReferenceToken: JsonToken;
+        ShortReference: Text[250];
+    begin
+        RequestBody.SelectToken('payment_collections[0].payments[0].data.pspReference', PaymentReferenceToken);
+#pragma warning disable AA0139
+        ShortReference := PaymentReferenceToken.AsValue().AsText();
+#pragma warning restore AA0139
     end;
 }
 #endif

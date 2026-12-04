@@ -6,6 +6,7 @@ codeunit 85238 "NPR Ecom Wallet Tests"
     var
         _Assert: Codeunit "Assert";
         _LibEcom: Codeunit "NPR Library Ecommerce";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
 
     #region CreateWallets — guard conditions (header exits early without processing)
     [Test]
@@ -477,6 +478,7 @@ codeunit 85238 "NPR Ecom Wallet Tests"
     #region Helpers
     local procedure SetupHeaderForWalletProcessing(var EcomSalesHeader: Record "NPR Ecom Sales Header")
     begin
+        _EcomSentrySubs.Start();
         _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
         EcomSalesHeader."Capture Processing Status" := EcomSalesHeader."Capture Processing Status"::Processed;
         EcomSalesHeader."Attr. Wallet Processing Status" := EcomSalesHeader."Attr. Wallet Processing Status"::Pending;

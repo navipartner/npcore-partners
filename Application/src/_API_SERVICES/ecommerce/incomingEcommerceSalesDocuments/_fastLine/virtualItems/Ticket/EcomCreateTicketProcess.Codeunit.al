@@ -6,30 +6,30 @@ codeunit 6248548 "NPR EcomCreateTicketProcess"
     trigger OnRun()
     var
         EcomCreateTicketTryProcess: Codeunit "NPR EcomCreateTicketTryProcess";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
+        Clear(_HandledHeader);
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Ticket Process', 'bc.e-com.ticket.process');
-            Sentry.AddTransactionTag('e-com.externalNo', Rec."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.ticket.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.TicketProcessStage(), Rec, SentrySpan);
 
         Clear(EcomCreateTicketTryProcess);
         _Success := EcomCreateTicketTryProcess.Run(Rec);
-
-        if not _Success then
-            Sentry.AddLastErrorIfProgrammingBug();
+        if not _Success then begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+            EcomSentry.ReportStageBug(EcomSentry.TicketProcessStage(), Rec);
+        end;
 
         HandleResponse(_Success, Rec, _UpdateRetryCount);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        if EcomSentry.JustGaveUp(_Success, _ShowError, _PrevStatusWasError, _HandledHeader."Ticket Processing Status" = _HandledHeader."Ticket Processing Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.TicketProcessStage(), _HandledHeader, _HandledHeader."Ticket Retry Count", _MaxRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if (not _Success) and _ShowError then
             Error(GetLastErrorText);
@@ -46,8 +46,11 @@ codeunit 6248548 "NPR EcomCreateTicketProcess"
     begin
         if not IncEcomSalesDocSetup.Get() then
             IncEcomSalesDocSetup.Init();
+        _MaxRetryCount := IncEcomSalesDocSetup."Max Virtual Item Retry Count";
         EcomSalesHeader2.ReadIsolation := EcomSalesHeader2.ReadIsolation::UpdLock;
         EcomSalesHeader2.Get(EcomSalesHeader."Entry No.");
+        // Read under the lock, so an Error another session committed does not warn again.
+        _PrevStatusWasError := EcomSalesHeader2."Ticket Processing Status" = EcomSalesHeader2."Ticket Processing Status"::Error;
 
         EcomSalesLine.Reset();
         EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
@@ -85,6 +88,7 @@ codeunit 6248548 "NPR EcomCreateTicketProcess"
 
         UpdateVirtualItemDocStatus(EcomSalesHeader2);
         EcomSalesHeader2.Modify(true);
+        _HandledHeader := EcomSalesHeader2;
 
         if Success then
             DigitalOrderNotifMgt.TryCreateEcomDigitalNotification(EcomSalesHeader2);
@@ -128,5 +132,8 @@ codeunit 6248548 "NPR EcomCreateTicketProcess"
         _UpdateRetryCount: Boolean;
         _Success: Boolean;
         _ShowError: Boolean;
+        _MaxRetryCount: Integer;
+        _PrevStatusWasError: Boolean;
+        _HandledHeader: Record "NPR Ecom Sales Header";
 }
 #endif

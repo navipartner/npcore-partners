@@ -39,6 +39,7 @@ codeunit 6151069 "NPR EcomProcessWalletsJQ"
 
     local procedure ProcessRecords(var JobQueueEntry: Record "Job Queue Entry")
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         JQParamStrMgt: Codeunit "NPR Job Queue Param. Str. Mgt.";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
@@ -60,6 +61,7 @@ codeunit 6151069 "NPR EcomProcessWalletsJQ"
                 if EcomJobManagement.ApplicationChanged() then
                     exit;
                 EcomCreateWalletMgt.CreateWallets(EcomSalesHeader, false, true);
+                EcomSentry.FlushLeftoverTransaction();
             until EcomSalesHeader.Next() = 0;
     end;
 

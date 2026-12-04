@@ -7,7 +7,7 @@ codeunit 6248527 "NPR EcomCreateMMShipImpl"
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         EcomMembershipOperation: Enum "NPR Ecom Membership Operation";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OperationName: Text;
         NoOperationErr: Label 'The operation to be performed on the membership could not be determined for line %1. Check that membershipId and operationId are correctly provided for the line and try again.', Comment = '%1 - line number', Locked = true;
@@ -27,7 +27,7 @@ codeunit 6248527 "NPR EcomCreateMMShipImpl"
         end;
 
         OperationName := EcomSalesLine."Membership Operation".Names.Get(EcomSalesLine."Membership Operation".Ordinals.IndexOf(EcomSalesLine."Membership Operation".AsInteger())).ToLower().replace(' ', '');
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.membership.process.' + OperationName);
+        EcomSentry.StartMembershipOperationSpan(SentrySpan, OperationName);
 
         case EcomSalesLine."Membership Operation" of
             EcomMembershipOperation::NoOperationSelected:

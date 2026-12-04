@@ -31,6 +31,7 @@ codeunit 6248613 "NPR EcomSalesRetOrderProcJQ"
 
     local procedure ProcessSalesReturnOrders(var JobQueueEntry: Record "Job Queue Entry")
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         JQParamStrMgt: Codeunit "NPR Job Queue Param. Str. Mgt.";
@@ -68,6 +69,7 @@ codeunit 6248613 "NPR EcomSalesRetOrderProcJQ"
             EcomSalesDocProcess.SetShowError(false);
             EcomSalesDocProcess.SetUpdateRetryCount(true);
             EcomSalesDocProcess.Run(EcomSalesHeader);
+            EcomSentry.FlushLeftoverTransaction();
         until EcomSalesHeader.Next() = 0;
     end;
 

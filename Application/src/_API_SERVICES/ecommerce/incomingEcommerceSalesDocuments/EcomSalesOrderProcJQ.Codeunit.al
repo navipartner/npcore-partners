@@ -36,6 +36,7 @@ codeunit 6248612 "NPR EcomSalesOrderProcJQ"
         JQParamStrMgt: Codeunit "NPR Job Queue Param. Str. Mgt.";
         EcomSalesDocProcess: Codeunit "NPR EcomSalesDocProcess";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         BucketFilter: Text;
         SalesOrderNoTextFilter: Text;
     begin
@@ -69,7 +70,9 @@ codeunit 6248612 "NPR EcomSalesOrderProcJQ"
                 Clear(EcomSalesDocProcess);
                 EcomSalesDocProcess.SetShowError(false);
                 EcomSalesDocProcess.SetUpdateRetryCount(true);
-                if EcomSalesDocProcess.Run(EcomSalesHeader) then;
+                if not EcomSalesDocProcess.Run(EcomSalesHeader) then
+                    EcomSentry.LogRunFailure(EcomSentry.OrderProcessStage(), EcomSalesHeader);
+                EcomSentry.FlushLeftoverTransaction();
             until EcomSalesHeader.Next() = 0;
 
         //Process non virutal item orders
@@ -88,7 +91,9 @@ codeunit 6248612 "NPR EcomSalesOrderProcJQ"
                 Clear(EcomSalesDocProcess);
                 EcomSalesDocProcess.SetShowError(false);
                 EcomSalesDocProcess.SetUpdateRetryCount(true);
-                if EcomSalesDocProcess.Run(EcomSalesHeader) then;
+                if not EcomSalesDocProcess.Run(EcomSalesHeader) then
+                    EcomSentry.LogRunFailure(EcomSentry.OrderProcessStage(), EcomSalesHeader);
+                EcomSentry.FlushLeftoverTransaction();
             until EcomSalesHeader.Next() = 0;
     end;
 

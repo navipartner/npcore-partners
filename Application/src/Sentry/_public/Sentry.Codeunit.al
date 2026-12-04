@@ -189,6 +189,14 @@ codeunit 6248497 "NPR Sentry"
     end;
 #endif
 
+    internal procedure AddLastErrorIfProgrammingBug(Tags: Dictionary of [Text, Text])
+    var
+        SentryErrorHandling: Codeunit "NPR Sentry Error Handling";
+    begin
+        if SentryErrorHandling.IsLastErrorAProgrammingBug() then
+            SentryScope.AddLastErrorInEnglish(Tags);
+    end;
+
     procedure AddError(ErrorText: Text)
     begin
 #if not (BC17 or BC18 or BC19 or BC20 or BC21)
@@ -201,6 +209,11 @@ codeunit 6248497 "NPR Sentry"
 #if not (BC17 or BC18 or BC19 or BC20 or BC21)
         SentryScope.AddError(ErrorText, ErrorCallstack);
 #endif
+    end;
+
+    internal procedure AddError(ErrorText: Text; ErrorCallstack: Text; Tags: Dictionary of [Text, Text])
+    begin
+        SentryScope.AddError(ErrorText, ErrorCallstack, Tags);
     end;
 
 

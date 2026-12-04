@@ -157,7 +157,7 @@ codeunit 6248361 "NPR EcomApiHandler"
 
     local procedure LogRoute(Operation: Text; HeaderState: Text; RequestDate: Date; RoutedTo: Text)
     var
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         CustomDimensions: Dictionary of [Text, Text];
         RequestedDateText: Text;
         RouteMessageLbl: Label 'Ecommerce documents %1 routed to %2', Locked = true, Comment = '%1 = operation, %2 = the code that serves it';
@@ -171,9 +171,7 @@ codeunit 6248361 "NPR EcomApiHandler"
         CustomDimensions.Add('NPR_RoutedTo', RoutedTo);
         Session.LogMessage('NPR_API_EcomRoute', StrSubstNo(RouteMessageLbl, Operation, RoutedTo), Verbosity::Normal, DataClassification::SystemMetadata, TelemetryScope::ExtensionPublisher, CustomDimensions);
 
-        Sentry.AddTransactionTag('bc.ecom-api.route', RoutedTo);
-        Sentry.AddTransactionTag('bc.ecom-api.headerState', HeaderState);
-        Sentry.AddTransactionData('bc.ecom-api.requestedDate', RequestedDateText);
+        EcomSentry.LogApiRoute(RoutedTo, HeaderState, RequestedDateText);
     end;
 
     internal procedure LastRoute(): Text

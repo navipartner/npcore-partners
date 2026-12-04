@@ -24,6 +24,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
 
     local procedure EmitSentryError(LogEntry: Record "NPR Spfy Event Log Entry")
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         Sentry: Codeunit "NPR Sentry";
         TransactionNameLbl: Label 'Shopify document processing failed (%1): %2', Comment = '%1 = document type, %2 = Shopify store code', Locked = true;
     begin
@@ -32,7 +33,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         Sentry.InitScopeAndTransaction(StrSubstNo(TransactionNameLbl, Format(LogEntry."Document Type"), LogEntry."Store Code"), 'bc.shopify.order.process.error');
         Sentry.AddTransactionTag('shopify.store_code', LogEntry."Store Code");
         Sentry.AddTransactionTag('shopify.doc_type', Format(LogEntry."Document Type"));
-        Sentry.AddLastErrorIfProgrammingBug();
+        EcomSentry.LogShopifyJobFailure('shopify.order.process', 'document_processing_failed', LogEntry."Store Code", LogEntry."Document Type");
         Sentry.FinalizeScope();
     end;
 
@@ -191,9 +192,12 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     end;
 
     internal procedure ProcessLogEntry(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         if not ProcessEcommerceDocument(SpfyEventLogEntry) then
             LogError(GetLastErrorText());
+        EcomSentry.FlushLeftoverTransaction();
     end;
 
     local procedure LogError(ErrMsg: text)

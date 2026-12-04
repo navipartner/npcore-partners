@@ -6,6 +6,7 @@ codeunit 85495 "NPR Ecom Cust Template Tests"
     var
         _Assert: Codeunit "Assert";
         _LibEcom: Codeunit "NPR Library Ecommerce";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         _LibraryUtility: Codeunit "Library - Utility";
         _LibrarySales: Codeunit "Library - Sales";
         _LibraryDimension: Codeunit "Library - Dimension";
@@ -352,6 +353,7 @@ codeunit 85495 "NPR Ecom Cust Template Tests"
         _LibEcom.SetMaxDocProcessRetryCount(1);
         // The watch is SingleInstance; a latch left by an earlier codeunit would make the job queue exit without processing.
         EcomAppSetWatch.ResetForTest();
+        _EcomSentrySubs.Start();
     end;
 
     local procedure SetCustomerMapping(CustomerMapping: Enum "NPR IncEcomDocCustomerMapping")

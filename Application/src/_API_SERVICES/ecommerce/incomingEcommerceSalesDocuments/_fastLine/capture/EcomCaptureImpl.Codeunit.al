@@ -10,6 +10,14 @@ codeunit 6248646 "NPR EcomCaptureImpl"
 
     internal procedure Process(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var Success: Boolean; var ErrorText: Text)
     var
+        ErrorCode: Text;
+        ErrorCallStack: Text;
+    begin
+        Process(EcomSalesHeader, Success, ErrorText, ErrorCode, ErrorCallStack);
+    end;
+
+    internal procedure Process(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var Success: Boolean; var ErrorText: Text; var ErrorCode: Text; var ErrorCallStack: Text)
+    var
         EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
         MagentoPaymentLine: Record "NPR Magento Payment Line";
         EcomLineCaptureProcess: Codeunit "NPR EcomLineCaptureProcess";
@@ -95,6 +103,7 @@ codeunit 6248646 "NPR EcomCaptureImpl"
                     if not CaptureSuccess then begin
                         Success := false;
                         ErrorText := CaptureErrorText;
+                        EcomLineCaptureProcess.GetErrorDetails(ErrorCode, ErrorCallStack);
                     end;
                 until MagentoPaymentLine.Next() = 0;
         end;

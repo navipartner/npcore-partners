@@ -545,6 +545,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
 
     local procedure EmitSentryError(StoreCode: Code[20]; DocType: Enum "NPR SpfyEventLogDocType")
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         Sentry: Codeunit "NPR Sentry";
         TransactionNameLbl: Label 'Shopify import failed (%1): %2', Comment = '%1 = document type, %2 = Shopify store code', Locked = true;
     begin
@@ -552,7 +553,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         Sentry.InitScopeAndTransaction(StrSubstNo(TransactionNameLbl, Format(DocType), StoreCode), 'bc.shopify.order.import.error');
         Sentry.AddTransactionTag('shopify.store_code', StoreCode);
         Sentry.AddTransactionTag('shopify.doc_type', Format(DocType));
-        Sentry.AddLastErrorIfProgrammingBug();
+        EcomSentry.LogShopifyJobFailure('shopify.order.import', 'order_import_failed', StoreCode, DocType);
         Sentry.FinalizeScope();
     end;
 

@@ -9,6 +9,7 @@ codeunit 85237 "NPR NPLoyaltyDiscountTests"
         TmpTransactionAuthorization: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary;
         _VoucherTypePartial: Record "NPR NpRv Voucher Type";
         LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         Initialized: Boolean;
         GatewayCode, CountryCode : Code[10];
         ExternalNo, PostCode, GLAccountNo : Code[20];
@@ -720,6 +721,7 @@ codeunit 85237 "NPR NPLoyaltyDiscountTests"
 
     procedure Initialize()
     begin
+        _EcomSentrySubs.Start();
         if not Initialized then begin
             PrepareDataForJson();
             CreateSetupData();

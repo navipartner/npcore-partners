@@ -113,6 +113,20 @@
                         IncEcomSalesDocUtils.OpenFailedSalesOrders();
                     end;
                 }
+                field("Ecom Virt. Item Post Failures"; GetFieldValueFromBackgroundTaskResultSet(Format(Rec.FieldNo("Ecom Virt. Item Post Failures"))))
+                {
+                    Caption = 'Ecom Orders with Virtual Items Failed to Post';
+                    AutoFormatType = 11;
+                    AutoFormatExpression = '<Precision,0:0><Standard Format,0>';
+                    ToolTip = 'Specifies the number of converted ecommerce orders with virtual items whose sales order could not be posted. Open the list to see the posting error of each order.';
+                    ApplicationArea = NPRRetail;
+                    trigger OnDrillDown()
+                    var
+                        EcomPostingResult: Codeunit "NPR Ecom Posting Result";
+                    begin
+                        EcomPostingResult.OpenOrdersFailedToPost();
+                    end;
+                }
                 field("Entria Order Imports Pending"; GetFieldValueFromBackgroundTaskResultSet(Format(Rec.FieldNo("Entria Order Imports Pending"))))
                 {
                     Caption = 'Pending Entria Order Imports';

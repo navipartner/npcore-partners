@@ -7,7 +7,7 @@ codeunit 6248615 "NPR EcomSalesDocApiAgentV2"
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         CreateEcomOCNotif: Codeunit "NPR Create Ecom OC Notif";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         Request.SkipCacheIfNonStickyRequest(GetWriteTableIds());
         InsertSalesDocument(Request, EcomSalesHeader);
@@ -16,7 +16,7 @@ codeunit 6248615 "NPR EcomSalesDocApiAgentV2"
 
         // Bucket Id = 0 hides the entry from the bucket-filtered JQ until AssignBucketId stamps it.
         if not CreateEcomOCNotif.Run(EcomSalesHeader) then
-            Sentry.AddLastErrorIfProgrammingBug();
+            EcomSentry.LogOrderConfirmationFailure(EcomSalesHeader);
 
         // The document is deliberately left Pending: conversion and virtual-item processing are
         // the job queues' work. Nothing here may convert it, or the request would block on it.

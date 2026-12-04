@@ -16,8 +16,207 @@ codeunit 85389 "NPR Spfy Order Import Tests"
         _EditedOrderVoucherNoLbl: Label 'SPFYEDGC01', Locked = true;
         _EditedOrderGiftCardIdLbl: Label '9274659', Locked = true;
         _EditedOrderCardGatewayLbl: Label 'edited_order_card', Locked = true;
+        _FailCancellationCheck: Boolean;
+        _MissingMappingSku: Code[20];
+        _RejectedListRequests: Integer;
         _MessageCount: Integer;
         _LastMessageText: Text;
+
+    [Test]
+    [HandlerFunctions('RejectShopifyListRequest')]
+    procedure RepeatedImportFailureWarnsOnceWithoutResponseBody()
+    var
+        Store: Record "NPR Spfy Store";
+        Job: Codeunit "NPR Spfy Order Import JQ";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Stores: Dictionary of [Code[20], Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean]];
+        ExceptionsAfterFirstRequest: Integer;
+        RejectedRequestsAfterFirstRun: Integer;
+    begin
+        // [Scenario] Repeated HTTP failures produce one warning without the response body.
+        // [Given] Shopify rejects the return-order request with a private response body.
+        Store.Code := 'ZZ-SPFY-FETCH';
+        SetUpReturnImport(Store, Stores);
+        _RejectedListRequests := 0;
+        Capture.Start();
+
+        // [When] The import job makes the same failed request twice.
+        Job.Process(Stores);
+        RejectedRequestsAfterFirstRun := _RejectedListRequests;
+        ExceptionsAfterFirstRequest := Capture.ExceptionCount();
+        Job.Process(Stores);
+        Capture.Stop();
+
+        // [Then] The first rejection reports the failing procedure without the body. The repeat adds no exception.
+        _Assert.AreEqual(1, RejectedRequestsAfterFirstRun, 'The first import run must receive one rejection.');
+        _Assert.AreEqual(2, _RejectedListRequests, 'Both import attempts must reach the rejecting endpoint.');
+        _Assert.AreEqual(1, ExceptionsAfterFirstRequest, 'The first rejected request must emit one warning.');
+        _Assert.AreEqual(ExceptionsAfterFirstRequest, Capture.ExceptionCount(), 'The repeat must not emit another exception.');
+        _Assert.IsTrue(Capture.HasExceptionFrames('shopify.order.import order_import_failed', 'GetOrderListPage'), 'Keep the grouping frame and the failing request procedure.');
+        _Assert.IsFalse(Capture.Contains('PRIVATE-RESPONSE'), 'Exclude the response body.');
+    end;
+
+    [HttpClientHandler]
+    procedure RejectShopifyListRequest(Request: TestHttpRequestMessage; var Response: TestHttpResponseMessage): Boolean
+    begin
+        _RejectedListRequests += 1;
+        Response.HttpStatusCode := 401;
+        Response.Content.WriteFrom('PRIVATE-RESPONSE This is a programming bug');
+        exit(false);
+    end;
+
+    [Test]
+    [HandlerFunctions('ReturnShopifyGraphQLError')]
+    procedure GraphQLErrorMessageStaysOutOfSentry()
+    var
+        Store: Record "NPR Spfy Store";
+        Job: Codeunit "NPR Spfy Order Import JQ";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Stores: Dictionary of [Code[20], Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean]];
+    begin
+        // [Scenario] A GraphQL error message stays out of the import failure telemetry.
+        // [Given] Shopify returns HTTP 200 with a private diagnostic in the response.
+        Store.Code := 'ZZ-SPFY-GQL';
+        SetUpReturnImport(Store, Stores);
+        Capture.Start();
+
+        // [When] The import job reads the response.
+        Job.Process(Stores);
+        Capture.Stop();
+
+        // [Then] The capture includes the failed import, and no payload contains the private diagnostic.
+        _Assert.IsTrue(Capture.PayloadCount() > 0, 'The failed import must produce a payload to inspect for private text.');
+        _Assert.IsFalse(Capture.Contains('PRIVATE-GRAPHQL'), 'Keep the remote message out of Sentry.');
+    end;
+
+    [HttpClientHandler]
+    procedure ReturnShopifyGraphQLError(Request: TestHttpRequestMessage; var Response: TestHttpResponseMessage): Boolean
+    begin
+        Response.HttpStatusCode := 200;
+        Response.Content.WriteFrom('{"errors":[{"message":"PRIVATE-GRAPHQL This is a programming bug."}]}');
+        exit(false);
+    end;
+
+    local procedure SetUpReturnImport(var Store: Record "NPR Spfy Store"; var Stores: Dictionary of [Code[20], Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean]])
+    var
+        LibraryEntria: Codeunit "NPR Library - Entria";
+        Areas: Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean];
+    begin
+        LibraryEntria.SetHttpClientRequestsAllowed(true);
+        Store."Shopify Url" := 'https://test.myshopify.com';
+        Store."Shopify Access Token" := 'test';
+        Store.Insert();
+        Areas.Add("NPR SpfyEventLogDocType"::"Return Order", true);
+        Stores.Add(Store.Code, Areas);
+    end;
+
+    [Test]
+    procedure FailedProcessingRecordsRetryAndKeepsThrowSite()
+    var
+        Entry: Record "NPR Spfy Event Log Entry";
+        LibrarySpfy: Codeunit "NPR Library Spfy Import";
+        Processor: Codeunit "NPR Spfy Event Log DocProcessr";
+        Integration: Codeunit "NPR Spfy Integration Mgt.";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        Subscribers: Codeunit "NPR Spfy Order Import Tests";
+        RetryLimit: Integer;
+    begin
+        // [Scenario] A failed processing attempt at the retry limit is recorded in BC and grouped by its throw site.
+        // [Given] The order is at the retry limit and checking its cancellation status raises a native error.
+        LibrarySpfy.InitLogEntry(Entry, 'ZZ-SPFY-PROCESS', '935730001011');
+        RetryLimit := Integration.GetMaxDocRetryCount();
+        Entry."Process Retry Count" := RetryLimit;
+        Entry.Modify();
+        Commit();
+        Subscribers.BindForCancellationFailure();
+        Capture.Start();
+
+        // [When] The Shopify event processor attempts the order.
+        Processor.ProcessLogEntry(Entry);
+        UnbindSubscription(Subscribers);
+        Capture.Stop();
+
+        // [Then] BC records the failed attempt and Sentry retains the original throw site.
+        Entry.Get(Entry."Entry No.");
+        _Assert.AreEqual(Entry."Processing Status"::Error, Entry."Processing Status", 'The entry still fails.');
+        _Assert.AreEqual(RetryLimit + 1, Entry."Process Retry Count", 'The processor records the failed attempt.');
+        _Assert.IsTrue(Capture.HasExceptionFrames('shopify.order.process platform_bug', 'FailCancellationCheck'), 'Retain the native error frame.');
+        LibrarySpfy.CleanupCommittedLogEntries(Entry."Store Code", Entry."Shopify ID");
+    end;
+
+    internal procedure BindForCancellationFailure()
+    begin
+        _FailCancellationCheck := true;
+        BindSubscription(this);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Spfy Order Cancel Check", 'OnBeforeGetGraphQLClient', '', false, false)]
+    local procedure FailCancellationCheck()
+    var
+        Zero: Integer;
+    begin
+        if _FailCancellationCheck then
+            Zero := 1 div Zero;
+    end;
+
+    [Test]
+    procedure InvalidItemMappingKeepsSkuOutOfSentry()
+    var
+        Entry: Record "NPR Spfy Event Log Entry";
+        LibrarySpfy: Codeunit "NPR Library Spfy Import";
+        LibraryUtility: Codeunit "Library - Utility";
+        CancelStub: Codeunit "NPR Spfy Order Cancel Stub";
+        Subscribers: Codeunit "NPR Spfy Order Import Tests";
+        Processor: Codeunit "NPR Spfy Event Log DocProcessr";
+        Integration: Codeunit "NPR Spfy Integration Mgt.";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        ItemNo: Code[20];
+        ShopifyId: Text[30];
+    begin
+        // [Scenario] BC keeps the SKU for an invalid item mapping and Sentry groups the failure by its resolver.
+        // [Given] An extension maps an unknown SKU to a missing item on the final processing attempt.
+        ShopifyId := '935730001012';
+        LibrarySpfy.CleanupCommittedSimpleItemOrder(ShopifyId);
+        LibrarySpfy.SetupSimpleItemOrder(StoreCode, Sku, ItemNo);
+        Sku := LibraryUtility.GenerateGUID();
+        LibrarySpfy.InitLogEntry(Entry, StoreCode, ShopifyId);
+        LibrarySpfy.WriteOrderDataBlob(Entry, LibrarySpfy.BuildReplayableItemOrderJson(ShopifyId, Sku, 0));
+        Entry."Process Retry Count" := Integration.GetMaxDocRetryCount();
+        Entry.Modify();
+        Commit();
+        CancelStub.SetOrderOpen(ShopifyId);
+        BindSubscription(CancelStub);
+        Subscribers.BindForMissingItemMapping(Sku);
+        Capture.Start();
+
+        // [When] The Shopify processor imports the order line.
+        Processor.ProcessLogEntry(Entry);
+        UnbindSubscription(Subscribers);
+        UnbindSubscription(CancelStub);
+        Capture.Stop();
+
+        // [Then] The order keeps the diagnostic in BC and Sentry reports the resolver without the SKU.
+        Entry.Get(Entry."Entry No.");
+        _Assert.ExpectedMessage(Sku, Entry."Last Error Message");
+        _Assert.IsTrue(Capture.HasExceptionFrames('shopify.order.process platform_bug', 'ResolveUnknownItem'), 'Keep the resolver throw site.');
+        _Assert.IsFalse(Capture.Contains(Sku), 'The SKU must stay out of Sentry.');
+        LibrarySpfy.CleanupCommittedSimpleItemOrder(ShopifyId);
+    end;
+
+    internal procedure BindForMissingItemMapping(Sku: Code[20])
+    begin
+        _MissingMappingSku := Sku;
+        BindSubscription(this);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Spfy Integration Events", 'OnResolveUnknownItem', '', false, false)]
+    local procedure MapSkuToMissingItem(Sku: Text; var ItemVariant: Record "Item Variant")
+    begin
+        if (_MissingMappingSku <> '') and (Sku = _MissingMappingSku) then
+            ItemVariant."Item No." := _MissingMappingSku;
+    end;
 
     [Test]
     procedure EcomVoucher_BCDeliveryOff_KeepsShopifyDelivery()
@@ -3043,6 +3242,54 @@ codeunit 85389 "NPR Spfy Order Import Tests"
         UnbindSubscription(SpfyOrderImportTests);
         LibrarySpfyImport.CleanupCommittedPostedOrderIds(ShopifyId);
         LibrarySpfyImport.CleanupCommittedSimpleItemOrder(ShopifyId);
+    end;
+
+    [Test]
+    procedure ClosedPostingFailureEmitsOnlyPostingWarning()
+    var
+        Header: Record "NPR Ecom Sales Header";
+        ClosedEntry: Record "NPR Spfy Event Log Entry";
+        LibrarySpfy: Codeunit "NPR Library Spfy Import";
+        Processor: Codeunit "NPR Spfy Event Log DocProcessr";
+        Integration: Codeunit "NPR Spfy Integration Mgt.";
+        PostingSubs: Codeunit "NPR Ecom Posting Test Subs";
+        Subscribers: Codeunit "NPR Spfy Order Import Tests";
+        Capture: Codeunit "NPR Library - Sentry Capture";
+        ShopifyId: Text[30];
+        StoreCode: Code[20];
+        Sku: Code[20];
+        OrderJson: JsonToken;
+    begin
+        // [Scenario] A Shopify posting retry reports the posting error once.
+        // [Given] A closed order reaches its final retry and posting raises an error that resembles an HTTP failure.
+        ShopifyId := '935730000002';
+        PrepareStoreThatDeletesAfterFinalPost(ShopifyId, StoreCode, Sku);
+        BindSubscription(Subscribers);
+        OrderJson := LibrarySpfy.BuildReplayableTwoLineOrderJson(ShopifyId, '501', Sku, '502', Sku, false);
+        ImportOpenOrder(StoreCode, ShopifyId, OrderJson, Header);
+        OrderJson := LibrarySpfy.BuildReplayableTwoLineOrderJson(ShopifyId, '501', Sku, '502', Sku, true);
+        InsertOrderEntryWithData(ClosedEntry, StoreCode, ShopifyId, "NPR SpfyAPIDocumentStatus"::Closed, CurrentDateTime(), OrderJson);
+        ClosedEntry."Closed Date-Time" := CreateDateTime(WorkDate(), 120000T);
+        ClosedEntry."Process Retry Count" := Integration.GetMaxDocRetryCount();
+        ClosedEntry.Modify();
+        Commit();
+        PostingSubs.FailBeforePost(Header.SystemId, '503: Reject\PRIVATE-POST');
+        BindSubscription(PostingSubs);
+        Capture.Start();
+
+        // [When] Shopify processes the closed order.
+        Processor.ProcessLogEntry(ClosedEntry);
+        UnbindSubscription(PostingSubs);
+        UnbindSubscription(Subscribers);
+        Capture.Stop();
+
+        // [Then] Only the posting stage reports the failure and the original diagnostic stays in BC.
+        ClosedEntry.Get(ClosedEntry."Entry No.");
+        _Assert.ExpectedMessage('503: Reject\PRIVATE-POST', ClosedEntry."Last Error Message");
+        _Assert.AreEqual(1, Capture.ExceptionCount(), 'The Shopify retry must not report the posting failure twice.');
+        _Assert.IsTrue(Capture.HasExceptionFrames('salesdoc.post sales_post_failed', 'CountAndFailBeforePost'), 'Keep the original posting throw site.');
+        _Assert.IsFalse(Capture.Contains('PRIVATE-POST'), 'Exclude the stored posting error.');
+        LibrarySpfy.CleanupCommittedSimpleItemOrder(ShopifyId);
     end;
 
     /// <summary>Removes what an earlier run of the same test committed, then sets up the simple item order store

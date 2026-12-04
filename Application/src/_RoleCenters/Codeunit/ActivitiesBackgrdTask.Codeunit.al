@@ -22,7 +22,7 @@
         RetailSalesCue.CalcFields("Import Pending", "Task List", "Daily Sales Orders", "Sales Orders", "Shipped Sales Orders", "Sales Return Orders",
                                     "Pending Inc. Documents", "Processed Error Tasks", "Failed Webshop Payments", "Sales Quotes", "Magento Orders",
                                     "Daily Sales Invoices", "Tasks Unprocessed", "Posted Sales Invoices", "Failed imports", "Purchase Order List", "Failed Ecom Sales Orders", "Daily Ecom Sales Orders",
-                                    "Entria Order Imports Pending", "Entria Order Imports Error", "Entria Order Imports Skipped");
+                                    "Entria Order Imports Pending", "Entria Order Imports Error", "Entria Order Imports Skipped", "Ecom Virt. Item Post Failures");
 #else
         RetailSalesCue.CalcFields("Import Pending", "Task List", "Daily Sales Orders", "Sales Orders", "Shipped Sales Orders", "Sales Return Orders",
                                     "Pending Inc. Documents", "Processed Error Tasks", "Failed Webshop Payments", "Sales Quotes", "Magento Orders",
@@ -50,6 +50,7 @@
         Result.Add(Format(RetailSalesCue.FieldNo("Entria Order Imports Pending")), Format(RetailSalesCue."Entria Order Imports Pending", 0, 9));
         Result.Add(Format(RetailSalesCue.FieldNo("Entria Order Imports Error")), Format(RetailSalesCue."Entria Order Imports Error", 0, 9));
         Result.Add(Format(RetailSalesCue.FieldNo("Entria Order Imports Skipped")), Format(RetailSalesCue."Entria Order Imports Skipped", 0, 9));
+        Result.Add(Format(RetailSalesCue.FieldNo("Ecom Virt. Item Post Failures")), Format(RetailSalesCue."Ecom Virt. Item Post Failures", 0, 9));
 #endif
         if AsyncFeature.IsFeatureEnabled() then
             Result.Add('RecentCaptureFailedWebhooks', Format(AdyenManagement.GetRecentCaptureFailureCount(), 0, 9));

@@ -1038,6 +1038,9 @@
 #if not BC17 and not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         EcomLineCaptureProc: Codeunit "NPR EcomLineCaptureProcess";
 #endif
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ErrorCode: Text;
+        ErrorCallStack: Text;
         ErrorText: Text;
     begin
         if PaymentLine."Date Captured" <> 0D then
@@ -1083,8 +1086,11 @@
                 MagentPmtMgt.SetProcessingOptions(_PaymentEventType::Capture);
                 if (not MagentPmtMgt.Run(PaymentLine)) then begin
                     ErrorText := GetLastErrorText();
+                    ErrorCode := GetLastErrorCode();
+                    ErrorCallStack := GetLastErrorCallStack();
                     if ErrorText <> '' then
                         Message(Text000, CopyStr(ErrorText, 1, 900));
+                    EcomSentry.LogPaymentCaptureFailed(PaymentLine, ErrorCode, ErrorCallStack);
                 end;
             end;
         end;
@@ -1211,6 +1217,9 @@
     var
         PaymentGateway: Record "NPR Magento Payment Gateway";
         MagentPmtMgt: Codeunit "NPR Magento Pmt. Mgt.";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ErrorCode: Text;
+        ErrorCallStack: Text;
         ErrorText: Text;
     begin
         if PaymentLine."Date Refunded" <> 0D then
@@ -1237,8 +1246,11 @@
         MagentPmtMgt.SetProcessingOptions(_PaymentEventType::Refund);
         if (not MagentPmtMgt.Run(PaymentLine)) then begin
             ErrorText := GetLastErrorText();
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
             if ErrorText <> '' then
                 Message(Text005, CopyStr(ErrorText, 1, 900));
+            EcomSentry.LogPaymentRefundFailed(PaymentLine, ErrorCode, ErrorCallStack);
         end;
     end;
 
@@ -1266,6 +1278,9 @@
     var
         PaymentGateway: Record "NPR Magento Payment Gateway";
         MagentoPmtMgt: Codeunit "NPR Magento Pmt. Mgt.";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ErrorCode: Text;
+        ErrorCallStack: Text;
         ErrorText: Text;
     begin
         if PaymentLine."Payment Gateway Code" = '' then
@@ -1288,8 +1303,11 @@
         MagentoPmtMgt.SetProcessingOptions(_PaymentEventType::Cancel);
         if (not MagentoPmtMgt.Run(PaymentLine)) then begin
             ErrorText := GetLastErrorText();
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
             if (ErrorText <> '') then
                 Message(Text000, CopyStr(ErrorText, 1, 900));
+            EcomSentry.LogPaymentCancelFailed(PaymentLine, ErrorCode, ErrorCallStack);
         end;
     end;
     #endregion

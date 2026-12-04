@@ -8,37 +8,36 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
         _UpdateRetryCount: Boolean;
         _Success: Boolean;
         _ShowError: Boolean;
+        _MaxRetryCount: Integer;
+        _PrevDocStatusWasError: Boolean;
 
     trigger OnRun()
     var
         EcomCreateCouponTryProcess: Codeunit "NPR EcomCreateCouponTryProcess";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Coupon Process', 'bc.e-com.coupon.process');
-            EcomSalesHeader.SetLoadFields("External No.");
-            if EcomSalesHeader.Get(Rec."Document Entry No.") then
-                Sentry.AddTransactionTag('e-com.externalNo', EcomSalesHeader."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.coupon.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.CouponProcessStage(), Rec, EcomSalesHeader, SentrySpan);
 
         Clear(EcomCreateCouponTryProcess);
         _Success := EcomCreateCouponTryProcess.Run(Rec);
-
-        if not _Success then
-            Sentry.AddLastErrorIfProgrammingBug();
+        if not _Success then begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+            EcomSentry.ReportStageBug(EcomSentry.CouponProcessStage(), EcomSalesHeader);
+        end;
 
         HandleResponse(_Success, Rec, _UpdateRetryCount);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        if EcomSentry.JustGaveUp(_Success, _ShowError, _PrevDocStatusWasError, Rec."Virtual Item Process Status" = Rec."Virtual Item Process Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.CouponProcessStage(), Rec, Rec."Virtual Item Proc Retry Count", _MaxRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if (not _Success) and _ShowError then
             Error(GetLastErrorText);
@@ -52,6 +51,8 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
     begin
         if not IncEcomSalesDocSetup.Get() then
             IncEcomSalesDocSetup.Init();
+        _MaxRetryCount := IncEcomSalesDocSetup."Max Virtual Item Retry Count";
+        _PrevDocStatusWasError := true;
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId());
 
@@ -78,6 +79,8 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
             EcomSalesLine."Virtual Item Process Status" := EcomSalesLine."Virtual Item Process Status"::Error;
             EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
             if EcomSalesHeader.Get(EcomSalesLine."Document Entry No.") then begin
+                // Read under the lock, so an Error another session committed does not warn again.
+                _PrevDocStatusWasError := EcomSalesHeader."Coupon Processing Status" = EcomSalesHeader."Coupon Processing Status"::Error;
                 if EcomSalesHeader."Coupon Processing Status" <> EcomSalesHeader."Coupon Processing Status"::Error then begin
                     EcomSalesHeader."Coupon Processing Status" := EcomSalesHeader."Coupon Processing Status"::Error;
                     Modi := true;

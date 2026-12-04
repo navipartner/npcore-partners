@@ -42,8 +42,11 @@ codeunit 6151116 "NPR EcomDigitalNotifJQ"
         DigitalOrderNotifMgt: Codeunit "NPR Digital Order Notif. Mgt.";
         JQParamStrMgt: Codeunit "NPR Job Queue Param. Str. Mgt.";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         DigitalAssetsEnabled, OrderConfirmationEnabled : Boolean;
         BucketFilter: Text;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
         if not DigitalOrderNotifMgt.ValidateAnyEcomNotifEnabled(DigitalNotifSetup) then
             exit;
@@ -77,9 +80,23 @@ codeunit 6151116 "NPR EcomDigitalNotifJQ"
         repeat
             if EcomJobManagement.ApplicationChanged() then
                 exit;
-            DigitalNotificationSend.SendNotification(DigitalNotifEntry);
+            if not DigitalNotificationSend.SendNotification(DigitalNotifEntry) then begin
+                ErrorCode := GetLastErrorCode();
+                ErrorCallStack := GetLastErrorCallStack();
+                if IsSendBudgetExhausted(DigitalNotifEntry, DigitalNotifSetup."Max Attempts") then
+                    EcomSentry.LogNotificationSendExhausted(DigitalNotifEntry, DigitalNotifSetup."Max Attempts", ErrorCode, ErrorCallStack);
+            end;
             Commit();
         until DigitalNotifEntry.Next() = 0;
+    end;
+
+    local procedure IsSendBudgetExhausted(DigitalNotifEntry: Record "NPR Digital Notification Entry"; MaxAttempts: Integer): Boolean
+    begin
+        if DigitalNotifEntry.Sent then
+            exit(false);
+        if MaxAttempts <= 0 then
+            exit(false);
+        exit(DigitalNotifEntry."Attempt Count" >= MaxAttempts);
     end;
 
     internal procedure GetJQDescription(): Text

@@ -7,32 +7,36 @@ codeunit 6248610 "NPR EcomSalesDocProcess"
     trigger OnRun()
     var
         EcomSalesDocTryProcess: Codeunit "NPR EcomSalesDocTryProcess";
-        Sentry: Codeunit "NPR Sentry";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
+        PrevStatusWasError: Boolean;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
     begin
         ClearLastError();
         Commit();
-        OwnsTransaction := not Sentry.HasActiveTransaction();
-        if OwnsTransaction then begin
-            Sentry.InitScopeAndTransaction('E-com Sales Document Process', 'bc.e-com.salesdoc.process');
-            Sentry.AddTransactionTag('e-com.externalNo', Rec."External No.");
-        end;
-        Sentry.StartSpan(SentrySpan, 'bc.e-com.salesdoc.process');
+        OwnsTransaction := EcomSentry.BeginStage(EcomSentry.OrderProcessStage(), Rec, SentrySpan);
 
         Clear(EcomSalesDocTryProcess);
         _Success := EcomSalesDocTryProcess.Run(Rec);
+        if not _Success then begin
+            ErrorCode := GetLastErrorCode();
+            ErrorCallStack := GetLastErrorCallStack();
+        end;
         Rec.ReadIsolation := Rec.ReadIsolation::UpdLock;
         Rec.Get(Rec.RecordId);
+        // Read under the lock, so an Error another session committed does not warn again.
+        PrevStatusWasError := Rec."Creation Status" = Rec."Creation Status"::Error;
 
         if not _Success then
-            Sentry.AddLastErrorIfProgrammingBug();
+            EcomSentry.ReportStageBug(EcomSentry.OrderProcessStage(), Rec);
 
         HandleResponse(_Success, Rec, _UpdateRetryCount);
         Commit();
-        SentrySpan.Finish();
-        if OwnsTransaction then
-            Sentry.FinalizeScope();
+        if EcomSentry.JustGaveUp(_Success, _ShowError, PrevStatusWasError, Rec."Creation Status" = Rec."Creation Status"::Error) then
+            EcomSentry.LogGaveUp(EcomSentry.OrderProcessStage(), Rec, Rec."Process Retry Count", _MaxRetryCount, ErrorCode, ErrorCallStack);
+        EcomSentry.EndStage(OwnsTransaction, SentrySpan);
         if (not _Success) and _ShowError then
             Error(GetLastErrorText);
     end;
@@ -46,6 +50,7 @@ codeunit 6248610 "NPR EcomSalesDocProcess"
     begin
         if not IncEcomSalesDocSetup.Get() then
             IncEcomSalesDocSetup.Init();
+        _MaxRetryCount := IncEcomSalesDocSetup."Max Doc Process Retry Count";
 
         if UpdateRetryCount then
             EcomSalesHeader."Process Retry Count" += 1;
@@ -233,5 +238,6 @@ codeunit 6248610 "NPR EcomSalesDocProcess"
         _UpdateRetryCount: Boolean;
         _Success: Boolean;
         _ShowError: Boolean;
+        _MaxRetryCount: Integer;
 }
 #endif

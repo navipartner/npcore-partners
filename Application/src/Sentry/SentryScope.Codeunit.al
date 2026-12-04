@@ -443,9 +443,17 @@ codeunit 6150994 "NPR Sentry Scope"
 
     internal procedure AddError(ErrorText: Text; ErrorCallstack: Text)
     var
+        NoTags: Dictionary of [Text, Text];
+    begin
+        AddError(ErrorText, ErrorCallstack, NoTags);
+    end;
+
+    internal procedure AddError(ErrorText: Text; ErrorCallstack: Text; Tags: Dictionary of [Text, Text])
+    var
         SentryError: Codeunit "NPR Sentry Error";
     begin
         SentryError.Create(_activeSpanId, ErrorText, ErrorCallstack, _transaction.GetTraceId(), _transaction.GetRelease());
+        SentryError.SetTags(Tags);
         _errors.Add(SentryError);
         SetActiveSpanStatus("NPR Sentry Span Status"::InternalError);
     end;
@@ -502,11 +510,18 @@ codeunit 6150994 "NPR Sentry Scope"
 
     internal procedure AddLastErrorInEnglish()
     var
+        NoTags: Dictionary of [Text, Text];
+    begin
+        AddLastErrorInEnglish(NoTags);
+    end;
+
+    internal procedure AddLastErrorInEnglish(Tags: Dictionary of [Text, Text])
+    var
         ErrorCallstack: Text;
         ErrorText: Text;
     begin
         GetLastErrorInEnglish(ErrorText, ErrorCallstack);
-        AddError(ErrorText, ErrorCallstack)
+        AddError(ErrorText, ErrorCallstack, Tags)
     end;
 
     internal procedure GetLastErrorInEnglish(var ErrorText: Text; var ErrorCallStack: Text)

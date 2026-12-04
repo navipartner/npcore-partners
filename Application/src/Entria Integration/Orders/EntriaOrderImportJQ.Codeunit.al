@@ -129,13 +129,19 @@ codeunit 6248580 "NPR Entria Order Import JQ"
     end;
 
     local procedure HandleDownloadFailure(StoreCode: Code[20]; Cursor: Text; InvalidCursor: Boolean): Boolean
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ErrorCallStack: Text;
     begin
         if InvalidCursor then begin
+            ErrorCallStack := GetLastErrorCallStack();
             ResetCursor(StoreCode, Cursor);
+            if ShouldEmitCursorResetEvent(StoreCode) then
+                EcomSentry.LogEntriaCursorReset(StoreCode, ErrorCallStack);
             exit(true);
         end;
 
-        EmitError(StoreCode, '');
+        EmitListFetchError(StoreCode);
         exit(false);
     end;
 
@@ -209,7 +215,6 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         end;
 
         Commit();
-        EmitCursorResetEvent(StoreCode);
     end;
 
     internal procedure GetSyncStateMarker(StoreCode: Code[20]): DateTime
@@ -393,7 +398,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
             TextValues.Add(Value);
     end;
 
-    local procedure GetExistingEcomDocsForBatch(DocumentNos: Dictionary of [Code[20], Boolean]; var ExistingDocs: Dictionary of [Code[20], Boolean]; EntriaStoreCode: Code[20])
+    local procedure GetExistingEcomDocsForBatch(DocumentNos: Dictionary of [Code[20], Boolean]; var ExistingDocs: Dictionary of [Code[20], Text]; EntriaStoreCode: Code[20])
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         Values: List of [Text];
@@ -410,11 +415,11 @@ codeunit 6248580 "NPR Entria Order Import JQ"
             EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::Order);
             EcomSalesHeader.SetRange("Ecommerce Store Code", EntriaStoreCode);
             EcomSalesHeader.SetFilter("External No.", FilterTxt);
-            EcomSalesHeader.SetLoadFields("External No.");
+            EcomSalesHeader.SetLoadFields("External No.", "External Document Id");
             if EcomSalesHeader.FindSet() then
                 repeat
                     if not ExistingDocs.ContainsKey(EcomSalesHeader."External No.") then
-                        ExistingDocs.Add(EcomSalesHeader."External No.", true);
+                        ExistingDocs.Add(EcomSalesHeader."External No.", EcomSalesHeader."External Document Id");
                 until EcomSalesHeader.Next() = 0;
         end;
     end;
@@ -448,7 +453,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
     var
         OrderIds: Dictionary of [Text, Boolean];
         DocumentNos: Dictionary of [Code[20], Boolean];
-        ExistingDocs: Dictionary of [Code[20], Boolean];
+        ExistingDocs: Dictionary of [Code[20], Text];
         FailedOrderIds: Dictionary of [Text, Boolean];
         BcStatusUpdatedAts: Dictionary of [Text, DateTime];
         OrderTkn: JsonToken;
@@ -500,7 +505,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         end;
     end;
 
-    local procedure ProcessListOrder(OrderTkn: JsonToken; ExistingDocs: Dictionary of [Code[20], Boolean]; FailedOrderIds: Dictionary of [Text, Boolean]; BcStatusUpdatedAts: Dictionary of [Text, DateTime]; EntriaStore: Record "NPR Entria Store")
+    local procedure ProcessListOrder(OrderTkn: JsonToken; ExistingDocs: Dictionary of [Code[20], Text]; FailedOrderIds: Dictionary of [Text, Boolean]; BcStatusUpdatedAts: Dictionary of [Text, DateTime]; EntriaStore: Record "NPR Entria Store")
     var
         DocumentNo: Code[20];
         OrderId: Text[100];
@@ -529,8 +534,10 @@ codeunit 6248580 "NPR Entria Order Import JQ"
             exit;
         end;
 
-        if ExistingDocs.ContainsKey(DocumentNo) then
+        if ExistingDocs.ContainsKey(DocumentNo) then begin
+            WarnIfDuplicateDisplayId(EntriaStore.Code, DocumentNo, OrderId, ExistingDocs.Get(DocumentNo));
             exit;
+        end;
 
         ProcessOrder(EntriaStore, OrderTkn, DocumentNo, OrderId, OrderUpdatedAt, DisplayNo);
         Commit();
@@ -561,6 +568,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         EntriaOrderProcessor.SetParams(OrderTkn, EntriaStore, DocumentNo);
         Commit();
         if EntriaOrderProcessor.Run(EcomSalesHeader) then begin
+            WarnIfDuplicateDisplayId(EntriaStore.Code, DocumentNo, MedusaOrderId, EcomSalesHeader."External Document Id");
             if EcomSalesHeader."Bucket Id" = 0 then
                 EcomSalesDocApiAgent.AssignBucketId(EcomSalesHeader);
             DeleteOrderFailure(EntriaStore.Code, MedusaOrderId);
@@ -637,6 +645,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
     end;
     #endregion
 
+    #region Sentry reporting
     local procedure ShouldEmitSentryError(StoreCode: Code[20]): Boolean
     begin
         exit(ShouldEmitSentryError(StoreCode, CurrentDateTime()));
@@ -650,27 +659,80 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         exit(ShouldEmitForKey(StrSubstNo('%1|<list-fetch>', StoreCode), NowDT));
     end;
 
-    local procedure EmitSentryError(StoreCode: Code[20]; OrderRef: Text)
+    local procedure ReadLastError(var ErrorCode: Text; var ErrorCallStack: Text; var IsBug: Boolean; var HttpStatus: Text)
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        LastErrorText: Text;
+    begin
+        LastErrorText := GetLastErrorText();
+        if TryReadLastError(ErrorCode, ErrorCallStack, IsBug, HttpStatus) then;
+        EcomSentry.RestoreLastError(LastErrorText);
+    end;
+
+    [TryFunction]
+    [CommitBehavior(CommitBehavior::Error)]
+    local procedure TryReadLastError(var ErrorCode: Text; var ErrorCallStack: Text; var IsBug: Boolean; var HttpStatus: Text)
+    var
+        SentryErrorHandling: Codeunit "NPR Sentry Error Handling";
+    begin
+        ErrorCode := GetLastErrorCode();
+        ErrorCallStack := GetLastErrorCallStack();
+        HttpStatus := GetHttpStatusFromError(GetLastErrorText());
+        IsBug := SentryErrorHandling.IsLastErrorAProgrammingBug();
+    end;
+
+    // Our own Error() calls and HTTP failures stay warnings even when the bug classifier matches: their text can hold payload values.
+    // A failed Send (timeout, DNS, refused) is an outage, not a bug, even when the classifier matches its text: excluded by its HttpRequest:* code.
+    local procedure IsPlatformBug(IsBug: Boolean; ErrorCode: Text; HttpStatus: Text): Boolean
+    begin
+        exit(IsBug and (ErrorCode <> 'Dialog') and (HttpStatus = '') and not ErrorCode.StartsWith('HttpRequest:'));
+    end;
+
+    local procedure GetHttpStatusFromError(ErrorText: Text): Text
+    var
+        StatusText: Text;
+        Status: Integer;
+    begin
+        if StrPos(ErrorText, ':') <> 4 then
+            exit('');
+        StatusText := CopyStr(ErrorText, 1, 3);
+        if not Evaluate(Status, StatusText) then
+            exit('');
+        if (Status < 100) or (Status > 599) then
+            exit('');
+        exit(StatusText);
+    end;
+
+    local procedure EmitListFetchError(StoreCode: Code[20])
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        LastErrorText: Text;
+    begin
+        LastErrorText := GetLastErrorText();
+        if TryEmitListFetchError(StoreCode) then;
+        EcomSentry.RestoreLastError(LastErrorText);
+    end;
+
+    [TryFunction]
+    [CommitBehavior(CommitBehavior::Error)]
+    local procedure TryEmitListFetchError(StoreCode: Code[20])
     var
         Sentry: Codeunit "NPR Sentry";
-        TransactionName: Text;
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ErrorCode: Text;
+        ErrorCallStack: Text;
+        ErrorText: Text;
+        EnglishCallStack: Text;
+        HttpStatus: Text;
+        IsBug: Boolean;
     begin
-        if OrderRef <> '' then
-            TransactionName := StrSubstNo('Entria Order import failed: %1', OrderRef)
-        else
-            TransactionName := StrSubstNo('Entria Order list fetch failed: %1', StoreCode);
-
-        Sentry.InitScopeAndTransaction(TransactionName, 'bc.entria.order.import.error');
-        Sentry.AddTransactionTag('entria.store_code', StoreCode);
-        Sentry.AddLastErrorInEnglish();
-        Sentry.FinalizeScope();
-    end;
-
-    local procedure EmitError(StoreCode: Code[20]; DocumentNo: Code[20])
-    begin
+        // First, while the failure is still the last error. The text is sent only for a failed Send.
+        Sentry.GetLastErrorInEnglish(ErrorText, EnglishCallStack);
+        ReadLastError(ErrorCode, ErrorCallStack, IsBug, HttpStatus);
         if ShouldEmitSentryError(StoreCode) then
-            EmitSentryError(StoreCode, DocumentNo);
+            EcomSentry.LogEntriaListFetchFailed(StoreCode, ErrorCode, ErrorCallStack, HttpStatus, ErrorText, IsPlatformBug(IsBug, ErrorCode, HttpStatus));
     end;
+    #endregion
 
     local procedure ShouldEmitCursorResetEvent(StoreCode: Code[20]): Boolean
     begin
@@ -705,37 +767,61 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         exit(true);
     end;
 
-    local procedure EmitCursorResetEvent(StoreCode: Code[20])
-    var
-        Sentry: Codeunit "NPR Sentry";
-        CursorResetTxt: Label 'Entria order cursor reset: %1', Comment = '%1 - store code', Locked = true;
-    begin
-        if not ShouldEmitCursorResetEvent(StoreCode) then
-            exit;
-
-        Sentry.InitScopeAndTransaction(StrSubstNo(CursorResetTxt, StoreCode), 'bc.entria.order.import.error');
-        Sentry.AddTransactionTag('entria.store_code', StoreCode);
-        Sentry.AddLastErrorInEnglish();
-        Sentry.FinalizeScope();
-    end;
-
     local procedure InitGlobals()
     begin
         Clear(_SessionMaxBcStatusUpdatedAt);
         Clear(_LastErrorEmitAt);
+        Clear(_ReArmCounts);
     end;
 
     #region order failure registry
     local procedure LogOrderFailure(EntriaStore: Record "NPR Entria Store"; DocumentNo: Code[20]; MedusaOrderId: Text[100]; OrderUpdatedAt: DateTime; ErrorText: Text; DisplayNo: Integer)
     var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         NewRetryCount: Integer;
+        ErrorCode: Text;
+        ErrorCallStack: Text;
+        HttpStatus: Text;
+        IsBug: Boolean;
     begin
+        // First, while the failure is still the last error.
+        ReadLastError(ErrorCode, ErrorCallStack, IsBug, HttpStatus);
         NewRetryCount := UpsertOrderFailure(EntriaStore.Code, DocumentNo, MedusaOrderId, OrderUpdatedAt, ErrorText, DisplayNo, CurrentDateTime());
         if ShouldEmitSentryErrorForOrder(NewRetryCount) then
-            if DocumentNo <> '' then
-                EmitSentryError(EntriaStore.Code, DocumentNo)
-            else
-                EmitSentryError(EntriaStore.Code, MedusaOrderId);
+            EcomSentry.LogEntriaOrderImportFailed(EntriaStore.Code, DocumentNo, MedusaOrderId, ErrorCode, ErrorCallStack, HttpStatus, IsPlatformBug(IsBug, ErrorCode, HttpStatus));
+    end;
+
+    local procedure WarnAfterReArm(EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure"; RetryCountBeforeReArm: Integer)
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ReArms: Integer;
+    begin
+        ReArms := CountReArm(EntriaOrderImpFailure."Store Code", EntriaOrderImpFailure."Order Id");
+        if ReArms >= MaxRetries() then
+            EcomSentry.LogEntriaOrderKeepsFailing(EntriaOrderImpFailure."Store Code", EntriaOrderImpFailure."Document No.", EntriaOrderImpFailure."Order Id", RetryCountBeforeReArm, ReArms, EntriaOrderImpFailure.SystemCreatedAt);
+    end;
+
+    local procedure CountReArm(StoreCode: Code[20]; OrderId: Text[100]) ReArms: Integer
+    var
+        DKey: Text;
+    begin
+        DKey := StrSubstNo('%1|%2', StoreCode, OrderId);
+        if _ReArmCounts.Get(DKey, ReArms) then;
+        ReArms += 1;
+        _ReArmCounts.Set(DKey, ReArms);
+    end;
+
+    local procedure WarnIfDuplicateDisplayId(StoreCode: Code[20]; DocumentNo: Code[20]; MedusaOrderId: Text; ExistingOrderId: Text)
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+    begin
+        if IsDuplicateDisplayId(ExistingOrderId, MedusaOrderId) then
+            EcomSentry.LogEntriaDuplicateDisplayId(StoreCode, DocumentNo, MedusaOrderId, ExistingOrderId);
+    end;
+
+    local procedure IsDuplicateDisplayId(ExistingOrderId: Text; MedusaOrderId: Text): Boolean
+    begin
+        exit((ExistingOrderId <> '') and (ExistingOrderId <> MedusaOrderId));
     end;
 
     internal procedure UpsertOrderFailure(StoreCode: Code[20]; DocumentNo: Code[20]; MedusaOrderId: Text[100]; OrderUpdatedAt: DateTime; ErrorText: Text; DisplayNo: Integer; NowDT: DateTime) RetryCount: Integer
@@ -949,6 +1035,7 @@ codeunit 6248580 "NPR Entria Order Import JQ"
     internal procedure ReArmOnFresherPayload(StoreCode: Code[20]; OrderId: Text[100]; OrderUpdatedAt: DateTime)
     var
         EntriaOrderImpFailure: Record "NPR Entria Order Imp. Failure";
+        RetryCountBeforeReArm: Integer;
     begin
         EntriaOrderImpFailure.ReadIsolation := IsolationLevel::UpdLock;
         if not EntriaOrderImpFailure.Get(StoreCode, OrderId) then
@@ -956,9 +1043,12 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         if EntriaOrderImpFailure.Status <> EntriaOrderImpFailure.Status::Pending then
             exit;
 
+        RetryCountBeforeReArm := EntriaOrderImpFailure."Retry Count";
         EntriaOrderImpFailure."Retry Count" := 0;
         EntriaOrderImpFailure."Order Updated At" := OrderUpdatedAt;
         EntriaOrderImpFailure.Modify();
+
+        WarnAfterReArm(EntriaOrderImpFailure, RetryCountBeforeReArm);
     end;
 
     /// <summary>
@@ -1125,5 +1215,6 @@ codeunit 6248580 "NPR Entria Order Import JQ"
         _JsonHelper: Codeunit "NPR Json Helper";
         _SessionMaxBcStatusUpdatedAt: Dictionary of [Code[20], DateTime];
         _LastErrorEmitAt: Dictionary of [Text, DateTime];
+        _ReArmCounts: Dictionary of [Text, Integer];
 }
 #endif

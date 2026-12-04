@@ -8,6 +8,7 @@ codeunit 85594 "NPR Ecom Doc V1 Tests"
         _Assert: Codeunit "Assert";
         _LibAPI: Codeunit "NPR Library - NPRetail API";
         _LibEcom: Codeunit "NPR Library Ecommerce";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         _FullNoteLinkIds: List of [Integer];
         _EcomApiPermissionSetLbl: Label 'NPR API Ecom', Locked = true;
         _ApiVersionHeaderLbl: Label 'x-api-version', Locked = true;
@@ -1152,6 +1153,7 @@ codeunit 85594 "NPR Ecom Doc V1 Tests"
         IncEcomSalesDocSetup."Customer Update Mode" := IncEcomSalesDocSetup."Customer Update Mode"::None;
         IncEcomSalesDocSetup."Max Doc Process Retry Count" := MaxRetryCount;
         IncEcomSalesDocSetup.Modify();
+        _EcomSentrySubs.Start();
     end;
 
     local procedure GrantApiPermission()

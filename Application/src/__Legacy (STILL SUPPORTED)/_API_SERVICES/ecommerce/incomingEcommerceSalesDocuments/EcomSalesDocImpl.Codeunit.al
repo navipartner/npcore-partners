@@ -807,7 +807,12 @@ codeunit 6248616 "NPR Ecom Sales Doc Impl"
         exit(WorkDate());
     end;
 
-    local procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header")
+    internal procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header")
+    begin
+        UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader, false);
+    end;
+
+    internal procedure UpdateSaleDocumentPostingStatusFromSalesHeader(SalesHeader: Record "Sales Header"; CommittedLinesOnly: Boolean)
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         SaleLine: Record "Sales Line";
@@ -820,6 +825,8 @@ codeunit 6248616 "NPR Ecom Sales Doc Impl"
             exit;
 
         SaleLine.Reset();
+        if CommittedLinesOnly then
+            SaleLine.ReadIsolation := IsolationLevel::ReadCommitted;
         SaleLine.SetRange("Document Type", SalesHeader."Document Type");
         SaleLine.SetRange("Document No.", SalesHeader."No.");
         if SaleLine.IsEmpty then begin
@@ -1013,6 +1020,7 @@ codeunit 6248616 "NPR Ecom Sales Doc Impl"
             exit;
 
         EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Canceled;
+        EcomSalesHeader."Last Posting Error Message" := '';
         EcomSalesHeader.Modify(true);
 
         // Call appropriate webhook based on document type

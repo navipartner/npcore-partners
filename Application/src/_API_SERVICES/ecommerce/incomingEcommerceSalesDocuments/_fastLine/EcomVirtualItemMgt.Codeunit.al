@@ -96,11 +96,14 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     local procedure CreateVoucher(var EcomSalesLine: Record "NPR Ecom Sales Line"; ShowError: Boolean; UpdateRetryCount: Boolean) Success: Boolean
     var
         EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         Clear(EcomCreateVchrProcess);
         EcomCreateVchrProcess.SetShowError(ShowError);
         EcomCreateVchrProcess.SetUpdateRetryCount(UpdateRetryCount);
         Success := EcomCreateVchrProcess.Run(EcomSalesLine);
+        if not Success and not ShowError then
+            EcomSentry.LogRunFailure(EcomSentry.VoucherProcessStage(), EcomSalesLine);
     end;
 
     internal procedure CreateMemberships(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
@@ -137,11 +140,14 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     local procedure HandleMembership(var EcomSalesLine: Record "NPR Ecom Sales Line"; ShowError: Boolean; UpdateRetryCount: Boolean) Success: Boolean
     var
         EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         Clear(EcomCreateMMShipProcess);
         EcomCreateMMShipProcess.SetShowError(ShowError);
         EcomCreateMMShipProcess.SetUpdateRetryCount(UpdateRetryCount);
         Success := EcomCreateMMShipProcess.Run(EcomSalesLine);
+        if not Success and not ShowError then
+            EcomSentry.LogRunFailure(EcomSentry.MembershipProcessStage(), EcomSalesLine);
     end;
 
     internal procedure CreateCoupons(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
@@ -174,11 +180,14 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     local procedure CreateCoupons(var EcomSalesLine: Record "NPR Ecom Sales Line"; ShowError: Boolean; UpdateRetryCount: Boolean) Success: Boolean
     var
         EcomCreateCouponProcess: Codeunit "NPR EcomCreateCouponProcess";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
     begin
         Clear(EcomCreateCouponProcess);
         EcomCreateCouponProcess.SetShowError(ShowError);
         EcomCreateCouponProcess.SetUpdateRetryCount(UpdateRetryCount);
         Success := EcomCreateCouponProcess.Run(EcomSalesLine);
+        if not Success and not ShowError then
+            EcomSentry.LogRunFailure(EcomSentry.CouponProcessStage(), EcomSalesLine);
     end;
 
     local procedure CreateWallets(var EcomSalesLine: Record "NPR Ecom Sales Line"; ShowError: Boolean; UpdateRetryCount: Boolean)
@@ -191,6 +200,7 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     internal procedure CreateTickets(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
     var
         EcomCreateTicketProcess: Codeunit "NPR EcomCreateTicketProcess";
+        EcomSentry: Codeunit "NPR Ecom Sentry";
         Success: Boolean;
     begin
         if not EcomSalesHeader."Tickets Exist" then
@@ -210,6 +220,8 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
         EcomCreateTicketProcess.SetShowError(ShowError);
         EcomCreateTicketProcess.SetUpdateRetryCount(UpdateRetryCount);
         Success := EcomCreateTicketProcess.Run(EcomSalesHeader);
+        if not Success and not ShowError then
+            EcomSentry.LogRunFailure(EcomSentry.TicketProcessStage(), EcomSalesHeader);
 
         if not Success and ShowError then
             Error(GetLastErrorText());

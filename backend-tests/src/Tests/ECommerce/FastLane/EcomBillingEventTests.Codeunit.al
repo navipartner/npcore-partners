@@ -11,6 +11,7 @@ codeunit 85420 "NPR Ecom Billing Event Tests"
         _LibPaymentGateway: Codeunit "NPR Library - Payment Gateway";
         _LibSales: Codeunit "Library - Sales";
         _LibInventory: Codeunit "Library - Inventory";
+        _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         _Initialized: Boolean;
         _StoreCode: Code[20];
         _StoreCodeLbl: Label 'TIV', Locked = true;
@@ -1553,6 +1554,7 @@ codeunit 85420 "NPR Ecom Billing Event Tests"
         EcomBillingEvent.DeleteAll();
         // The CI gateway is SingleInstance, so its error flag outlives each test.
         PGCITestIntegration.Reset();
+        _EcomSentrySubs.Start();
 
         if not _Initialized then begin
             _Initialized := true;

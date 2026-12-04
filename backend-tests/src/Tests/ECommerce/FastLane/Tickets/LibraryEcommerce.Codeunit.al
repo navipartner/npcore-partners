@@ -325,6 +325,7 @@ codeunit 85161 "NPR Library Ecommerce"
 
         EcomSalesHeader.SetRange("External No.", ExternalNo);
         EcomSalesHeader.FindFirst();
+        EcomSalesHeader.SetRange("External No.");
     end;
 
     // Header of a create-document request, without lines, so a test can compose its own line

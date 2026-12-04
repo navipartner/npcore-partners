@@ -12,8 +12,11 @@ codeunit 6248649 "NPR EcomLineCaptureProcess"
 
         Clear(EcomSalesLineTryProcess);
         _Success := EcomSalesLineTryProcess.Run(Rec);
-        if not _Success then
+        if not _Success then begin
             _LastErrorText := GetLastErrorText;
+            _LastErrorCode := GetLastErrorCode();
+            _LastErrorCallStack := GetLastErrorCallStack();
+        end;
 
         if not _SkipHandleResponse then
             HandleResponse(_Success, Rec, _UpdateRetryCount);
@@ -178,6 +181,12 @@ codeunit 6248649 "NPR EcomLineCaptureProcess"
         LastErrorText := _LastErrorText;
     end;
 
+    internal procedure GetErrorDetails(var ErrorCode: Text; var ErrorCallStack: Text)
+    begin
+        ErrorCode := _LastErrorCode;
+        ErrorCallStack := _LastErrorCallStack;
+    end;
+
 
     var
 
@@ -186,6 +195,8 @@ codeunit 6248649 "NPR EcomLineCaptureProcess"
         _UpdateRetryCount: Boolean;
         _SkipHandleResponse: Boolean;
         _LastErrorText: Text;
+        _LastErrorCode: Text;
+        _LastErrorCallStack: Text;
 
 }
 #endif
