@@ -96,27 +96,13 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
 
     local procedure ErrorReceivedNotInvoiced(QueueRow: Record "NPR Spfy NC Return Queue"; ReturnReceiptHeader: Record "Return Receipt Header")
     var
-        SalesHeader: Record "Sales Header";
-        AlreadyReceivedErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so the customer has not been credited. Invoice %3 %4 to raise the credit memo.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no.';
-        InvoicedElsewhereErr: Label 'Shopify %1 was received as %2, and %3 %4 no longer exists, so it was invoiced outside this import. Settle the refund by hand and dismiss the queue row.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no.';
         DismissedInvoicedElsewhereErr: Label 'Shopify %1 is dismissed: it was received as %2 and invoiced outside this import, so it cannot be queued again.', Comment = '%1 = Shopify document caption, %2 = return receipt no.';
+        SettleByHandHint: Label 'Settle the refund by hand and dismiss the queue row.';
     begin
-        if not ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then begin
-            if QueueRow.Status = QueueRow.Status::Dismissed then
+        if QueueRow.Status = QueueRow.Status::Dismissed then
+            if not _SpfyRefundMgt.ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
                 Error(DismissedInvoicedElsewhereErr, RowCaption(QueueRow), ReturnReceiptHeader."No.");
-            Error(InvoicedElsewhereErr, RowCaption(QueueRow), ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
-        end;
-        Error(AlreadyReceivedErr, RowCaption(QueueRow), ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
-    end;
-
-    /// <summary>
-    /// True while the receipt's Return Order still exists; once it is invoiced and gone, the row has nothing left to settle.
-    /// </summary>
-    local procedure ReturnOrderAwaitsInvoice(ReturnReceiptHeader: Record "Return Receipt Header"): Boolean
-    var
-        SalesHeader: Record "Sales Header";
-    begin
-        exit(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", ReturnReceiptHeader."Return Order No."));
+        _SpfyRefundMgt.ErrorReceivedNotInvoiced(RowCaption(QueueRow), ReturnReceiptHeader, SettleByHandHint);
     end;
 
     /// <summary>
@@ -276,7 +262,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         if _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
             if not IsCreditMemo then
                 if ReturnReceiptHeader.Get(PostedDocNo) then
-                    if ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
+                    if _SpfyRefundMgt.ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
                         exit(ReturnReceiptHeader."Return Order No.");
         exit('');
     end;
@@ -302,7 +288,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
             if IsCreditMemo then
                 exit;
             if ReturnReceiptHeader.Get(PostedDocNo) then
-                if ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
+                if _SpfyRefundMgt.ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
                     Error(ReceivedRowDeleteErr, RowCaption(QueueRow), ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
         end;
         DeleteDraftDocument(QueueRow);

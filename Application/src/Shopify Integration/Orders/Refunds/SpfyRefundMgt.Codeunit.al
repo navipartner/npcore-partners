@@ -165,4 +165,29 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
         Sentry.FinalizeScope();
         exit(true);
     end;
+
+    /// <summary>
+    /// Raises why a return received but not credited cannot be imported: its Return Order still awaits the invoice, or it was invoiced outside the import.
+    /// </summary>
+    internal procedure ErrorReceivedNotInvoiced(DisplayName: Text[50]; ReturnReceiptHeader: Record "Return Receipt Header"; InvoicedElsewhereHint: Text)
+    var
+        SalesHeader: Record "Sales Header";
+        AlreadyReceivedErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so the customer has not been credited. Invoice %3 %4 to raise the credit memo.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no.';
+        InvoicedElsewhereErr: Label 'Shopify %1 was received as %2, and %3 %4 no longer exists, so it was invoiced outside this import. %5', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no., %5 = what the caller suggests doing next';
+    begin
+        if not ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then begin
+            Error(InvoicedElsewhereErr, DisplayName, ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.", InvoicedElsewhereHint);
+        end;
+        Error(AlreadyReceivedErr, DisplayName, ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
+    end;
+
+    /// <summary>
+    /// True while the receipt's Return Order still exists; once it is invoiced and gone, there is nothing left to settle.
+    /// </summary>
+    internal procedure ReturnOrderAwaitsInvoice(ReturnReceiptHeader: Record "Return Receipt Header"): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+    begin
+        exit(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", ReturnReceiptHeader."Return Order No."));
+    end;
 }
