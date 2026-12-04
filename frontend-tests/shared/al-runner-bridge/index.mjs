@@ -75,30 +75,137 @@ function getAlRunnerCacheDir() {
   return xdg ? path.join(xdg, 'al-runtime') : path.join(os.homedir(), '.cache', 'al-runtime');
 }
 
-function getWarmCacheMarkerPath() {
-  const verRes = spawnSync('al-runner', ['--version'], { encoding: 'utf8' });
-  const versionLine = (verRes.stdout || 'unknown').trim().split(/\r?\n/)[0];
-  const day = new Date().toISOString().slice(0, 10);
-  const key = `${versionLine}|bc=${getTargetBcVersion()}|day=${day}`;
-  const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
-  return path.join(getAlRunnerCacheDir(), `.npcore-bridge-warm-${hash}`);
+function matchesTargetBcBuild(dirName, targetBc) {
+  const normalized = String(targetBc || '').trim();
+  if (!normalized) return false;
+  return dirName === normalized || dirName.startsWith(`${normalized}.`);
 }
 
-export function isAlRunnerCacheWarm() {
+function isDirEntry(dir, entry) {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
   try {
-    const marker = getWarmCacheMarkerPath();
-    const compileDir = path.join(getAlRunnerCacheDir(), 'compile');
-    return fs.existsSync(marker) && fs.existsSync(compileDir) && fs.readdirSync(compileDir).length > 0;
+    return fs.statSync(path.join(dir, entry.name)).isDirectory();
   } catch {
     return false;
   }
 }
 
-export function markAlRunnerCacheWarm() {
+function isFileEntry(dir, entry) {
+  if (entry.isFile()) return true;
+  if (!entry.isSymbolicLink()) return false;
   try {
-    const dir = getAlRunnerCacheDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(getWarmCacheMarkerPath(), `${new Date().toISOString()}\n`, 'utf8');
+    return fs.statSync(path.join(dir, entry.name)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function hasMatchingFile(dir, predicate, maxDepth = 2) {
+  if (maxDepth < 0 || !fs.existsSync(dir)) return false;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (isFileEntry(dir, entry) && predicate(entry.name)) return true;
+    if (maxDepth > 0 && isDirEntry(dir, entry)) {
+      if (hasMatchingFile(path.join(dir, entry.name), predicate, maxDepth - 1)) return true;
+    }
+  }
+  return false;
+}
+
+function getAlRunnerVersion() {
+  const res = spawnSync('al-runner', ['--version'], { encoding: 'utf8' });
+  if (res.error || res.status !== 0) return '';
+  return (res.stdout || '').trim().split(/\r?\n/)[0].trim();
+}
+
+function getWarmCacheMarkerPath(cacheDir, targetBc, runnerVersion) {
+  const normalizedBc = String(targetBc || '').trim();
+  const normalizedVersion = String(runnerVersion || '').trim();
+  if (!normalizedBc || !normalizedVersion) return null;
+  const key = `${normalizedVersion}|bc=${normalizedBc}`;
+  const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
+  return path.join(cacheDir, `.npcore-bridge-warm-${hash}`);
+}
+
+/**
+ * Returns true when the al-runner cache already contains downloaded BC artifacts
+ * (demo .bak + Microsoft .Source.zip apps) for the target BC version and compiled
+ * dependency layers, so parallel Playwright/Bombadil bridges can launch immediately
+ * without racing on cold downloads or cold compilation.
+ *
+ * In GitHub Actions, ephemeral runners restore `compile/` from a `bin_id`-keyed
+ * derived cache, so existing `.alcc`/`.alcw` files already match the installed
+ * binary. Locally, `al-runner` retains old builds' cache files for 7 days, so we
+ * also require a persistent `al-runner --version` + BC marker written by
+ * `markAlRunnerCacheWarm()` to avoid parallel cold recompiles after an upgrade.
+ */
+export function isAlRunnerCacheWarm({
+  cacheDir = getAlRunnerCacheDir(),
+  targetBc = getTargetBcVersion(),
+  ci = process.env.GITHUB_ACTIONS === 'true',
+  runnerVersion,
+} = {}) {
+  try {
+    const override = (process.env.ALRUNNER_CACHE_WARM || '').trim().toLowerCase();
+    if (override === '0' || override === 'false') return false;
+
+    const compileDir = path.join(cacheDir, 'compile');
+    const hasCompileLayers = hasMatchingFile(
+      compileDir,
+      (name) => name.endsWith('.alcc') || name.endsWith('.alcw'),
+      0
+    );
+    if (!hasCompileLayers) return false;
+
+    const artifactsDir = path.join(cacheDir, 'artifacts');
+    if (!fs.existsSync(artifactsDir)) return false;
+    const buildDirs = fs
+      .readdirSync(artifactsDir, { withFileTypes: true })
+      .filter((entry) => isDirEntry(artifactsDir, entry) && matchesTargetBcBuild(entry.name, targetBc));
+
+    const hasArtifacts = buildDirs.some((entry) => {
+      const buildDir = path.join(artifactsDir, entry.name);
+      const hasBak = hasMatchingFile(
+        path.join(buildDir, 'demo'),
+        (name) => name.toLowerCase().endsWith('.bak'),
+        2
+      );
+      const hasApps = hasMatchingFile(
+        path.join(buildDir, 'apps'),
+        (name) => name.toLowerCase().endsWith('.source.zip'),
+        1
+      );
+      return hasBak && hasApps;
+    });
+    if (!hasArtifacts) return false;
+
+    if (ci) return true;
+
+    const resolvedVersion = runnerVersion === undefined ? getAlRunnerVersion() : runnerVersion;
+    const marker = getWarmCacheMarkerPath(cacheDir, targetBc, resolvedVersion);
+    return Boolean(marker && fs.existsSync(marker));
+  } catch {
+    return false;
+  }
+}
+
+export function markAlRunnerCacheWarm({
+  cacheDir = getAlRunnerCacheDir(),
+  targetBc = getTargetBcVersion(),
+  runnerVersion,
+} = {}) {
+  try {
+    const resolvedVersion = runnerVersion === undefined ? getAlRunnerVersion() : runnerVersion;
+    const marker = getWarmCacheMarkerPath(cacheDir, targetBc, resolvedVersion);
+    if (!marker) return;
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(marker, `${new Date().toISOString()}\n`, 'utf8');
   } catch {
     // non-fatal cache hint
   }
