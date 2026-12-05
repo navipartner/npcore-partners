@@ -122,6 +122,10 @@ enum 6059812 "NPR API Module" implements "NPR API Module Resolver"
     {
         Implementation = "NPR API Module Resolver" = "NPR API Restaurant Resolver";
     }
+    value(6014443; kds)
+    {
+        Implementation = "NPR API Module Resolver" = "NPR API KDS Resolver";
+    }
 
     value(6248744; company)
     {

@@ -10,6 +10,7 @@ codeunit 6248640 "NPR API Restaurant Handler" implements "NPR API Request Handle
         APIRestaurantLocation: Codeunit "NPR API Restaurant Location";
         APIRestaurantSeating: Codeunit "NPR API Restaurant Seating";
         APIKitchenOrders: Codeunit "NPR API Rest. Kitchen Orders";
+        APIKitchenStations: Codeunit "NPR API Rest. Kitchen Stations";
     begin
         case true of
             Request.Match('GET', '/restaurant'):
@@ -30,6 +31,8 @@ codeunit 6248640 "NPR API Restaurant Handler" implements "NPR API Request Handle
                 exit(APIRestaurantSeating.GetSeating(Request));
             Request.Match('GET', '/restaurant/:restaurantId/seating'):
                 exit(APIRestaurantSeating.GetSeatings(Request));
+            Request.Match('GET', '/restaurant/:restaurantId/kitchenstation'):
+                exit(APIKitchenStations.GetKitchenStations(Request));
         end;
     end;
 }
