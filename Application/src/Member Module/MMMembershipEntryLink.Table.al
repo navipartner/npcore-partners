@@ -200,6 +200,71 @@ table 6151243 "NPR MM Membership Entry Link"
         end;
     end;
 
+    internal procedure HasLink(MembershipEntryNo: Integer; LinkContext: Integer): Boolean
+    var
+        MembershipEntryLink: Record "NPR MM Membership Entry Link";
+    begin
+        MembershipEntryLink.SetCurrentKey("Membership Entry No.", Context);
+        MembershipEntryLink.SetFilter("Membership Entry No.", '=%1', MembershipEntryNo);
+        MembershipEntryLink.SetFilter(Context, '=%1', LinkContext);
+        exit(not MembershipEntryLink.IsEmpty());
+    end;
+
+    // Usually the refund. Only a cancel or regret made at the POS has an amount in BC.
+    // Each cancel or regret of the entry writes its own link, so the amount is the total of their POS lines.
+    internal procedure FindAmountInclVat(MembershipEntryNo: Integer; LinkContext: Integer; var AmountInclVat: Decimal): Boolean
+    var
+        MembershipEntryLink: Record "NPR MM Membership Entry Link";
+        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
+        Found: Boolean;
+    begin
+        AmountInclVat := 0;
+
+        MembershipEntryLink.SetCurrentKey("Membership Entry No.", Context);
+        MembershipEntryLink.SetFilter("Membership Entry No.", '=%1', MembershipEntryNo);
+        MembershipEntryLink.SetFilter(Context, '=%1', LinkContext);
+        MembershipEntryLink.SetFilter("Document Type", '=%1', Database::"NPR POS Entry Sales Line");
+        MembershipEntryLink.SetLoadFields("Document No.", "Document Line No.");
+        if (not MembershipEntryLink.FindSet()) then
+            exit(false);
+
+        POSEntrySalesLine.SetCurrentKey("Document No.", "Line No.");
+        POSEntrySalesLine.SetLoadFields("Amount Incl. VAT");
+        repeat
+            POSEntrySalesLine.SetFilter("Document No.", '=%1', MembershipEntryLink."Document No.");
+            POSEntrySalesLine.SetFilter("Line No.", '=%1', MembershipEntryLink."Document Line No.");
+            if (POSEntrySalesLine.FindFirst()) then begin
+                AmountInclVat += POSEntrySalesLine."Amount Incl. VAT";
+                Found := true;
+            end;
+        until (MembershipEntryLink.Next() = 0);
+
+        exit(Found);
+    end;
+
+    // The link is written before the cut. A second cancel cuts from the first cut, so the first link holds the end as sold and the last link the earliest cut.
+    internal procedure FindCancelledPeriod(MembershipEntryNo: Integer; var CancelledFrom: Date; var CancelledUntil: Date): Boolean
+    var
+        MembershipEntryLink: Record "NPR MM Membership Entry Link";
+    begin
+        CancelledFrom := 0D;
+        CancelledUntil := 0D;
+
+        MembershipEntryLink.SetCurrentKey("Membership Entry No.", Context);
+        MembershipEntryLink.SetFilter("Membership Entry No.", '=%1', MembershipEntryNo);
+        MembershipEntryLink.SetFilter(Context, '=%1', MembershipEntryLink.Context::CANCEL);
+        MembershipEntryLink.SetFilter("Context Period Starting Date", '<>%1', 0D);
+        MembershipEntryLink.SetFilter("Context Period Ending Date", '<>%1', 0D);
+        MembershipEntryLink.SetLoadFields("Context Period Starting Date", "Context Period Ending Date");
+        if (not MembershipEntryLink.FindFirst()) then
+            exit(false);
+        CancelledUntil := MembershipEntryLink."Context Period Ending Date";
+
+        MembershipEntryLink.FindLast();
+        CancelledFrom := CalcDate('<+1D>', MembershipEntryLink."Context Period Starting Date");
+        exit(true);
+    end;
+
     local procedure GetDocumentKeys(var DocumentNo: Code[20]; var DocumentLineNo: Integer; MemberInfoCapture: Record "NPR MM Member Info Capture") Success: Boolean
     begin
         Success := MemberInfoCapture."Receipt No." <> '';

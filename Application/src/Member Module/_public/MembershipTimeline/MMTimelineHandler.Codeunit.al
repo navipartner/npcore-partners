@@ -14,8 +14,11 @@ codeunit 6151092 "NPR MMTimelineHandler"
 
         GetAllCoreTimelineEventsWorker(MembershipEntryNo, TimelineEvents);
 
+        // The core collectors skip numbers, so PTE events continue after the last number, not after the count.
         TimelineEvents.Reset();
-        EventCounter := TimelineEvents.Count();
+        EventCounter := 0;
+        if (TimelineEvents.FindLast()) then
+            EventCounter := TimelineEvents.EntryNo;
 
         // Ask each event type to collect events for the type it represents. 
         // The events are inserted into the timeline buffer with basic information like event type, date time, and source system id filled in. 
@@ -113,17 +116,29 @@ codeunit 6151092 "NPR MMTimelineHandler"
     local procedure CollectedMembershipEvents(MembershipEntryNo: Integer; var TimelineEvents: Record "NPR MMTimelineEventBuffer")
     var
         MembershipEntry: Record "NPR MM Membership Entry";
+        FirstUseEntry: Record "NPR MM Membership Entry";
         Membership: Record "NPR MM Membership";
+        TimelineDescribeEvent: Codeunit "NPR MMTimelineDescribeEvent";
+        CancelledFrom: Date;
+        CancelledUntil: Date;
         SkipInsert: Boolean;
+        HasFirstUseEntry: Boolean;
     begin
         if (not Membership.Get(MembershipEntryNo)) then
             exit;
 
+        // Until its first use, a first-use entry has no period, so the issue event stands in for it.
+        HasFirstUseEntry := FindFirstUseEntry(Membership."Entry No.", FirstUseEntry);
+
         TimelineEvents.EntryNo := 1;
         TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_ISSUED;
-        TimelineEvents.EventDateTime := Membership.SystemCreatedAt;
+        TimelineEvents.EventDateTime := DateTimeOrFallback(Membership.SystemCreatedAt, CreateDateTime(Membership."Issued Date", 0T));
         TimelineEvents.SourceTableId := Database::"NPR MM Membership";
         TimelineEvents.SourceSystemId := Membership.SystemId;
+        if (HasFirstUseEntry) then begin
+            TimelineEvents.SourceTableId := Database::"NPR MM Membership Entry";
+            TimelineEvents.SourceSystemId := FirstUseEntry.SystemId;
+        end;
         TimelineEvents.EventCreatedBy := GetUserName(Membership.SystemCreatedBy);
         TimelineEvents.Insert();
 
@@ -132,14 +147,17 @@ codeunit 6151092 "NPR MMTimelineHandler"
             repeat
                 SkipInsert := false;
                 TimelineEvents.EntryNo := TimelineEvents.EntryNo + 1;
-                TimelineEvents.EventDateTime := MembershipEntry.SystemCreatedAt;
+                TimelineEvents.EventDateTime := TimelineDescribeEvent.EntryCreatedAt(MembershipEntry);
                 TimelineEvents.SourceTableId := Database::"NPR MM Membership Entry";
                 TimelineEvents.SourceSystemId := MembershipEntry.SystemId;
                 TimelineEvents.EventCreatedBy := GetUserName(MembershipEntry.SystemCreatedBy);
 
                 case MembershipEntry."Original Context" of
                     MembershipEntry."Original Context"::New:
-                        TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_ACTIVATED;
+                        begin
+                            TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_ACTIVATED;
+                            SkipInsert := (HasFirstUseEntry and (MembershipEntry."Entry No." = FirstUseEntry."Entry No."));
+                        end;
 
                     MembershipEntry."Original Context"::RENEW:
                         TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_RENEWED;
@@ -166,24 +184,72 @@ codeunit 6151092 "NPR MMTimelineHandler"
                 if (not SkipInsert) then
                     TimelineEvents.Insert();
 
-                if (Format(MembershipEntry."Duration Dateformula") <> '') and (MembershipEntry."Valid From Date" <> 0D) then begin
-                    if (MembershipEntry."Valid Until Date" <> CalcDate(MembershipEntry."Duration Dateformula", MembershipEntry."Valid From Date")) then begin
-                        TimelineEvents.EntryNo := TimelineEvents.EntryNo + 1;
-                        TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_CANCEL;
-                        TimelineEvents.EventDateTime := MembershipEntry.SystemModifiedAt;
-                        TimelineEvents.Insert();
-                    end;
+                if (TimelineDescribeEvent.IsCancelled(MembershipEntry, CancelledFrom, CancelledUntil)) then begin
+                    TimelineEvents.EntryNo := TimelineEvents.EntryNo + 1;
+                    TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_CANCEL;
+                    TimelineEvents.EventDateTime := DateTimeOrFallback(MembershipEntry.CancelledAt, MembershipEntry.SystemModifiedAt);
+                    TimelineEvents.EventCreatedBy := CancelledBy(MembershipEntry);
+                    TimelineEvents.Insert();
                 end;
 
+                // A regret blocks the entry, so Blocked At is the regret's time.
                 if (MembershipEntry.Context <> MembershipEntry."Original Context") then begin
                     TimelineEvents.EntryNo := TimelineEvents.EntryNo + 1;
                     TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBERSHIP_REGRET;
-                    TimelineEvents.EventDateTime := MembershipEntry.SystemModifiedAt + 100; // add 100 ms to ensure regret event shows after cancel event in case of regret on cancellation
+                    TimelineEvents.EventDateTime := AddMilliseconds(DateTimeOrFallback(MembershipEntry."Blocked At", MembershipEntry.SystemModifiedAt), 100); // sorts after a cancel with the same timestamp
+                    TimelineEvents.EventCreatedBy := RegrettedBy(MembershipEntry);
                     TimelineEvents.Insert();
                 end;
 
             until MembershipEntry.Next() = 0;
 
+    end;
+
+    local procedure FindFirstUseEntry(MembershipEntryNo: Integer; var FirstUseEntry: Record "NPR MM Membership Entry"): Boolean
+    begin
+        FirstUseEntry.SetCurrentKey("Membership Entry No.");
+        FirstUseEntry.SetFilter("Membership Entry No.", '=%1', MembershipEntryNo);
+        FirstUseEntry.SetFilter("Original Context", '=%1', FirstUseEntry."Original Context"::NEW);
+        FirstUseEntry.SetFilter("Activate On First Use", '=%1', true);
+        FirstUseEntry.SetFilter("Valid From Date", '=%1', 0D);
+        exit(FirstUseEntry.FindFirst());
+    end;
+
+    // Rows from before a timestamp field existed have it blank. That includes the platform's audit fields, which the upgrade that added them left blank.
+    local procedure DateTimeOrFallback(DateTimeValue: DateTime; FallbackDateTime: DateTime): DateTime
+    begin
+        if (DateTimeValue <> 0DT) then
+            exit(DateTimeValue);
+        exit(FallbackDateTime);
+    end;
+
+    // Later changes to the entry overwrite its last modifier, but the cancel's link is written by the user who cancelled.
+    local procedure CancelledBy(MembershipEntry: Record "NPR MM Membership Entry"): Text[100]
+    var
+        MembershipEntryLink: Record "NPR MM Membership Entry Link";
+    begin
+        MembershipEntryLink.SetCurrentKey("Membership Entry No.", Context);
+        MembershipEntryLink.SetFilter("Membership Entry No.", '=%1', MembershipEntry."Entry No.");
+        MembershipEntryLink.SetFilter(Context, '=%1', MembershipEntryLink.Context::CANCEL);
+        MembershipEntryLink.SetLoadFields(SystemCreatedBy);
+        if (MembershipEntryLink.FindLast()) then
+            exit(GetUserName(MembershipEntryLink.SystemCreatedBy));
+        exit(GetUserName(MembershipEntry.SystemModifiedBy));
+    end;
+
+    local procedure RegrettedBy(MembershipEntry: Record "NPR MM Membership Entry"): Text[100]
+    begin
+        if (MembershipEntry."Blocked By" <> '') then
+            exit(GetUserName(MembershipEntry."Blocked By"));
+        exit(GetUserName(MembershipEntry.SystemModifiedBy));
+    end;
+
+    // Arithmetic on 0DT raises an error.
+    local procedure AddMilliseconds(DateTimeValue: DateTime; Milliseconds: Integer): DateTime
+    begin
+        if (DateTimeValue = 0DT) then
+            exit(0DT);
+        exit(DateTimeValue + Milliseconds);
     end;
 
     local procedure CollectedMemberEvents(MembershipEntryNo: Integer; var TimelineEvents: Record "NPR MMTimelineEventBuffer")
@@ -198,7 +264,7 @@ codeunit 6151092 "NPR MMTimelineHandler"
                 if (Member.Get(MembershipRole."Member Entry No.")) then begin
                     TimelineEvents.EntryNo := TimelineEvents.EntryNo + 1;
                     TimelineEvents.EventType := "NPR MMTimelineEventType"::MEMBER_ADDED;
-                    TimelineEvents.EventDateTime := Member.SystemCreatedAt + 100; // add 100 ms to ensure member added event shows after membership issued event
+                    TimelineEvents.EventDateTime := AddMilliseconds(DateTimeOrFallback(Member.SystemCreatedAt, Member."Created Datetime"), 100); // sorts after the membership's issue event
                     TimelineEvents.SourceTableId := Database::"NPR MM Member";
                     TimelineEvents.SourceSystemId := Member.SystemId;
                     TimelineEvents.EventCreatedBy := GetUserName(Member.SystemCreatedBy);

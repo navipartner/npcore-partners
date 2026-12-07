@@ -323,12 +323,11 @@
                 PromotedCategory = Category4;
                 trigger OnAction()
                 var
-                    TimelinePage: Page "NPR MMTimelineList";
-                    TempTimelineEvents: Record "NPR MMTimelineEventBuffer" temporary;
-                    TimelineHandler: Codeunit "NPR MMTimelineHandler";
+                    TimelinePage: Page "NPR MM Membership Timeline";
                 begin
-                    TimelineHandler.GetTimelineEvents(Rec."Membership Entry No.", TempTimelineEvents);
-                    TimelinePage.TransferData(TempTimelineEvents);
+                    if (Rec."Membership Entry No." = 0) then
+                        exit;
+                    TimelinePage.SetMembership(Rec."Membership Entry No.");
                     TimelinePage.Run();
                 end;
             }
