@@ -7,6 +7,7 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
     var
         AttractionWalletFacade: Codeunit "NPR AttractionWalletFacade";
         _MaxWalletRetryCount: Integer;
+        _PrevDocStatusWasError: Boolean;
 
     trigger OnRun()
     begin
@@ -21,12 +22,22 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         WalletRefNo: Text[50];
         WalletCount: Integer;
         WalletEntryNo: Integer;
+        WalletLinkCount: Integer;
         i: Integer;
         NullGuid: Guid;
     begin
-        WalletCount := Round(ParentLine.Quantity, 1, '>');
-        if WalletCount <= 0 then
-            WalletCount := 1;
+        ParentLine.ReadIsolation := ParentLine.ReadIsolation::UpdLock;
+        ParentLine.Get(ParentLine.RecordId());
+        if ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Processed then
+            exit;
+
+        WalletLinkCount := CountWalletLinks(ParentLine);
+        if WalletLinkCount > 0 then begin
+            LogWalletLinkCountMismatch(ParentLine, WalletLinkCount);
+            exit;
+        end;
+
+        WalletCount := GetExpectedWalletCount(ParentLine);
 
         EcomSalesHeader.Get(ParentLine."Document Entry No.");
 
@@ -140,6 +151,33 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
                     AttractionWalletFacade.AddVouchersToWallets(WalletEntryNo, WalletAssetIds, '', CopyStr(EcomSalesHeader."External Document No.", 1, 20));
                 end;
             end;
+    end;
+
+    local procedure GetExpectedWalletCount(ParentLine: Record "NPR Ecom Sales Line") WalletCount: Integer
+    begin
+        WalletCount := Round(ParentLine.Quantity, 1, '>');
+        if WalletCount <= 0 then
+            WalletCount := 1;
+    end;
+
+    local procedure CountWalletLinks(ParentLine: Record "NPR Ecom Sales Line"): Integer
+    var
+        WalletAssetHeaderReference: Record "NPR WalletAssetHeaderReference";
+    begin
+        WalletAssetHeaderReference.SetRange(LinkToTableId, Database::"NPR Ecom Sales Line");
+        WalletAssetHeaderReference.SetRange(LinkToSystemId, ParentLine.SystemId);
+        exit(WalletAssetHeaderReference.Count());
+    end;
+
+    local procedure LogWalletLinkCountMismatch(ParentLine: Record "NPR Ecom Sales Line"; WalletLinkCount: Integer)
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ExpectedCount: Integer;
+    begin
+        ExpectedCount := GetExpectedWalletCount(ParentLine);
+        if WalletLinkCount = ExpectedCount then
+            exit;
+        EcomSentry.LogLinkCountMismatch(EcomSentry.WalletProcessStage(), ParentLine, WalletLinkCount, ExpectedCount);
     end;
 
     local procedure GetTicketSystemIds(ComponentLine: Record "NPR Ecom Sales Line"; var TicketIds: List of [Guid])
@@ -313,12 +351,27 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         Success: Boolean;
         VirtualItemProcessingFailed: Boolean;
         EcomSentry: Codeunit "NPR Ecom Sentry";
+        Sentry: Codeunit "NPR Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
+        EcomCreateWalletTrySave: Codeunit "NPR EcomCreateWalletTrySave";
         OwnsTransaction: Boolean;
+        StatusSaved: Boolean;
+        CreationErrorText: Text;
+        SaveErrorText: Text;
+        SaveErrorCode: Text;
+        SaveErrorCallStack: Text;
+        SaveErrorInEnglish: Text;
+        SaveSucceeded: Boolean;
+        AttemptRecorded: Boolean;
         PrevDocStatusWasError: Boolean;
-        ErrorCode: Text;
-        ErrorCallStack: Text;
+        NewStatusIsError: Boolean;
+        Attempts: Integer;
+        MaxRetryCount: Integer;
+        GaveUpErrorCode: Text;
+        GaveUpErrorCallStack: Text;
         BundleComponentsFailedErr: Label 'Cannot create wallet: one or more wallet virtual components failed to process. Line ID: %1.', Comment = '%1 - Parent external line ID';
+        StatusSaveErrorLbl: Label '%1', Locked = true, Comment = '%1 = the error text of the failed status save';
+        CreationErrorLbl: Label '%1', Locked = true, Comment = '%1 = the error text of the failed wallet creation step';
     begin
         Success := AllBundleVirtualComponentsProcessed(ParentLine, VirtualItemProcessingFailed);
         if Success then
@@ -326,9 +379,9 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         if not Success then begin
             if VirtualItemProcessingFailed then begin
                 ErrorText := StrSubstNo(BundleComponentsFailedErr, ParentLine."External Line ID");
-                SetParentLineErrorStatus(EcomSalesHeader, ParentLine, UpdateRetryCount, ErrorText);
+                StatusSaved := SetParentLineErrorStatus(EcomSalesHeader, ParentLine, UpdateRetryCount, ErrorText);
                 Commit();
-                if ShowError then
+                if ShowError and StatusSaved then
                     Error(ErrorText);
             end;
             exit;
@@ -340,19 +393,40 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
 
         Success := Codeunit.Run(Codeunit::"NPR EcomCreateWalletMgt", ParentLine);
         if not Success then begin
-            ErrorCode := GetLastErrorCode();
-            ErrorCallStack := GetLastErrorCallStack();
-            ErrorText := GetLastErrorText();
+            CreationErrorText := GetLastErrorText();
+            GaveUpErrorCode := GetLastErrorCode();
+            GaveUpErrorCallStack := GetLastErrorCallStack();
             EcomSentry.ReportStageBug(EcomSentry.WalletProcessStage(), EcomSalesHeader);
         end;
-        HandleResponse(Success, EcomSalesHeader, ParentLine, UpdateRetryCount, ErrorText, PrevDocStatusWasError);
+        EcomCreateWalletTrySave.SetCreationResult(Success, CreationErrorText, UpdateRetryCount, EcomSalesHeader);
+        SaveSucceeded := EcomCreateWalletTrySave.Run(ParentLine);
+        if not SaveSucceeded then begin
+            SaveErrorText := GetLastErrorText();
+            SaveErrorCode := GetLastErrorCode();
+            Sentry.GetLastErrorInEnglish(SaveErrorInEnglish, SaveErrorCallStack);
+            AttemptRecorded := RecordFailedAttempt(ParentLine, EcomCreateWalletTrySave, EcomSalesHeader, UpdateRetryCount, BuildAttemptErrorText(Success, CreationErrorText, SaveErrorText));
+            EcomSentry.LogStatusSaveFailure(EcomSentry.WalletProcessStage(), ParentLine, SaveErrorCode, SaveErrorCallStack, SaveErrorInEnglish, AttemptRecorded);
+        end;
         Commit();
-        if EcomSentry.JustGaveUp(Success, ShowError, PrevDocStatusWasError, ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Error) then
-            EcomSentry.LogGaveUp(EcomSentry.WalletProcessStage(), ParentLine, ParentLine."Attr. Wallet Retry Count", _MaxWalletRetryCount, ErrorCode, ErrorCallStack);
+
+        if (SaveSucceeded or AttemptRecorded) and EcomCreateWalletTrySave.StatusSaved() then begin
+            EcomCreateWalletTrySave.GetGaveUpContext(PrevDocStatusWasError, NewStatusIsError, Attempts, MaxRetryCount);
+            if Success then begin
+                GaveUpErrorCode := SaveErrorCode;
+                GaveUpErrorCallStack := SaveErrorCallStack;
+            end;
+            if EcomSentry.JustGaveUp(Success and SaveSucceeded, ShowError, PrevDocStatusWasError, NewStatusIsError) then
+                EcomSentry.LogGaveUp(EcomSentry.WalletProcessStage(), ParentLine, Attempts, MaxRetryCount, GaveUpErrorCode, GaveUpErrorCallStack);
+        end;
         EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
-        if not Success and ShowError then
-            Error(ErrorText);
+        if not SaveSucceeded then begin
+            if ShowError then
+                Error(StatusSaveErrorLbl, SaveErrorText);
+            exit;
+        end;
+        if (not Success) and ShowError and EcomCreateWalletTrySave.StatusSaved() then
+            Error(CreationErrorLbl, CreationErrorText);
     end;
 
     local procedure AllBundleVirtualComponentsProcessed(ParentLine: Record "NPR Ecom Sales Line"; var VirtualItemProcessingFailed: Boolean): Boolean
@@ -399,13 +473,15 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         exit(false);
     end;
 
-    local procedure SetParentLineErrorStatus(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text)
+    local procedure SetParentLineErrorStatus(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text): Boolean
     var
         EcomSalesHeader2: Record "NPR Ecom Sales Header";
         EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
     begin
         ParentLine.ReadIsolation := ParentLine.ReadIsolation::UpdLock;
         ParentLine.Get(ParentLine.RecordId());
+        if ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Processed then
+            exit(false);
         ParentLine."Attr. Wallet Process ErrMsg" := CopyStr(ErrorText, 1, MaxStrLen(ParentLine."Attr. Wallet Process ErrMsg"));
         if UpdateRetryCount then
             ParentLine."Attr. Wallet Retry Count" += 1;
@@ -419,9 +495,10 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         EcomSalesHeader2.Modify(true);
 
         EcomSalesHeader := EcomSalesHeader2;
+        exit(true);
     end;
 
-    local procedure HandleResponse(Success: Boolean; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text; var PrevDocStatusWasError: Boolean)
+    internal procedure HandleResponse(Success: Boolean; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var ParentLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; ErrorText: Text) StatusSaved: Boolean
     var
         EcomSalesHeader2: Record "NPR Ecom Sales Header";
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
@@ -437,10 +514,12 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         EcomSalesHeader2.ReadIsolation := EcomSalesHeader2.ReadIsolation::UpdLock;
         EcomSalesHeader2.Get(EcomSalesHeader."Entry No.");
         // Read under the lock, so an Error another session committed does not warn again.
-        PrevDocStatusWasError := EcomSalesHeader2."Attr. Wallet Processing Status" = EcomSalesHeader2."Attr. Wallet Processing Status"::Error;
+        _PrevDocStatusWasError := EcomSalesHeader2."Attr. Wallet Processing Status" = EcomSalesHeader2."Attr. Wallet Processing Status"::Error;
 
         ParentLine.ReadIsolation := ParentLine.ReadIsolation::UpdLock;
         ParentLine.Get(ParentLine.RecordId());
+        if ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Processed then
+            exit(false);
 
         if UpdateRetryCount then
             ParentLine."Attr. Wallet Retry Count" += 1;
@@ -465,6 +544,29 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         EcomSalesHeader := EcomSalesHeader2;
         if Success then
             DigitalOrderNotifMgt.TryCreateEcomDigitalNotification(EcomSalesHeader2);
+        exit(true);
+    end;
+
+    internal procedure GetGaveUpContext(var PrevDocStatusWasError: Boolean; var MaxRetryCount: Integer)
+    begin
+        PrevDocStatusWasError := _PrevDocStatusWasError;
+        MaxRetryCount := _MaxWalletRetryCount;
+    end;
+
+    local procedure RecordFailedAttempt(var ParentLine: Record "NPR Ecom Sales Line"; var EcomCreateWalletTrySave: Codeunit "NPR EcomCreateWalletTrySave"; EcomSalesHeader: Record "NPR Ecom Sales Header"; UpdateRetryCount: Boolean; AttemptErrorText: Text): Boolean
+    begin
+        Clear(EcomCreateWalletTrySave);
+        EcomCreateWalletTrySave.SetCreationResult(false, AttemptErrorText, UpdateRetryCount, EcomSalesHeader);
+        exit(EcomCreateWalletTrySave.Run(ParentLine));
+    end;
+
+    local procedure BuildAttemptErrorText(CreationSucceeded: Boolean; CreationErrorText: Text; SaveErrorText: Text): Text
+    var
+        CreationAndSaveErrorLbl: Label 'Creation: %1 | Save: %2', Locked = true;
+    begin
+        if CreationSucceeded then
+            exit(SaveErrorText);
+        exit(StrSubstNo(CreationAndSaveErrorLbl, CopyStr(CreationErrorText, 1, 240), CopyStr(SaveErrorText, 1, 240)));
     end;
 
     local procedure CalculateWalletDocStatus(var EcomSalesHeader: Record "NPR Ecom Sales Header")
