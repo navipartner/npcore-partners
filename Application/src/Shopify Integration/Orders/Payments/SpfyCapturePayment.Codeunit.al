@@ -825,7 +825,7 @@ codeunit 6184804 "NPR Spfy Capture Payment"
     /// <summary>
     /// Marks the line captured when Shopify settled its transaction, and returns whether Shopify took the money for it.
     /// </summary>
-    local procedure SetPmtLineAsCaptured(CurrentTransaction: JsonToken; Transactions: JsonArray; ShopifyTransactionKind: Text; CurrentTransactionID: Text[30]; var PaymentLine: Record "NPR Magento Payment Line"): Boolean
+    internal procedure SetPmtLineAsCaptured(CurrentTransaction: JsonToken; Transactions: JsonArray; ShopifyTransactionKind: Text; CurrentTransactionID: Text[30]; var PaymentLine: Record "NPR Magento Payment Line"): Boolean
     var
         ShopifyOrderTransaction: JsonToken;
         ShopifyOrderTransactionsAsArray: JsonArray;

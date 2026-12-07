@@ -12,8 +12,13 @@ codeunit 85576 "NPR Spfy Ord Amt Billing Tests"
         _LibInventory: Codeunit "Library - Inventory";
         _LibSales: Codeunit "Library - Sales";
         _CardGLAccountNo: Code[20];
+        _EcomStoreCode: Code[20];
+        _EcomItemNo: Code[20];
+        _EcomCustomerNo: Code[20];
         _TransactionNo: Integer;
+        _OrderNo: Integer;
         _Initialized: Boolean;
+        _EcomOrdersInitialized: Boolean;
 
     [Test]
     procedure CapturedLinePostedInFull_PostingQueuesNoSecondAmountEvent()
@@ -562,6 +567,248 @@ codeunit 85576 "NPR Spfy Ord Amt Billing Tests"
         _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A transaction already billed must not be billed again when its ecommerce document is deleted and processed again a second time.');
     end;
 
+    [Test]
+    procedure SaleAtImport_SalesOrderCreationBillsTheLineOnce()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        ShopifyTransactionID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A Shopify order the customer paid with a sale is billed when the ecommerce route creates its sales order, because the stored order data shows Shopify already took the money.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by a successful sale, stored as order data on its log entry, and its ecommerce document
+        _TransactionNo += 1;
+        ShopifyTransactionID := TransactionId();
+        DateAuthorized := WorkDate() - 2;
+        CreateShopifyEcomOrderPaidBy(ShopifyTransactionID, DateAuthorized, true, TransactionJson(ShopifyTransactionID, 'SALE', '', OrderAmount(), 0, DateAuthorized), EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order's payment line is captured on the date of the sale
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(DateAuthorized, PaymentLine."Date Captured", 'A line paid by a sale must be captured on the date of the sale.');
+        // [THEN] Exactly one presentment and one shop currency amount event are queued, each for the order amount
+        _LibBilling.AssertSingleAmountQueueEntry(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id", "NPR Billing Event Type"::ECOM_SHOPIFY_ORDERS_AMOUNT_PRESENTMENT, OrderAmount());
+        _LibBilling.AssertSingleAmountQueueEntry(PaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", "NPR Billing Event Type"::ECOM_SHOPIFY_ORDERS_AMOUNT_SHOP, OrderAmount());
+        _Assert.AreEqual(2, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'Creating the sales order must bill the captured line once in each currency.');
+        // [THEN] Both events carry the Shopify order and transaction and are marked as billed on capture
+        AssertAmountEventMetadata(PaymentLine, EcomSalesHeader."External No.", ShopifyTransactionID, 'capture', false);
+    end;
+
+    [Test]
+    procedure CapturedAuthorizationAtImport_IsBilledOnceOnTheCaptureDate()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        AuthorizationID: Text[30];
+        CaptureID: Text[30];
+        DateAuthorized: Date;
+        DateCaptured: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] An authorization Shopify already captured in full before the import is billed once when the sales order is created, and the line is captured on the date of the capture.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by an authorization with nothing left unsettled and a successful capture of it a day later, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        AuthorizationID := TransactionId();
+        _TransactionNo += 1;
+        CaptureID := TransactionId();
+        DateAuthorized := WorkDate() - 3;
+        DateCaptured := WorkDate() - 1;
+        CreateShopifyEcomOrderPaidBy(AuthorizationID, DateAuthorized, true,
+            TransactionJson(AuthorizationID, 'AUTHORIZATION', '', OrderAmount(), 0, DateAuthorized) + ',' +
+            TransactionJson(CaptureID, 'CAPTURE', AuthorizationID, OrderAmount(), 0, DateCaptured),
+            EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order's payment line is captured on the date of the capture
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(DateCaptured, PaymentLine."Date Captured", 'A captured authorization must be captured on the date of its capture.');
+        // [THEN] The line is billed once in each currency
+        _LibBilling.AssertSingleAmountQueueEntry(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id", "NPR Billing Event Type"::ECOM_SHOPIFY_ORDERS_AMOUNT_PRESENTMENT, OrderAmount());
+        _Assert.AreEqual(2, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'Creating the sales order must bill the captured authorization once in each currency.');
+    end;
+
+    [Test]
+    procedure OpenAuthorizationAtImport_IsNeitherMarkedNorBilled()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        AuthorizationID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] An authorization Shopify still holds open at import is left for the capture request: creating the sales order neither marks it captured nor bills it.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by an authorization with the whole amount still unsettled, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        AuthorizationID := TransactionId();
+        DateAuthorized := WorkDate() - 1;
+        CreateShopifyEcomOrderPaidBy(AuthorizationID, DateAuthorized, true, TransactionJson(AuthorizationID, 'AUTHORIZATION', '', OrderAmount(), OrderAmount(), DateAuthorized), EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order's payment line is not captured
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'An open authorization must not be marked captured.');
+        // [THEN] No amount event is queued and the line holds no event id
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'An open authorization must not be billed.');
+        _Assert.IsTrue(IsNullGuid(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'An open authorization must not get a billing event id.');
+    end;
+
+    [Test]
+    procedure SaleRefundedInTheLaterEntryOfTheOrder_IsNeitherMarkedNorBilled()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        ClosedEntry: Record "NPR Spfy Event Log Entry";
+        LibSpfyImport: Codeunit "NPR Library Spfy Import";
+        OrderData: JsonToken;
+        SaleID: Text[30];
+        RefundID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+        OrderDataTok: Label '{"data":{"order":{"id":"gid://shopify/Order/%1","transactions":[%2]}}}', Locked = true;
+    begin
+        // [SCENARIO] When the order's Open entry stored only the sale and its later Closed entry stored the sale and a refund of part of it, creating the sales order goes by the later data, so the line is neither marked captured nor billed for an amount Shopify no longer kept.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300, its Open entry storing a successful sale of 300, and its ecommerce document
+        _TransactionNo += 1;
+        SaleID := TransactionId();
+        DateAuthorized := WorkDate() - 2;
+        CreateShopifyEcomOrderPaidBy(SaleID, DateAuthorized, true, TransactionJson(SaleID, 'SALE', '', OrderAmount(), 0, DateAuthorized), EcomSalesHeader);
+
+        // [GIVEN] A later Closed entry of the same order storing the sale and a refund of 100 of it
+        _TransactionNo += 1;
+        RefundID := TransactionId();
+        LibSpfyImport.InsertOrderLogEntry(ClosedEntry, _EcomStoreCode, EcomSalesHeader."External No.", "NPR SpfyEventLogDocType"::Order, "NPR SpfyAPIDocumentStatus"::Closed, CreateDateTime(WorkDate(), 130000T));
+        OrderData.ReadFrom(StrSubstNo(OrderDataTok, EcomSalesHeader."External No.", TransactionJson(SaleID, 'SALE', '', OrderAmount(), 0, DateAuthorized) + ',' + TransactionJson(RefundID, 'REFUND', SaleID, 100, 0, WorkDate())));
+        LibSpfyImport.WriteOrderDataBlob(ClosedEntry, OrderData);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order's payment line is not captured
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'A sale refunded in the later data must not be marked captured at creation.');
+        // [THEN] No amount event is queued
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A sale refunded in the later data must not be billed at creation.');
+    end;
+
+    [Test]
+    procedure VoidedAuthorizationAtImport_IsNeitherMarkedNorBilled()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        AuthorizationID: Text[30];
+        VoidID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] An authorization with nothing left unsettled and no successful capture was voided or expired, so Shopify took no money: creating the sales order neither marks it captured nor bills it.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by an authorization with nothing unsettled and a void of it, but no capture, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        AuthorizationID := TransactionId();
+        _TransactionNo += 1;
+        VoidID := TransactionId();
+        DateAuthorized := WorkDate() - 2;
+        CreateShopifyEcomOrderPaidBy(AuthorizationID, DateAuthorized, true,
+            TransactionJson(AuthorizationID, 'AUTHORIZATION', '', OrderAmount(), 0, DateAuthorized) + ',' +
+            TransactionJson(VoidID, 'VOID', AuthorizationID, OrderAmount(), 0, WorkDate() - 1),
+            EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order's payment line is not captured
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'A voided authorization must not be marked captured.');
+        // [THEN] No amount event is queued and the line holds no event id
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A voided authorization must not be billed.');
+        _Assert.IsTrue(IsNullGuid(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'A voided authorization must not get a billing event id.');
+    end;
+
+    [Test]
+    procedure BilledAtCreationThenPosted_PostingQueuesNothing()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        OrderPaymentLine: Record "NPR Magento Payment Line";
+        InvoicePaymentLine: Record "NPR Magento Payment Line";
+        ShopifyTransactionID: Text[30];
+        DateAuthorized: Date;
+        InvoiceNo: Code[20];
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A Shopify order billed when the ecommerce route created its sales order is not billed again when the order is posted, because the invoice line carries the stored event ids.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by a successful sale, processed into a sales order that billed its payment line
+        _TransactionNo += 1;
+        ShopifyTransactionID := TransactionId();
+        DateAuthorized := WorkDate() - 1;
+        CreateShopifyEcomOrderPaidBy(ShopifyTransactionID, DateAuthorized, true, TransactionJson(ShopifyTransactionID, 'SALE', '', OrderAmount(), 0, DateAuthorized), EcomSalesHeader);
+        ProcessEcomDocument(EcomSalesHeader);
+        FindOrderPaymentLine(EcomSalesHeader, OrderPaymentLine);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, EcomSalesHeader."Created Doc No.");
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The sales order is shipped and invoiced
+        InvoiceNo := _LibSales.PostSalesDocument(SalesHeader, true, true);
+
+        // [THEN] The posted invoice line keeps both event ids stored when the sales order was created
+        FindInvoicePaymentLine(InvoiceNo, InvoicePaymentLine);
+        _Assert.IsFalse(IsNullGuid(OrderPaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'Creating the sales order must have billed the line.');
+        _Assert.AreEqual(OrderPaymentLine."NPR Spfy Ord.Amt.PCY Event Id", InvoicePaymentLine."NPR Spfy Ord.Amt.PCY Event Id", 'The invoice line must keep the presentment currency event id stored at creation.');
+        _Assert.AreEqual(OrderPaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", InvoicePaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", 'The invoice line must keep the shop currency event id stored at creation.');
+        // [THEN] Posting queued no amount event
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'Posting an order billed at creation must not bill it again.');
+    end;
+
+    [Test]
+    procedure NoOrderData_SalesOrderIsCreatedUnbilled()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        ShopifyTransactionID: Text[30];
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] Without stored order data the ecommerce route still creates the sales order, and leaves its payment line uncaptured and unbilled for the capture request to settle.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by a sale, whose log entry has no stored order data, and its ecommerce document
+        _TransactionNo += 1;
+        ShopifyTransactionID := TransactionId();
+        CreateShopifyEcomOrderPaidBy(ShopifyTransactionID, WorkDate() - 1, false, '', EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] The sales order has a payment line that is not captured
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'Without stored order data the line must not be marked captured.');
+        // [THEN] No amount event is queued
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'Without stored order data nothing must be billed at creation.');
+    end;
+
     local procedure Initialize()
     var
         SalesSetup: Record "Sales & Receivables Setup";
@@ -771,6 +1018,268 @@ codeunit 85576 "NPR Spfy Ord Amt Billing Tests"
         PaymentLine.SetRange("Document No.", InvoiceNo);
         PaymentLine.SetRange("Payment Type", PaymentLine."Payment Type"::"Payment Method");
         PaymentLine.FindFirst();
+    end;
+
+    [Test]
+    procedure SalePartlyRefundedBeforeImport_IsNotBilledAtCreation()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        SaleID: Text[30];
+        RefundID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A sale Shopify partly refunded before the import is not billed when the sales order is created, because its line still carries the gross amount and a billing event keeps the first amount it gets.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by a sale of 300 and a successful refund of 100 against it, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        SaleID := TransactionId();
+        _TransactionNo += 1;
+        RefundID := TransactionId();
+        DateAuthorized := WorkDate() - 2;
+        CreateShopifyEcomOrderPaidBy(SaleID, DateAuthorized, true,
+            TransactionJson(SaleID, 'SALE', '', OrderAmount(), 0, DateAuthorized) + ',' +
+            TransactionJson(RefundID, 'REFUND', SaleID, 100, 0, DateAuthorized),
+            EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] No amount event is queued and the line holds no event id, so the capture request or posting bills what Shopify kept
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A partly refunded sale must not be billed at its gross amount.');
+        _Assert.IsTrue(IsNullGuid(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'A partly refunded sale must not get a billing event id at creation.');
+    end;
+
+    [Test]
+    procedure AuthorizationPartlyCapturedBeforeImport_IsNotBilledAtCreation()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        AuthorizationID: Text[30];
+        CaptureID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] An authorization of 300 of which Shopify captured only 200, with nothing left unsettled, is not billed at 300 when the sales order is created.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by an authorization with nothing unsettled and one successful capture of 200, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        AuthorizationID := TransactionId();
+        _TransactionNo += 1;
+        CaptureID := TransactionId();
+        DateAuthorized := WorkDate() - 3;
+        CreateShopifyEcomOrderPaidBy(AuthorizationID, DateAuthorized, true,
+            TransactionJson(AuthorizationID, 'AUTHORIZATION', '', OrderAmount(), 0, DateAuthorized) + ',' +
+            TransactionJson(CaptureID, 'CAPTURE', AuthorizationID, 200, 0, WorkDate() - 1),
+            EcomSalesHeader);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] No amount event is queued and the line holds no event id
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A partly captured authorization must not be billed at the authorized amount.');
+        _Assert.IsTrue(IsNullGuid(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'A partly captured authorization must not get a billing event id at creation.');
+    end;
+
+    [Test]
+    procedure SaleWithAnotherPaymentLineOfTheSameTransaction_IsNotBilledAtCreation()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        OtherPaymentLine: Record "NPR Magento Payment Line";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        SaleID: Text[30];
+        DateAuthorized: Date;
+        StartEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A sale that already has another payment line, such as the part captured for a virtual item, is not billed when the sales order is created, because billing ids are kept per transaction and only one line of it could get its ids back if the order were deleted and created again.
+        Initialize();
+
+        // [GIVEN] A Shopify order of 300 paid by a sale of 300, stored as order data, and its ecommerce document
+        _TransactionNo += 1;
+        SaleID := TransactionId();
+        DateAuthorized := WorkDate() - 2;
+        CreateShopifyEcomOrderPaidBy(SaleID, DateAuthorized, true, TransactionJson(SaleID, 'SALE', '', OrderAmount(), 0, DateAuthorized), EcomSalesHeader);
+
+        // [GIVEN] Another payment line of the same sale on another document
+        OtherPaymentLine.Init();
+        OtherPaymentLine."Document Table No." := Database::"Sales Header";
+        OtherPaymentLine."Document Type" := OtherPaymentLine."Document Type"::Order;
+        OtherPaymentLine."Document No." := CopyStr('D10OTHER' + SaleID, 1, MaxStrLen(OtherPaymentLine."Document No."));
+        OtherPaymentLine."Line No." := 10000;
+        OtherPaymentLine."Payment Type" := OtherPaymentLine."Payment Type"::"Payment Method";
+        OtherPaymentLine.Amount := 50;
+        OtherPaymentLine.Insert();
+        SpfyAssignedIDMgt.AssignShopifyID(OtherPaymentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", SaleID, false);
+        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
+
+        // [WHEN] The ecommerce document is processed into a sales order
+        ProcessEcomDocument(EcomSalesHeader);
+
+        // [THEN] No amount event is queued for the sales order's line
+        FindOrderPaymentLine(EcomSalesHeader, PaymentLine);
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A line sharing its transaction with another line must not be billed at creation.');
+        _Assert.IsTrue(IsNullGuid(PaymentLine."NPR Spfy Ord.Amt.PCY Event Id"), 'A line sharing its transaction with another line must not get a billing event id at creation.');
+    end;
+
+    /// <summary>
+    /// What the ecommerce route needs to build a Shopify sales order: the store with its ecommerce store and location, a stocked item, a customer, and a payment mapping to a payment method that balances on the card account.
+    /// </summary>
+    local procedure InitializeEcomOrders()
+    var
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        PaymentMethod: Record "Payment Method";
+        LibERM: Codeunit "Library - ERM";
+        LibECommerce: Codeunit "NPR Library - E-Commerce";
+        LibSpfyImport: Codeunit "NPR Library Spfy Import";
+        Sku: Code[20];
+        ItemNo: Code[20];
+    begin
+        if _EcomOrdersInitialized then
+            exit;
+
+        LibSpfyImport.SetupSimpleItemOrder(_EcomStoreCode, Sku, ItemNo);
+        _EcomItemNo := _LibInventory.CreateItemNo();
+        LibECommerce.IncreaseItemInventoryOnLocation(_EcomItemNo, 100, 'SPFYLOC');
+        _EcomCustomerNo := _LibSales.CreateCustomerNo();
+
+        LibERM.CreatePaymentMethod(PaymentMethod);
+        PaymentMethod."Bal. Account Type" := PaymentMethod."Bal. Account Type"::"G/L Account";
+        PaymentMethod."Bal. Account No." := _CardGLAccountNo;
+        PaymentMethod.Modify();
+        PaymentMapping.Init();
+        PaymentMapping."External Payment Method Code" := EcomPaymentCode();
+        PaymentMapping."External Payment Type" := EcomPaymentCode();
+        PaymentMapping."Payment Method Code" := PaymentMethod.Code;
+        PaymentMapping.Insert();
+
+        _EcomOrdersInitialized := true;
+        Commit();
+    end;
+
+    /// <summary>
+    /// A Shopify order of OrderAmount() for one item, paid by the Shopify transaction PaymentTransactionID, as the ecommerce import leaves it: the log entry, with the order's transactions stored as its order data when StoreOrderData is set, and the ecommerce document with its item line and payment line.
+    /// </summary>
+    local procedure CreateShopifyEcomOrderPaidBy(PaymentTransactionID: Text[30]; DateAuthorized: Date; StoreOrderData: Boolean; TransactionsJsonText: Text; var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
+        GLSetup: Record "General Ledger Setup";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
+        LibSpfyImport: Codeunit "NPR Library Spfy Import";
+        OrderData: JsonToken;
+        ShopifyOrderId: Text[30];
+        OrderDataTok: Label '{"data":{"order":{"id":"gid://shopify/Order/%1","transactions":[%2]}}}', Locked = true;
+    begin
+        InitializeEcomOrders();
+        GLSetup.Get();
+        _OrderNo += 1;
+        ShopifyOrderId := Format(173000000 + _OrderNo, 0, 9);
+
+        LibSpfyImport.InsertOrderLogEntry(LogEntry, _EcomStoreCode, ShopifyOrderId, "NPR SpfyEventLogDocType"::Order, "NPR SpfyAPIDocumentStatus"::Open, CreateDateTime(WorkDate(), 120000T));
+        if StoreOrderData then begin
+            OrderData.ReadFrom(StrSubstNo(OrderDataTok, ShopifyOrderId, TransactionsJsonText));
+            LibSpfyImport.WriteOrderDataBlob(LogEntry, OrderData);
+        end;
+
+        Clear(EcomSalesHeader);
+        EcomSalesHeader."Document Type" := EcomSalesHeader."Document Type"::Order;
+        EcomSalesHeader."Document Source" := EcomSalesHeader."Document Source"::Shopify;
+        EcomSalesHeader."External No." := ShopifyOrderId;
+        EcomSalesHeader."Ecommerce Store Code" := LibSpfyImport.EcStoreCode();
+        EcomSalesHeader."Sell-to Customer No." := _EcomCustomerNo;
+        EcomSalesHeader."API Version Date" := EcomSalesDocImplV2.GetApiVersion();
+        EcomSalesHeader."Received Date" := WorkDate();
+        EcomSalesHeader.Insert(true);
+
+        EcomSalesLine.Init();
+        EcomSalesLine."Document Entry No." := EcomSalesHeader."Entry No.";
+        EcomSalesLine."Line No." := 10000;
+        EcomSalesLine."Document Type" := EcomSalesHeader."Document Type";
+        EcomSalesLine."External Document No." := EcomSalesHeader."External No.";
+        EcomSalesLine.Type := EcomSalesLine.Type::Item;
+        EcomSalesLine.Subtype := EcomSalesLine.Subtype::Item;
+        EcomSalesLine."No." := _EcomItemNo;
+        EcomSalesLine.Quantity := 1;
+        EcomSalesLine."Unit Price" := OrderAmount();
+        EcomSalesLine."Line Amount" := OrderAmount();
+        EcomSalesLine.Insert(true);
+
+        EcomSalesPmtLine.Init();
+        EcomSalesPmtLine."Document Entry No." := EcomSalesHeader."Entry No.";
+        EcomSalesPmtLine."Line No." := 10000;
+        EcomSalesPmtLine."Document Type" := EcomSalesHeader."Document Type";
+        EcomSalesPmtLine."External Document No." := EcomSalesHeader."External No.";
+        EcomSalesPmtLine."Payment Method Type" := EcomSalesPmtLine."Payment Method Type"::"Payment Method";
+        EcomSalesPmtLine."External Payment Method Code" := EcomPaymentCode();
+        EcomSalesPmtLine."External Payment Type" := EcomPaymentCode();
+        EcomSalesPmtLine."Payment Reference" := PaymentTransactionID;
+        EcomSalesPmtLine."Shopify ID" := PaymentTransactionID;
+        EcomSalesPmtLine.Amount := OrderAmount();
+        EcomSalesPmtLine."Amount (Store Currency)" := OrderAmount();
+        EcomSalesPmtLine."Store Currency Code" := GLSetup."LCY Code";
+        EcomSalesPmtLine."Date Authorized" := DateAuthorized;
+        EcomSalesPmtLine.Insert(true);
+    end;
+
+    /// <summary>
+    /// One successful Shopify order transaction in the shape the order import stores it, in the local currency.
+    /// </summary>
+    local procedure TransactionJson(ShopifyTransactionID: Text[30]; Kind: Text; ParentTransactionID: Text[30]; Amount: Decimal; UnsettledAmount: Decimal; ProcessedOn: Date): Text
+    var
+        GLSetup: Record "General Ledger Setup";
+        ParentTransaction: Text;
+        ProcessedAt: Text;
+        MoneySetTok: Label '{"presentmentMoney":{"amount":"%1","currencyCode":"%2"},"shopMoney":{"amount":"%1","currencyCode":"%2"}}', Locked = true;
+        ParentTok: Label '{"id":"gid://shopify/OrderTransaction/%1","kind":"AUTHORIZATION"}', Locked = true;
+        TransactionTok: Label '{"id":"gid://shopify/OrderTransaction/%1","kind":"%2","status":"SUCCESS","gateway":"shopify_payments","processedAt":"%3","createdAt":"%3","parentTransaction":%4,"amountSet":%5,"totalUnsettledSet":%6}', Locked = true;
+    begin
+        GLSetup.Get();
+        ParentTransaction := 'null';
+        if ParentTransactionID <> '' then
+            ParentTransaction := StrSubstNo(ParentTok, ParentTransactionID);
+        ProcessedAt := Format(CreateDateTime(ProcessedOn, 120000T), 0, 9);
+        exit(StrSubstNo(TransactionTok, ShopifyTransactionID, Kind, ProcessedAt, ParentTransaction,
+            StrSubstNo(MoneySetTok, Format(Amount, 0, 9), GLSetup."LCY Code"),
+            StrSubstNo(MoneySetTok, Format(UnsettledAmount, 0, 9), GLSetup."LCY Code")));
+    end;
+
+    local procedure ProcessEcomDocument(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        EcomSalesDocProcess: Codeunit "NPR EcomSalesDocProcess";
+    begin
+        Commit();
+        EcomSalesDocProcess.SetShowError(true);
+        EcomSalesDocProcess.Run(EcomSalesHeader);
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        _Assert.AreNotEqual('', EcomSalesHeader."Created Doc No.", 'The ecommerce document must have become a sales order.');
+    end;
+
+    local procedure FindOrderPaymentLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; var PaymentLine: Record "NPR Magento Payment Line")
+    begin
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", PaymentLine."Document Type"::Order);
+        PaymentLine.SetRange("Document No.", EcomSalesHeader."Created Doc No.");
+        PaymentLine.SetRange("Payment Type", PaymentLine."Payment Type"::"Payment Method");
+        PaymentLine.FindFirst();
+    end;
+
+    local procedure OrderAmount(): Decimal
+    begin
+        exit(300);
+    end;
+
+    local procedure EcomPaymentCode(): Code[50]
+    begin
+        exit('SPFYBILLCARD');
     end;
 
     local procedure TransactionId(): Text[30]

@@ -463,6 +463,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     internal procedure FinalizeSalesOrder(SalesHeader: Record "Sales Header"; EcomSalesHeader: Record "NPR Ecom Sales Header")
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        OrderDataEntry: Record "NPR Spfy Event Log Entry";
         SpfyOrderMgt: Codeunit "NPR Spfy Order Mgt.";
     begin
         if not GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry) then
@@ -470,6 +471,163 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         SpfyEventLogEntry.Modify();
         SpfyEventLogEntry.RegisterEvent(SpfyEventLogEntry);
         SpfyOrderMgt.HandleClickCollectOrder(SpfyEventLogEntry."Store Code", SalesHeader);
+        if FindNewestEntryWithOrderData(SpfyEventLogEntry, OrderDataEntry) then
+            MarkPaymentLinesCapturedAtImport(SalesHeader, OrderDataEntry);
+    end;
+
+    /// <summary>
+    /// Each entry of the order stores the order as Shopify answered when the entry was processed, and a later answer only adds what happened since, such as a refund.
+    /// The newest stored order is therefore the one that can show an amount is no longer what Shopify kept; the first entry found for the order may be an older Open one.
+    /// </summary>
+    local procedure FindNewestEntryWithOrderData(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var OrderDataEntry: Record "NPR Spfy Event Log Entry"): Boolean
+    begin
+        OrderDataEntry.SetRange("Shopify ID", SpfyEventLogEntry."Shopify ID");
+        OrderDataEntry.SetRange("Document Type", SpfyEventLogEntry."Document Type");
+        OrderDataEntry.SetRange("Store Code", SpfyEventLogEntry."Store Code");
+        OrderDataEntry.Ascending(false);
+        if OrderDataEntry.FindSet() then
+            repeat
+                OrderDataEntry.CalcFields("Order Data");
+                if OrderDataEntry."Order Data".HasValue() then
+                    exit(true);
+            until OrderDataEntry.Next() = 0;
+        exit(false);
+    end;
+
+    /// <summary>
+    /// Marks the order's payment lines captured and bills them when the transactions stored at import show Shopify already took the money, by the same rule the legacy import applies.
+    /// A billing event keeps the first amount it is registered with, so a line is billed here only when the stored transactions prove its amount is what Shopify kept; any other line is left to the capture request or posting, as before.
+    /// Without stored order data nothing is marked: the capture request finds the money later.
+    /// </summary>
+    local procedure MarkPaymentLinesCapturedAtImport(SalesHeader: Record "Sales Header"; SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        PaymentLineToMark: Record "NPR Magento Payment Line";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
+        OrderData: JsonToken;
+        Transaction: JsonToken;
+        Transactions: JsonToken;
+        OrderDataText: Text;
+        TransactionID: Text[30];
+    begin
+        if SalesHeader."Document Type" <> SalesHeader."Document Type"::Order then
+            exit;
+        OrderDataText := SpfyAPIEventLogMgt.GetOrderData(SpfyEventLogEntry);
+        if OrderDataText = '' then
+            exit;
+        if not OrderData.ReadFrom(OrderDataText) then
+            exit;
+        if not OrderData.SelectToken('data.order.transactions', Transactions) then
+            exit;
+        if not Transactions.IsArray() then
+            exit;
+
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange("Payment Type", PaymentLine."Payment Type"::"Payment Method");
+        PaymentLine.SetRange("Date Captured", 0D);
+        if not PaymentLine.FindSet() then
+            exit;
+        repeat
+            PaymentLineToMark := PaymentLine;
+            TransactionID := SpfyAssignedIDMgt.GetAssignedShopifyID(PaymentLineToMark.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+            if TransactionID <> '' then
+                if FindTransaction(Transactions.AsArray(), TransactionID, Transaction) then
+                    if AmountSettledAsOnTheLine(Transactions.AsArray(), Transaction, TransactionID, PaymentLineToMark) then
+                        if SpfyCapturePayment.SetPmtLineAsCaptured(Transaction, Transactions.AsArray(), '', TransactionID, PaymentLineToMark) then begin
+                            SpfyPaymentGatewayHdlr.RegisterBillingEventsOnConfirmedCapture(PaymentLineToMark);
+                            PaymentLineToMark.Modify();
+                        end;
+        until PaymentLine.Next() = 0;
+    end;
+
+    /// <summary>
+    /// Whether the line's amount is exactly what Shopify kept of its transaction: the line is the transaction's only payment line, what the sale or the authorization's captures settled equals it, and nothing of it was refunded.
+    /// A later refresh or deletion could not take back an amount billed beyond that.
+    /// </summary>
+    local procedure AmountSettledAsOnTheLine(Transactions: JsonArray; Transaction: JsonToken; TransactionID: Text[30]; PaymentLine: Record "NPR Magento Payment Line"): Boolean
+    var
+        JsonHelper: Codeunit "NPR Json Helper";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        CandidateTransaction: JsonToken;
+        SettlingTransactionIds: List of [Text];
+        Kind: Text;
+        ParentId: Text;
+        SettledAmount: Decimal;
+    begin
+        if OtherPaymentLineOfTransactionExists(PaymentLine, TransactionID) then
+            exit(false);
+
+        SettlingTransactionIds.Add(TransactionID);
+        Kind := JsonHelper.GetJText(Transaction, 'kind', false).ToUpper();
+        case true of
+            SpfyCapturePayment.IsSaleTransaction(Kind):
+                SettledAmount := JsonHelper.GetJDecimal(Transaction, 'amountSet.presentmentMoney.amount', false);
+            SpfyCapturePayment.IsAuthorizationTransaction(Kind):
+                foreach CandidateTransaction in Transactions do
+                    if IsSuccessful(CandidateTransaction, 'CAPTURE') then
+                        if SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(CandidateTransaction, 'parentTransaction.id', false), '/') = TransactionID then begin
+                            SettledAmount += JsonHelper.GetJDecimal(CandidateTransaction, 'amountSet.presentmentMoney.amount', false);
+                            SettlingTransactionIds.Add(SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(CandidateTransaction, 'id', false), '/'));
+                        end;
+            else
+                exit(false);
+        end;
+        if SettledAmount <> PaymentLine.Amount then
+            exit(false);
+
+        foreach CandidateTransaction in Transactions do
+            if IsSuccessful(CandidateTransaction, 'REFUND') then begin
+                ParentId := SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(CandidateTransaction, 'parentTransaction.id', false), '/');
+                if SettlingTransactionIds.Contains(ParentId) then
+                    exit(false);
+            end;
+        exit(true);
+    end;
+
+    local procedure IsSuccessful(CandidateTransaction: JsonToken; Kind: Text): Boolean
+    var
+        JsonHelper: Codeunit "NPR Json Helper";
+    begin
+        if JsonHelper.GetJText(CandidateTransaction, 'kind', false).ToUpper() <> Kind then
+            exit(false);
+        exit(JsonHelper.GetJText(CandidateTransaction, 'status', false).ToUpper() = 'SUCCESS');
+    end;
+
+    /// <summary>
+    /// Billing event ids are kept per transaction, so two lines of one transaction (a virtual item captured on the Ecommerce document and the remainder) cannot both get theirs back if the order is deleted and created again.
+    /// </summary>
+    local procedure OtherPaymentLineOfTransactionExists(PaymentLine: Record "NPR Magento Payment Line"; TransactionID: Text[30]): Boolean
+    var
+        SpfyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+    begin
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"NPR Magento Payment Line", "NPR Spfy ID Type"::"Entry ID", TransactionID, SpfyAssignedID);
+        if SpfyAssignedID.FindSet() then
+            repeat
+                if SpfyAssignedID."BC Record ID" <> PaymentLine.RecordId() then
+                    exit(true);
+            until SpfyAssignedID.Next() = 0;
+        exit(false);
+    end;
+
+    local procedure FindTransaction(Transactions: JsonArray; TransactionID: Text[30]; var Transaction: JsonToken): Boolean
+    var
+        JsonHelper: Codeunit "NPR Json Helper";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        CandidateTransaction: JsonToken;
+    begin
+        foreach CandidateTransaction in Transactions do
+            if SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(CandidateTransaction, 'id', false), '/') = TransactionID then begin
+                Transaction := CandidateTransaction;
+                exit(true);
+            end;
+        exit(false);
     end;
 
     internal procedure CheckIfShouldReleaseOrder(EcomSaleHeader: Record "NPR Ecom Sales Header"): Boolean
