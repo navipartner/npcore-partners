@@ -145,6 +145,7 @@ tableextension 6014407 "NPR Sales Cr.Memo Header" extends "Sales Cr.Memo Header"
         key(EcommSaleId; "NPR Inc Ecom Sale Id")
         {
         }
+        key("NPR RowVersion"; SystemRowVersion) { }
     }
     internal procedure OpenMagentPaymentLines() LookUpOk: Boolean
     var

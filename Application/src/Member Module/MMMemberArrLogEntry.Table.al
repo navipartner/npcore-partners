@@ -96,6 +96,7 @@
         }
 
         key(Key2; "External Membership No.", "External Member No.", "Event Type", "Response Type", "Local Date") { }
+        key(RowVersion; SystemRowVersion) { }
     }
 
     fieldgroups

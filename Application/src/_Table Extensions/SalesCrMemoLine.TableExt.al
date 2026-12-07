@@ -18,4 +18,8 @@ tableextension 6014527 "NPR SalesCrMemoLine" extends "Sales Cr.Memo Line"
             DataClassification = CustomerContent;
         }
     }
+    keys
+    {
+        key("NPR RowVersion"; SystemRowVersion) { }
+    }
 }

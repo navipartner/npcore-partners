@@ -18,4 +18,8 @@ tableextension 6014526 "NPR Sales Invoice Line" extends "Sales Invoice Line"
             DataClassification = CustomerContent;
         }
     }
+    keys
+    {
+        key("NPR RowVersion"; SystemRowVersion) { }
+    }
 }

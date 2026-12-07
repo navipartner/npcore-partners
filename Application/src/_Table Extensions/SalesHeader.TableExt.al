@@ -200,6 +200,10 @@ tableextension 6014432 "NPR Sales Header" extends "Sales Header"
         }
 #endif
     }
+    keys
+    {
+        key("NPR RowVersion"; SystemRowVersion) { }
+    }
 
     internal procedure OpenMagentPaymentLines() LookUpOk: Boolean
     var

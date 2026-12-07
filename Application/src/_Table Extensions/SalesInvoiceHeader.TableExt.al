@@ -216,6 +216,7 @@ tableextension 6014405 "NPR Sales Invoice Header" extends "Sales Invoice Header"
         key(EcommSaleId; "NPR Inc Ecom Sale Id")
         {
         }
+        key("NPR RowVersion"; SystemRowVersion) { }
     }
 }
 

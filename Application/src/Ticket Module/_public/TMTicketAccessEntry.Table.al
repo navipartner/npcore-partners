@@ -93,6 +93,7 @@
         key(Key2; "Ticket No.", "Admission Code")
         {
         }
+        key(RowVersion; SystemRowVersion) { }
     }
 
     fieldgroups
