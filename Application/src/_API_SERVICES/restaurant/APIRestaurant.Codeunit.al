@@ -7,10 +7,6 @@ codeunit 6248641 "NPR API Restaurant"
     var
         Restaurant: Record "NPR NPRE Restaurant";
         Json: Codeunit "NPR JSON Builder";
-        LogoHandler: Codeunit "NPR NPRERestaurantLogoHandler";
-        BackgroundHandler: Codeunit "NPR NPRERestBackgroundHandler";
-        LogoUrl: Text;
-        BackgroundUrl: Text;
     begin
         Request.SkipCacheIfNonStickyRequest(GetTableIds());
 
@@ -24,18 +20,8 @@ codeunit 6248641 "NPR API Restaurant"
                     .AddProperty('code', Restaurant.Code)
                     .AddProperty('name', Restaurant.Name)
                     .AddProperty('description', Restaurant."Name 2")
-                    .AddProperty('primaryColor', Restaurant."Menu Primary Color")
-                    .AddProperty('secondaryColor', Restaurant."Menu Secondary Color");
-
-                if LogoHandler.GetLogoUrl(Restaurant.SystemId, Enum::"NPR CloudflareMediaVariants"::MEDIUM, 172800, LogoUrl) then
-                    Json.AddProperty('logoUrl', LogoUrl);
-
-                if BackgroundHandler.GetBackgroundUrl(Restaurant.SystemId, Enum::"NPR CloudflareMediaVariants"::ORIGINAL, 172800, BackgroundUrl) then
-                    Json.AddProperty('backgroundUrl', BackgroundUrl);
-
-                Json.AddProperty('seatingSetupLastUpdated', Restaurant."Seating Setup Last Modified At");
-
-                Json.EndObject();
+                    .AddProperty('seatingSetupLastUpdated', Restaurant."Seating Setup Last Modified At")
+                    .EndObject();
             until Restaurant.Next() = 0;
         Json.EndArray();
 
@@ -45,7 +31,6 @@ codeunit 6248641 "NPR API Restaurant"
     local procedure GetTableIds() TableIds: List of [Integer]
     begin
         TableIds.Add(Database::"NPR NPRE Restaurant");
-        TableIds.Add(Database::"NPR CloudflareMediaLink");
     end;
 }
 

@@ -39,6 +39,12 @@
                     ToolTip = 'Specifies the default number of guests, when a new waiter pad is created at the restaurant. <Default> means that the value is going to be inherited from restaurant setup. Please note that the value may be overriden for each seating location.';
                     ApplicationArea = NPRRetail;
                 }
+                field("QR Card Payment Method"; Rec."QR Card Payment Method")
+                {
+                    ToolTip = 'Specifies the default POS payment method to use for QR code card payments in self-service scenarios. This can be mapped to a more specific card payment method via EFT BIN matching.';
+                    ApplicationArea = NPRRetail;
+                    Visible = false;
+                }
             }
             group("Kitchen Integration")
             {
@@ -98,41 +104,9 @@
                     }
                 }
             }
-            group(MenuSetup)
-            {
-                Caption = 'Menu Setup';
-                field("Menu Primary Color"; Rec."Menu Primary Color")
-                {
-                    ToolTip = 'Specifies the primary color (hex code) for the menus.';
-                    ApplicationArea = NPRRetail;
-                }
-                field("Menu Secondary Color"; Rec."Menu Secondary Color")
-                {
-                    ToolTip = 'Specifies the secondary color (hex code) for the menus.';
-                    ApplicationArea = NPRRetail;
-                }
-                field("QR Card Payment Method"; Rec."QR Card Payment Method")
-                {
-                    ToolTip = 'Specifies the default POS payment method to use for QR code card payments in self-service scenarios. This can be mapped to a more specific card payment method via EFT BIN matching.';
-                    ApplicationArea = NPRRetail;
-                    Visible = false;
-                }
-            }
         }
         area(factboxes)
         {
-#if not (BC17 or BC18 or BC19 or BC20 or BC21 or BC22)
-            part(RestaurantLogo; "NPR NPRERestaurantLogoFactBox")
-            {
-                ApplicationArea = NPRRetail;
-                SubPageLink = Code = field(Code);
-            }
-            part(RestaurantBackground; "NPR NPRERestBackgroundFactBox")
-            {
-                ApplicationArea = NPRRetail;
-                SubPageLink = Code = field(Code);
-            }
-#endif
             systempart(Control6014412; Notes)
             {
                 ApplicationArea = NPRRetail;

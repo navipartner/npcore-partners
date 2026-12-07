@@ -108,18 +108,27 @@
         }
         field(200; "Menu Logo Media Key"; Text[200])
         {
-            Caption = 'Menu Logo Media Key';
+            Caption = 'Menu Logo Media Key (Obsolete)';
             DataClassification = CustomerContent;
+            ObsoleteState = Pending;
+            ObsoleteTag = '2026-11-25';
+            ObsoleteReason = 'Restaurant branding is managed in the self-service portal.';
         }
         field(210; "Menu Primary Color"; Code[7])
         {
-            Caption = 'Menu Primary Color';
+            Caption = 'Menu Primary Color (Obsolete)';
             DataClassification = CustomerContent;
+            ObsoleteState = Pending;
+            ObsoleteTag = '2026-11-25';
+            ObsoleteReason = 'Restaurant branding is managed in the self-service portal.';
         }
         field(220; "Menu Secondary Color"; Code[7])
         {
-            Caption = 'Menu Secondary Color';
+            Caption = 'Menu Secondary Color (Obsolete)';
             DataClassification = CustomerContent;
+            ObsoleteState = Pending;
+            ObsoleteTag = '2026-11-25';
+            ObsoleteReason = 'Restaurant branding is managed in the self-service portal.';
         }
         field(230; "QR Card Payment Method"; Code[10])
         {
