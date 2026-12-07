@@ -7,6 +7,7 @@ codeunit 6185072 "NPR POSAction:ChangePmtMethodB"
         Membership: Record "NPR MM Membership";
         MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
         MMMemberPaymentMethod: Record "NPR MM Member Payment Method";
+        PaymentMethodMgt: Codeunit "NPR MM Payment Method Mgt.";
         MemberPaymentMethodChangeLbl: Label 'The default membership payment method for membership %1 was changed to %2.', Comment = '%1 - memberhsip no., mm payment method';
         MembershipHasNoPaymentMethodsAssociatedErr: Label 'The selected membership has no existing payment methods associated.';
         FilterString: Text;
@@ -37,6 +38,7 @@ codeunit 6185072 "NPR POSAction:ChangePmtMethodB"
         MMMemberPaymentMethod.Modify();
 
         MembershipPmtMethodMap.Get(MMMemberPaymentMethod.SystemId, Membership.SystemId);
+        PaymentMethodMgt.RecordDefaultPaymentMethodChange(Membership.SystemId, MMMemberPaymentMethod);
         MembershipPmtMethodMap.Validate(Default, true);
         MembershipPmtMethodMap.Modify();
 

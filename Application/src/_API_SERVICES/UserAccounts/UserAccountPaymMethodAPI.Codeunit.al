@@ -136,6 +136,7 @@ codeunit 6248418 "NPR UserAccountPaymMethodAPI"
             foreach MembershipIdTok in MembershipArrayTok.AsArray() do begin
                 Evaluate(MembershipId, MembershipIdTok.AsValue().AsText());
                 Membership.GetBySystemId(MembershipId); // ensure that membership exists
+                PaymentMethodMgt.RecordDefaultPaymentMethodChange(MembershipId, MemberPaymentMethod);
                 if (not MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, MembershipId)) then begin
                     MembershipPmtMethodMap.Init();
                     MembershipPmtMethodMap.MembershipId := MembershipId;

@@ -68,6 +68,10 @@ enum 6059827 "NPR MembershipApiFunctions"
     {
         Caption = 'Delete a payment method';
     }
+    value(205; UPDATE_MEMBERSHIP_PAYMENT_METHOD)
+    {
+        Caption = 'Update a payment method on a membership';
+    }
 
 
     value(300; FIND_MEMBER)

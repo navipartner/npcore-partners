@@ -200,6 +200,9 @@ codeunit 6185113 "NPR MembershipsAPI" implements "NPR API Request Handler"
         if (Request.Match('PATCH', '/membership/paymentMethods/:paymentMethodId')) then
             exit(Handle(_ApiFunction::UPDATE_PAYMENT_METHOD, Request));
 
+        if (Request.Match('PATCH', '/membership/:membershipId/paymentMethods/:paymentMethodId')) then
+            exit(Handle(_ApiFunction::UPDATE_MEMBERSHIP_PAYMENT_METHOD, Request));
+
         if (Request.Match('PATCH', '/membership/member/:memberId')) then
             exit(Handle(_ApiFunction::UPDATE_MEMBER, Request));
 

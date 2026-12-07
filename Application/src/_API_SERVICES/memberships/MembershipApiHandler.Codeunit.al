@@ -200,6 +200,9 @@ codeunit 6185122 "NPR MembershipApiHandler"
             _ApiFunction::UPDATE_PAYMENT_METHOD:
                 _Response := PaymentMethodApiAgent.UpdatePaymentMethod(_Request);
 
+            _ApiFunction::UPDATE_MEMBERSHIP_PAYMENT_METHOD:
+                _Response := PaymentMethodApiAgent.UpdateMembershipPaymentMethod(_Request);
+
             _ApiFunction::DELETE_PAYMENT_METHOD:
                 _Response := PaymentMethodApiAgent.DeletePaymentMethod(_Request);
 

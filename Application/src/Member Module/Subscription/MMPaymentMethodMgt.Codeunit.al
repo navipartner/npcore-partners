@@ -99,6 +99,7 @@ codeunit 6185075 "NPR MM Payment Method Mgt."
         end;
 
         if not MembershipPmtMethodMap.Default then begin
+            RecordDefaultPaymentMethodChange(Membership.SystemId, MemberPaymentMethod);
             MembershipPmtMethodMap.Validate(Default, true);
             MembershipPmtMethodMap.Modify(true);
         end;
@@ -208,12 +209,16 @@ codeunit 6185075 "NPR MM Payment Method Mgt."
     internal procedure DeleteMemberPaymentMethod(CurrEftTransactionRequest: Record "NPR EFT Transaction Request")
     var
         MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        PaymentMethodToDelete: Record "NPR MM Member Payment Method";
     begin
         MemberPaymentMethod.Reset();
         MemberPaymentMethod.SetCurrentKey("Created from System Id");
         MemberPaymentMethod.SetRange("Created from System Id", CurrEftTransactionRequest.SystemId);
-        if not MemberPaymentMethod.IsEmpty then
-            MemberPaymentMethod.DeleteAll(true);
+        if MemberPaymentMethod.FindSet() then
+            repeat
+                PaymentMethodToDelete := MemberPaymentMethod;
+                DeletePaymentMethod(PaymentMethodToDelete);
+            until MemberPaymentMethod.Next() = 0;
     end;
 
     local procedure DeleteMemberPaymentMethod(SalesLinePOS: Record "NPR POS Sale Line")
@@ -294,6 +299,118 @@ codeunit 6185075 "NPR MM Payment Method Mgt."
             exit(false);
         MembershipPmtMethodMap.SetRange(Default);
         exit(MembershipPmtMethodMap.FindFirst());
+    end;
+
+    internal procedure IsPaymentMethodInUse(MemberPaymentMethod: Record "NPR MM Member Payment Method"; var Membership: Record "NPR MM Membership"): Boolean
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Subscription: Record "NPR MM Subscription";
+    begin
+        MembershipPmtMethodMap.SetRange(PaymentMethodId, MemberPaymentMethod.SystemId);
+        if MembershipPmtMethodMap.FindSet() then
+            repeat
+                if GetMembershipSubscription(MembershipPmtMethodMap.MembershipId, Membership, Subscription) then
+                    if IsRenewalPaymentMethod(Membership.SystemId, MemberPaymentMethod.SystemId) then
+                        if (Subscription."Auto-Renew" in [Subscription."Auto-Renew"::YES_INTERNAL, Subscription."Auto-Renew"::TERMINATION_REQUESTED]) or OpenSubscriptionRequestExists(Subscription) then
+                            exit(true);
+            until MembershipPmtMethodMap.Next() = 0;
+
+        Clear(Membership);
+    end;
+
+    internal procedure DeletePaymentMethod(var MemberPaymentMethod: Record "NPR MM Member Payment Method")
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+    begin
+        MembershipPmtMethodMap.SetRange(PaymentMethodId, MemberPaymentMethod.SystemId);
+        if MembershipPmtMethodMap.FindSet() then
+            repeat
+                if GetMembershipSubscription(MembershipPmtMethodMap.MembershipId, Membership, Subscription) then
+                    InsertPaymentMethodRemovedRequest(Subscription, MemberPaymentMethod);
+            until MembershipPmtMethodMap.Next() = 0;
+
+        MemberPaymentMethod.Delete(true);
+    end;
+
+    internal procedure RecordDefaultPaymentMethodChange(MembershipSystemId: Guid; NewDefaultPaymentMethod: Record "NPR MM Member Payment Method")
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        DefaultPaymentMethodChangedLbl: Label 'Default payment method changed to %1', Comment = '%1 = payment method, for example visa 411111******4242';
+    begin
+        MembershipPmtMethodMap.SetRange(MembershipId, MembershipSystemId);
+        MembershipPmtMethodMap.SetRange(Default, true);
+        MembershipPmtMethodMap.SetFilter(PaymentMethodId, '<>%1', NewDefaultPaymentMethod.SystemId);
+        if MembershipPmtMethodMap.IsEmpty() then
+            exit;
+
+        if GetMembershipSubscription(MembershipSystemId, Membership, Subscription) then
+            InsertPaymentMethodChangeRequest(Subscription, StrSubstNo(DefaultPaymentMethodChangedLbl, PaymentMethodCaption(NewDefaultPaymentMethod)));
+    end;
+
+    local procedure GetMembershipSubscription(MembershipSystemId: Guid; var Membership: Record "NPR MM Membership"; var Subscription: Record "NPR MM Subscription"): Boolean
+    var
+        SubscriptionMgtImpl: Codeunit "NPR MM Subscription Mgt. Impl.";
+    begin
+        if not Membership.GetBySystemId(MembershipSystemId) then
+            exit(false);
+        exit(SubscriptionMgtImpl.GetSubscriptionFromMembership(Membership."Entry No.", Subscription));
+    end;
+
+    local procedure IsRenewalPaymentMethod(MembershipSystemId: Guid; PaymentMethodSystemId: Guid): Boolean
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+    begin
+        if not GetMembershipPaymentMethodMap(MembershipSystemId, true, MembershipPmtMethodMap) then
+            exit(false);
+        exit(MembershipPmtMethodMap.PaymentMethodId = PaymentMethodSystemId);
+    end;
+
+    local procedure OpenSubscriptionRequestExists(Subscription: Record "NPR MM Subscription"): Boolean
+    var
+        SubscriptionRequest: Record "NPR MM Subscr. Request";
+    begin
+        SubscriptionRequest.SetCurrentKey("Subscription Entry No.", Type, "Processing Status", Status);
+        SubscriptionRequest.SetRange("Subscription Entry No.", Subscription."Entry No.");
+        SubscriptionRequest.SetFilter(Type, '<>%1', SubscriptionRequest.Type::"Payment Method Collection");
+        SubscriptionRequest.SetFilter("Processing Status", '%1|%2', SubscriptionRequest."Processing Status"::Pending, SubscriptionRequest."Processing Status"::Error);
+        SubscriptionRequest.SetFilter(Status, '<>%1&<>%2&<>%3', SubscriptionRequest.Status::Confirmed, SubscriptionRequest.Status::Cancelled, SubscriptionRequest.Status::Skipped);
+        exit(not SubscriptionRequest.IsEmpty());
+    end;
+
+    local procedure InsertPaymentMethodRemovedRequest(Subscription: Record "NPR MM Subscription"; MemberPaymentMethod: Record "NPR MM Member Payment Method")
+    var
+        PaymentMethodRemovedLbl: Label 'Payment method %1 removed', Comment = '%1 = payment method, for example visa 411111******4242';
+    begin
+        InsertPaymentMethodChangeRequest(Subscription, StrSubstNo(PaymentMethodRemovedLbl, PaymentMethodCaption(MemberPaymentMethod)));
+    end;
+
+    local procedure InsertPaymentMethodChangeRequest(Subscription: Record "NPR MM Subscription"; Description: Text)
+    var
+        SubscriptionRequest: Record "NPR MM Subscr. Request";
+    begin
+        SubscriptionRequest.Init();
+        SubscriptionRequest."Subscription Entry No." := Subscription."Entry No.";
+        SubscriptionRequest.Type := SubscriptionRequest.Type::"Payment Method Change";
+        SubscriptionRequest.Status := SubscriptionRequest.Status::Confirmed;
+        SubscriptionRequest."Processing Status" := SubscriptionRequest."Processing Status"::Success;
+        SubscriptionRequest.Description := CopyStr(Description, 1, MaxStrLen(SubscriptionRequest.Description));
+        SubscriptionRequest."Membership Code" := Subscription."Membership Code";
+        SubscriptionRequest.Insert(true);
+    end;
+
+    local procedure PaymentMethodCaption(MemberPaymentMethod: Record "NPR MM Member Payment Method"): Text
+    var
+        EndingInLbl: Label 'ending in %1', Comment = '%1 = last 4 digits of the card number';
+        CardNumber: Text;
+    begin
+        CardNumber := MemberPaymentMethod."Masked PAN";
+        if (CardNumber = '') and (MemberPaymentMethod."PAN Last 4 Digits" <> '') then
+            CardNumber := StrSubstNo(EndingInLbl, MemberPaymentMethod."PAN Last 4 Digits");
+        exit(DelChr(StrSubstNo('%1 %2', MemberPaymentMethod."Payment Brand", CardNumber), '<>', ' '));
     end;
 
     internal procedure AddMemberPaymentMethod(UserAccount: Record "NPR UserAccount"; PaymentLine: Record "NPR Magento Payment Line"; var MemberPaymentMethod: Record "NPR MM Member Payment Method")

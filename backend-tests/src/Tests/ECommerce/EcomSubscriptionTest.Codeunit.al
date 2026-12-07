@@ -630,13 +630,14 @@ codeunit 85249 "NPR EcomSubscriptionTest"
         Assert.IsTrue(MapA.Get(CardA.SystemId, Membership.SystemId), 'The previously stored card must stay mapped to the membership.');
         Assert.IsFalse(MapA.Default, 'The previously stored card must no longer be the membership default card.');
 
-        // [Then] Auto-Renew stays YES_INTERNAL, the renewal is applied and no subscription request is created
+        // [Then] Auto-Renew stays YES_INTERNAL, the renewal is applied and the only new subscription request is the card change in the history
         Membership.Get(Membership."Entry No.");
         Assert.AreEqual(Membership."Auto-Renew"::YES_INTERNAL, Membership."Auto-Renew", 'Membership Auto-Renew must stay YES_INTERNAL.');
         MembershipEntry.SetRange("Membership Entry No.", Membership."Entry No.");
         MembershipEntry.SetRange(Context, MembershipEntry.Context::RENEW);
         Assert.AreEqual(1, MembershipEntry.Count(), 'The renewal must be applied normally.');
-        Assert.AreEqual(RequestsBefore, SubscriptionRequestCount(Subscription), 'Replacing the default card must not create a subscription request.');
+        Assert.AreEqual(RequestsBefore + 1, SubscriptionRequestCount(Subscription), 'Replacing the default card must only add the card change to the subscription history.');
+        Assert.AreEqual(1, SubscriptionRequestCount(Subscription, Enum::"NPR MM Subscr. Request Type"::"Payment Method Change"), 'Replacing the default card must record exactly one payment method change.');
     end;
 
     [Test]

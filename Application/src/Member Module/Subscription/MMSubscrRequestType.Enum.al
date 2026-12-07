@@ -15,4 +15,5 @@ enum 6059805 "NPR MM Subscr. Request Type"
     value(40; "Terminate") { Caption = 'Terminate'; }
     value(50; "Enable") { Caption = 'Enable'; }
     value(60; "Disable") { Caption = 'Disable'; }
+    value(70; "Payment Method Change") { Caption = 'Payment Method Change'; }
 }

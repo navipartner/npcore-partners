@@ -50,7 +50,7 @@ codeunit 6185107 "NPR API SubscriptionPmtMethods"
             exit(Response.RespondResourceNotFound(StrSubstNo('Payment Method %1', PaymentMethodID)));
 
         Json.StartObject('');
-        PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, false, Json);
+        PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, IsDefaultOnAllMemberships(MemberPaymentMethod), Json);
         Json.EndObject();
 
         exit(Response.RespondOK(Json));
@@ -108,7 +108,7 @@ codeunit 6185107 "NPR API SubscriptionPmtMethods"
         ParsePaymentMethodInput(RequestBody, PSPAsString, TempMemberPaymentMethod);
         FindOrCreatePaymentMethod(TempMemberPaymentMethod, UserAccount, MemberPaymentMethod);
 
-        Default := GetPaymentMethodDefault(RequestBody);
+        Default := GetPaymentMethodDefault(RequestBody) and (MemberPaymentMethod.Status = MemberPaymentMethod.Status::Active);
         EnsureMembershipPaymentMethod(Membership, MemberPaymentMethod, Default, MembershipPmtMethodMap);
         EnsureShopperRecognition(MemberPaymentMethod, UserAccount);
 
@@ -214,15 +214,20 @@ codeunit 6185107 "NPR API SubscriptionPmtMethods"
     end;
 
     local procedure EnsureMembershipPaymentMethod(var Membership: Record "NPR MM Membership"; var MemberPaymentMethod: Record "NPR MM Member Payment Method"; Default: Boolean; var MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap")
+    var
+        PaymentMethodMgt: Codeunit "NPR MM Payment Method Mgt.";
     begin
         if MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, Membership.SystemId) then begin
-            if MembershipPmtMethodMap.Default <> Default then begin
-                MembershipPmtMethodMap.Validate(Default, Default);
+            if Default and (not MembershipPmtMethodMap.Default) and (MembershipPmtMethodMap.Status = MembershipPmtMethodMap.Status::Active) then begin
+                PaymentMethodMgt.RecordDefaultPaymentMethodChange(Membership.SystemId, MemberPaymentMethod);
+                MembershipPmtMethodMap.Validate(Default, true);
                 MembershipPmtMethodMap.Modify(true);
             end;
             exit;
         end;
 
+        if Default then
+            PaymentMethodMgt.RecordDefaultPaymentMethodChange(Membership.SystemId, MemberPaymentMethod);
         MembershipPmtMethodMap.Init();
         MembershipPmtMethodMap.PaymentMethodId := MemberPaymentMethod.SystemId;
         MembershipPmtMethodMap.MembershipId := Membership.SystemId;
@@ -360,15 +365,69 @@ codeunit 6185107 "NPR API SubscriptionPmtMethods"
         MemberPaymentMethod.Modify(true);
 
         Json.StartObject('');
-        PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, false, Json);
+        PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, IsDefaultOnAllMemberships(MemberPaymentMethod), Json);
         Json.EndObject();
 
         exit(Response.RespondOK(Json));
     end;
 
+    internal procedure UpdateMembershipPaymentMethod(var Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
+    var
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Membership: Record "NPR MM Membership";
+        Json: Codeunit "NPR Json Builder";
+        MembershipID: Text;
+        PaymentMethodID: Text;
+        Default: Boolean;
+    begin
+        MembershipID := Request.Paths().Get(2);
+        if MembershipID = '' then
+            exit(Response.RespondBadRequest('Missing required path parameter: membershipId'));
+
+        PaymentMethodID := Request.Paths().Get(4);
+        if PaymentMethodID = '' then
+            exit(Response.RespondBadRequest('Missing required path parameter: paymentMethodId'));
+
+        Membership.ReadIsolation := IsolationLevel::ReadCommitted;
+        Membership.SetLoadFields(SystemId);
+        if not Membership.GetBySystemId(MembershipID) then
+            exit(Response.RespondResourceNotFound(StrSubstNo('Membership %1', MembershipID)));
+
+        MemberPaymentMethod.ReadIsolation := IsolationLevel::ReadCommitted;
+        if not MemberPaymentMethod.GetBySystemId(PaymentMethodID) then
+            exit(Response.RespondResourceNotFound(StrSubstNo('Payment Method %1', PaymentMethodID)));
+
+        if not MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, Membership.SystemId) then
+            exit(Response.RespondResourceNotFound(StrSubstNo('Payment Method %1 on Membership %2', PaymentMethodID, MembershipID)));
+
+        Default := GetPaymentMethodDefault(Request.BodyJson()) and (MemberPaymentMethod.Status = MemberPaymentMethod.Status::Active);
+        EnsureMembershipPaymentMethod(Membership, MemberPaymentMethod, Default, MembershipPmtMethodMap);
+
+        Json.StartObject('');
+        PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, MembershipPmtMethodMap.Default, Json);
+        Json.EndObject();
+
+        exit(Response.RespondOK(Json));
+    end;
+
+    local procedure IsDefaultOnAllMemberships(MemberPaymentMethod: Record "NPR MM Member Payment Method"): Boolean
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+    begin
+        MembershipPmtMethodMap.SetRange(PaymentMethodId, MemberPaymentMethod.SystemId);
+        MembershipPmtMethodMap.SetRange(Status, MembershipPmtMethodMap.Status::Active);
+        if MembershipPmtMethodMap.IsEmpty() then
+            exit(false);
+        MembershipPmtMethodMap.SetRange(Default, false);
+        exit(MembershipPmtMethodMap.IsEmpty());
+    end;
+
     internal procedure DeletePaymentMethod(var Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
     var
         MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        Membership: Record "NPR MM Membership";
+        PaymentMethodMgt: Codeunit "NPR MM Payment Method Mgt.";
         Json: Codeunit "NPR Json Builder";
         PaymentMethodID: Text;
     begin
@@ -379,7 +438,11 @@ codeunit 6185107 "NPR API SubscriptionPmtMethods"
         MemberPaymentMethod.ReadIsolation := IsolationLevel::ReadCommitted;
         if not MemberPaymentMethod.GetBySystemId(PaymentMethodID) then
             exit(Response.RespondResourceNotFound(StrSubstNo('Payment Method %1', PaymentMethodID)));
-        MemberPaymentMethod.Delete(true);
+
+        if PaymentMethodMgt.IsPaymentMethodInUse(MemberPaymentMethod, Membership) then
+            exit(Response.CreateErrorResponse(Enum::"NPR API Error Code"::payment_method_in_use, StrSubstNo('Payment method %1 is still needed by the subscription of membership %2 and cannot be removed.', PaymentMethodID, Membership."External Membership No."), Enum::"NPR API HTTP Status Code"::Conflict));
+
+        PaymentMethodMgt.DeletePaymentMethod(MemberPaymentMethod);
 
         Json.StartObject('');
         PaymentMethodAsJson(MemberPaymentMethod, 'paymentMethod', false, false, Json);

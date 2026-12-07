@@ -3361,6 +3361,776 @@ codeunit 85171 "NPR MM Subscription Audit Test"
         _LibraryFeatureFlags.SetFeatureFlag('subscriptionRefundToPaymentMerchant', PreviousFlagValue);
     end;
 
+    // === Payment Method Removal Tests (CORE-2209) ===
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_DefaultCardOfRenewingSubscription_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] The card the next renewal will charge cannot be removed through the API
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with one default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused and nothing changes
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+        Assert.IsTrue(MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, Membership.SystemId), 'The card must stay linked to the membership.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'A refused delete must not write subscription history.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_OnlyActiveNonDefaultCard_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] Renewal falls back to any active card when none is default, so that card is also in use
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal whose only card is active but not default
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, false);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_DefaultCardWhileTerminationRequested_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] A subscription with a pending termination still renews and refunds with its default card
+        Initialize();
+
+        // [GIVEN] A subscription with a requested termination and one default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::TERMINATION_REQUESTED, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_DefaultCardOfBlockedRenewingSubscription_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] A blocked subscription renews again once unblocked, so its card stays in use
+        Initialize();
+
+        // [GIVEN] A blocked subscription on internal auto-renewal with one default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        Subscription.Blocked := true;
+        Subscription.Modify(true);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_NonDefaultCard_IsDeletedWithHistory()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        DefaultCard: Record "NPR MM Member Payment Method";
+        OldCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        SubscriptionRequest: Record "NPR MM Subscr. Request";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] After a new default card is added, the old card can be removed and the removal is recorded
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with a default card and an older, non-default card ending in 1111
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(DefaultCard, Membership, true);
+        CreateCardForMembership(OldCard, Membership, false);
+        OldCard."PAN Last 4 Digits" := '1111';
+        OldCard."Masked PAN" := '************1111';
+        OldCard.Modify(true);
+
+        // [WHEN] The old card is deleted through the API
+        Response := InvokeDeletePaymentMethod(OldCard);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The delete succeeds and removes the card and its link
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Deleting a card the subscription does not charge should succeed. Response: %1', ResponseText));
+        Assert.IsFalse(OldCard.GetBySystemId(OldCard.SystemId), 'The old card must be deleted.');
+        Assert.IsFalse(MembershipPmtMethodMap.Get(OldCard.SystemId, Membership.SystemId), 'The old card must no longer be linked to the membership.');
+        Assert.IsTrue(MembershipPmtMethodMap.Get(DefaultCard.SystemId, Membership.SystemId), 'The default card must stay linked to the membership.');
+
+        // [THEN] Exactly one finished history row records the removal, and it does not count as outstanding work
+        SubscriptionRequest.SetRange("Subscription Entry No.", Subscription."Entry No.");
+        SubscriptionRequest.SetRange(Type, SubscriptionRequest.Type::"Payment Method Change");
+        Assert.AreEqual(1, SubscriptionRequest.Count(), 'The removal must be recorded once in the subscription history.');
+        SubscriptionRequest.FindFirst();
+        Assert.AreEqual(SubscriptionRequest.Status::Confirmed, SubscriptionRequest.Status, 'The history row must be Confirmed.');
+        Assert.AreEqual(SubscriptionRequest."Processing Status"::Success, SubscriptionRequest."Processing Status", 'The history row must be processed.');
+        Assert.IsTrue(StrPos(SubscriptionRequest.Description, '1111') > 0, StrSubstNo('The history row must name the removed card. Description: %1', SubscriptionRequest.Description));
+        Subscription.CalcFields("Outst. Subscr. Requests Exist");
+        Assert.IsFalse(Subscription."Outst. Subscr. Requests Exist", 'The history row must not count as an outstanding subscription request.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_DefaultCardWithProcessedRejectedRenewal_IsDeleted()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        RejectedRenewal: Record "NPR MM Subscr. Request";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A declined renewal that has been processed is finished, so it does not keep the card in use
+        Initialize();
+
+        // [GIVEN] A subscription with Auto-Renew NO, one default card and a rejected renewal that has been processed
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::NO, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+        RejectedRenewal.Init();
+        RejectedRenewal."Entry No." := 0;
+        RejectedRenewal.Type := RejectedRenewal.Type::Renew;
+        RejectedRenewal.Status := RejectedRenewal.Status::Rejected;
+        RejectedRenewal."Processing Status" := RejectedRenewal."Processing Status"::Success;
+        RejectedRenewal."Subscription Entry No." := Subscription."Entry No.";
+        RejectedRenewal."Membership Code" := Subscription."Membership Code";
+        RejectedRenewal.Insert(true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The card is deleted and the removal is recorded
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('A processed renewal must not keep the card in use. Response: %1', ResponseText));
+        Assert.IsFalse(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must be deleted.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'The removal must be recorded once in the subscription history.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_DefaultCardWithOpenRefund_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        PartialRegretRequest: Record "NPR MM Subscr. Request";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] A refund that is still being processed is paid back to the default card
+        Initialize();
+
+        // [GIVEN] A subscription with Auto-Renew NO, one default card and a partial refund that is not processed yet
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::NO, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+        CreatePartialRegretRequest(PartialRegretRequest, Subscription, PartialRegretRequest."Processing Status"::Pending);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_CardSharedWithRenewingMembership_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        OtherMembership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OtherSubscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+    begin
+        // [SCENARIO] One card can pay for several memberships, and any of them that still renews keeps it in use
+        Initialize();
+
+        // [GIVEN] A card that is the default for a membership without auto-renew and for one on internal auto-renewal
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::NO, Membership, Subscription);
+        CreateMembershipWithSubscription(OtherSubscription."Auto-Renew"::YES_INTERNAL, OtherMembership, OtherSubscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+        LinkCardToMembership(MembershipPmtMethodMap, MemberPaymentMethod, OtherMembership, true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted.');
+
+        // [GIVEN] The two memberships swap roles, so the renewing one is also checked in the other order
+        Subscription.Get(Subscription."Entry No.");
+        Subscription."Auto-Renew" := Subscription."Auto-Renew"::YES_INTERNAL;
+        Subscription.Modify(true);
+        OtherSubscription.Get(OtherSubscription."Entry No.");
+        OtherSubscription."Auto-Renew" := OtherSubscription."Auto-Renew"::NO;
+        OtherSubscription.Modify(true);
+
+        // [WHEN] The card is deleted through the API again
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+
+        // [THEN] The request is still refused
+        AssertPaymentMethodInUse(Response);
+        Assert.IsTrue(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must not be deleted after the swap.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletePaymentMethod_CardSharedWithoutAutoRenew_WritesHistoryForEachSubscription()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Membership: Record "NPR MM Membership";
+        OtherMembership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OtherSubscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] Removing a card used by two memberships records the removal on both subscriptions
+        Initialize();
+
+        // [GIVEN] A card that is the default for two memberships, neither of which renews
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::NO, Membership, Subscription);
+        CreateMembershipWithSubscription(OtherSubscription."Auto-Renew"::NO, OtherMembership, OtherSubscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+        LinkCardToMembership(MembershipPmtMethodMap, MemberPaymentMethod, OtherMembership, true);
+
+        // [WHEN] The card is deleted through the API
+        Response := InvokeDeletePaymentMethod(MemberPaymentMethod);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The card and both links are gone and each subscription records the removal once
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Deleting a card no subscription charges should succeed. Response: %1', ResponseText));
+        Assert.IsFalse(MemberPaymentMethod.GetBySystemId(MemberPaymentMethod.SystemId), 'The card must be deleted.');
+        Assert.IsFalse(MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, OtherMembership.SystemId), 'The link to the second membership must be removed.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'The first subscription must record the removal once.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(OtherSubscription), 'The second subscription must record the removal once.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SetMemberPaymentMethodAsDefault_SwitchingCards_WritesOneHistoryRow()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        FirstCard: Record "NPR MM Member Payment Method";
+        SecondCard: Record "NPR MM Member Payment Method";
+        PaymentMethodMgt: Codeunit "NPR MM Payment Method Mgt.";
+    begin
+        // [SCENARIO] Only a real change of the default card is recorded in the subscription history
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with no card yet
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateMemberPaymentMethod(FirstCard);
+        CreateMemberPaymentMethod(SecondCard);
+
+        // [WHEN] The first card becomes the default
+        PaymentMethodMgt.SetMemberPaymentMethodAsDefault(Membership, FirstCard);
+
+        // [THEN] Nothing is recorded, because no other card was replaced
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Setting the first card must not be recorded as a change.');
+
+        // [WHEN] The second card replaces the first one as the default
+        PaymentMethodMgt.SetMemberPaymentMethodAsDefault(Membership, SecondCard);
+
+        // [THEN] The change is recorded once
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'Replacing the default card must be recorded once.');
+
+        // [WHEN] The same card is set as the default again
+        PaymentMethodMgt.SetMemberPaymentMethodAsDefault(Membership, SecondCard);
+
+        // [THEN] Nothing more is recorded
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'Setting the current default card again must not be recorded.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeleteMemberPaymentMethod_CardSavedFromPosPayment_RecordsRemoval()
+    var
+        Assert: Codeunit Assert;
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OldCard: Record "NPR MM Member Payment Method";
+        PosCard: Record "NPR MM Member Payment Method";
+        EFTTransactionRequest: Record "NPR EFT Transaction Request";
+        PaymentMethodMgt: Codeunit "NPR MM Payment Method Mgt.";
+    begin
+        // [SCENARIO] When the POS removes a card it saved from a voided card payment, the history records the removal
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with a default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(OldCard, Membership, true);
+
+        // [GIVEN] A POS card payment saved a new card and made it the default
+        CreateEndSaleEFTTransactionRequest(EFTTransactionRequest, 'TEST-POS-CARD', 299.00);
+        CreateMemberPaymentMethod(PosCard);
+        PosCard."Created from System Id" := EFTTransactionRequest.SystemId;
+        PosCard.Modify(true);
+        PaymentMethodMgt.SetMemberPaymentMethodAsDefault(Membership, PosCard);
+
+        // [WHEN] The POS removes the cards saved from that payment, as it does when the member pays again with another card
+        PaymentMethodMgt.DeleteMemberPaymentMethod(EFTTransactionRequest);
+
+        // [THEN] The saved card is deleted and the history records both the switch and the removal
+        Assert.IsFalse(PosCard.GetBySystemId(PosCard.SystemId), 'The card saved from the payment must be deleted.');
+        Assert.AreEqual(2, PaymentMethodChangeCount(Subscription), 'The switch to the saved card and its removal must both be recorded.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchMembershipPaymentMethod_DefaultTrue_SwitchesDefaultSoOldCardCanBeDeleted()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OldCard: Record "NPR MM Member Payment Method";
+        NewCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        MembershipAutoRenew: Enum "NPR MM MembershipAutoRenew";
+        Response: JsonObject;
+        EmptyBody: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A guest with two cards makes the second one the default in My Account, then removes the old one
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with a default card and a second, non-default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(OldCard, Membership, true);
+        CreateCardForMembership(NewCard, Membership, false);
+        Membership.Get(Membership."Entry No.");
+        MembershipAutoRenew := Membership."Auto-Renew";
+
+        // [WHEN] The second card is made the default through the API
+        Response := InvokePatchMembershipPaymentMethodDefault(Membership, NewCard, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The second card is the membership default, the first one is not, and the response says so
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Making a card the default should succeed. Response: %1', ResponseText));
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('The response must report the card as the default. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(NewCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The second card must become the membership default.');
+        MembershipPmtMethodMap.Get(OldCard.SystemId, Membership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The first card must no longer be the membership default.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'The switch must be recorded once in the subscription history.');
+
+        // [THEN] Reading the card back through the API also reports it as the default
+        Response := InvokeApi('GET', StrSubstNo('membership/paymentMethods/%1', Format(NewCard.SystemId, 0, 4).ToLower()), EmptyBody);
+        Response.WriteTo(ResponseText);
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('Reading the card back must report it as the default. Response: %1', ResponseText));
+
+        // [THEN] Auto-renewal is not changed by switching the card
+        Subscription.Get(Subscription."Entry No.");
+        Assert.AreEqual(Subscription."Auto-Renew"::YES_INTERNAL, Subscription."Auto-Renew", 'Switching the default card must not change auto-renewal.');
+        Membership.Get(Membership."Entry No.");
+        Assert.AreEqual(MembershipAutoRenew, Membership."Auto-Renew", 'Switching the default card must not change the auto-renewal setting of the membership.');
+
+        // [WHEN] The old card is deleted through the API
+        Response := InvokeDeletePaymentMethod(OldCard);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The delete now succeeds
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('The old card should be removable once it is no longer the default. Response: %1', ResponseText));
+        Assert.IsFalse(OldCard.GetBySystemId(OldCard.SystemId), 'The old card must be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchMembershipPaymentMethod_DefaultFalse_KeepsDefault()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] Sending default false does not leave the subscription without a card to charge
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with one default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(MemberPaymentMethod, Membership, true);
+
+        // [WHEN] The card is patched with default false
+        Response := InvokePatchMembershipPaymentMethodDefault(Membership, MemberPaymentMethod, false);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The request succeeds and the card stays the membership default
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Patching default false should still succeed. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'Default false must not remove the membership default.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Nothing must be recorded when the default does not change.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchMembershipPaymentMethod_DefaultTrueOnArchivedCard_ChangesNothing()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        DefaultCard: Record "NPR MM Member Payment Method";
+        ArchivedCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] An archived card cannot become the card the subscription charges
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with a default card and an archived card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateCardForMembership(DefaultCard, Membership, true);
+        CreateCardForMembership(ArchivedCard, Membership, false);
+        ArchivedCard.Validate(Status, ArchivedCard.Status::Archived);
+        ArchivedCard.Modify(true);
+
+        // [WHEN] The archived card is patched with default true
+        Response := InvokePatchMembershipPaymentMethodDefault(Membership, ArchivedCard, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] Nothing changes: the default stays, the archived card stays archived and nothing is recorded
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Patching an archived card should still succeed. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(DefaultCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The current default card must stay the default.');
+        MembershipPmtMethodMap.Get(ArchivedCard.SystemId, Membership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The archived card must not become the default.');
+        ArchivedCard.Get(ArchivedCard."Entry No.");
+        Assert.AreEqual(ArchivedCard.Status::Archived, ArchivedCard.Status, 'The archived card must stay archived.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Nothing must be recorded.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchMembershipPaymentMethod_DefaultTrueOnSharedCard_SwitchesOnlyThatMembership()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        OtherMembership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OtherSubscription: Record "NPR MM Subscription";
+        FirstDefaultCard: Record "NPR MM Member Payment Method";
+        OtherDefaultCard: Record "NPR MM Member Payment Method";
+        SharedCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        EmptyBody: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A payer whose card is linked to two memberships makes it the default for one of them only
+        Initialize();
+
+        // [GIVEN] Two memberships, each with its own default card, and a third card linked to both but default for neither
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateMembershipWithSubscription(OtherSubscription."Auto-Renew"::YES_INTERNAL, OtherMembership, OtherSubscription);
+        CreateCardForMembership(FirstDefaultCard, Membership, true);
+        CreateCardForMembership(OtherDefaultCard, OtherMembership, true);
+        CreateCardForMembership(SharedCard, Membership, false);
+        LinkCardToMembership(MembershipPmtMethodMap, SharedCard, OtherMembership, false);
+
+        // [WHEN] The shared card is made the default of the first membership through the API
+        Response := InvokePatchMembershipPaymentMethodDefault(Membership, SharedCard, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The shared card is the default on the first membership, and the response reports the value for that membership
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Making a card the default should succeed. Response: %1', ResponseText));
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('The response must report the card as the default of that membership. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(SharedCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The shared card must become the default of the first membership.');
+        MembershipPmtMethodMap.Get(FirstDefaultCard.SystemId, Membership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The old card of the first membership must no longer be the default.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'The first subscription must record the switch once.');
+
+        // [THEN] The second membership keeps its own default card and records nothing
+        MembershipPmtMethodMap.Get(SharedCard.SystemId, OtherMembership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The shared card must not become the default of the second membership.');
+        MembershipPmtMethodMap.Get(OtherDefaultCard.SystemId, OtherMembership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The second membership must keep its own default card.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(OtherSubscription), 'Nothing must be recorded on the second subscription.');
+
+        // [THEN] Reading the shared card back through the API does not report it as the default, because it is not the default on every membership
+        Response := InvokeApi('GET', StrSubstNo('membership/paymentMethods/%1', Format(SharedCard.SystemId, 0, 4).ToLower()), EmptyBody);
+        Response.WriteTo(ResponseText);
+        Assert.IsFalse(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('A card that is the default on only one of its memberships must not be reported as the default. Response: %1', ResponseText));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchMembershipPaymentMethod_CardNotLinkedToMembership_IsRefusedAndNotLinked()
+    var
+        Assert: Codeunit Assert;
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        OtherMembership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OtherSubscription: Record "NPR MM Subscription";
+        DefaultCard: Record "NPR MM Member Payment Method";
+        OtherCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A card cannot be made the default of a membership it was never added to
+        Initialize();
+
+        // [GIVEN] Two memberships, each with its own default card
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateMembershipWithSubscription(OtherSubscription."Auto-Renew"::YES_INTERNAL, OtherMembership, OtherSubscription);
+        CreateCardForMembership(DefaultCard, Membership, true);
+        CreateCardForMembership(OtherCard, OtherMembership, true);
+
+        // [WHEN] The card of the second membership is patched as the default of the first membership
+        Response := InvokePatchMembershipPaymentMethodDefault(Membership, OtherCard, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The request is refused, the card is not linked to the first membership and its default card stays
+        Assert.AreEqual(404, JsonHelper.GetJInteger(Response.AsToken(), 'statusCode', true), StrSubstNo('A card that is not linked to the membership should answer 404. Response: %1', ResponseText));
+        Assert.IsFalse(MembershipPmtMethodMap.Get(OtherCard.SystemId, Membership.SystemId), 'The card must not be linked to the first membership.');
+        MembershipPmtMethodMap.Get(DefaultCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The first membership must keep its own default card.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Nothing must be recorded.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PostPaymentMethod_ResaveDefaultCardWithoutDefaultFlag_KeepsDefault()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        MemberPaymentMethod: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+        Token: Text;
+    begin
+        // [SCENARIO] Saving the main card again without the default flag must not leave the subscription without a main card
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal whose main card was added through the API
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        Token := 'TEST-TOKEN-' + Format(CreateGuid());
+        Response := InvokePostPaymentMethod(Membership, Token, true, true);
+        Response.WriteTo(ResponseText);
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Adding the card should succeed. Response: %1', ResponseText));
+        MemberPaymentMethod.GetBySystemId(JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.id', true));
+
+        // [WHEN] The same card is saved again without the default flag, and then with default false
+        Response := InvokePostPaymentMethod(Membership, Token, false, false);
+        Response.WriteTo(ResponseText);
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('Saving the card without the flag must keep it as the main card. Response: %1', ResponseText));
+        Response := InvokePostPaymentMethod(Membership, Token, true, false);
+        Response.WriteTo(ResponseText);
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('Saving the card with default false must keep it as the main card. Response: %1', ResponseText));
+
+        // [THEN] The card is still the membership default and nothing is recorded
+        MembershipPmtMethodMap.Get(MemberPaymentMethod.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The card must still be the membership default.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Nothing must be recorded when the main card does not change.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PostPaymentMethod_ArchivedCardWithDefaultTrue_KeepsCurrentDefault()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        DefaultCard: Record "NPR MM Member Payment Method";
+        ArchivedCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+        ArchivedToken: Text;
+    begin
+        // [SCENARIO] Adding an archived card again as default must not take the default away from the card the subscription charges
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal with a default card and a second card that has been archived
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        Response := InvokePostPaymentMethod(Membership, 'TEST-TOKEN-' + Format(CreateGuid()), true, true);
+        DefaultCard.GetBySystemId(JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.id', true));
+        ArchivedToken := 'TEST-TOKEN-' + Format(CreateGuid());
+        Response := InvokePostPaymentMethod(Membership, ArchivedToken, true, false);
+        ArchivedCard.GetBySystemId(JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.id', true));
+        ArchivedCard.Validate(Status, ArchivedCard.Status::Archived);
+        ArchivedCard.Modify(true);
+
+        // [WHEN] The archived card is added again with default true
+        Response := InvokePostPaymentMethod(Membership, ArchivedToken, true, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The request succeeds, but the archived card does not become the default
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Adding the card again should still succeed. Response: %1', ResponseText));
+        Assert.IsFalse(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('The archived card must not be reported as the default. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(DefaultCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The card the subscription charges must stay the default.');
+        MembershipPmtMethodMap.Get(ArchivedCard.SystemId, Membership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The archived card must not become the default.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'No switch happened, so nothing must be recorded.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PostPaymentMethod_NewCardWithDefaultTrue_SwitchesDefaultSoOldCardCanBeDeleted()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OldCard: Record "NPR MM Member Payment Method";
+        NewCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A guest adds a new card as the default in My Account, then removes the old one
+        Initialize();
+
+        // [GIVEN] A subscription on internal auto-renewal whose default card was added through the API
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        Response := InvokePostPaymentMethod(Membership, 'TEST-TOKEN-' + Format(CreateGuid()), true, true);
+        OldCard.GetBySystemId(JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.id', true));
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Adding the first card must not be recorded as a change.');
+
+        // [WHEN] A second card is added with default true
+        Response := InvokePostPaymentMethod(Membership, 'TEST-TOKEN-' + Format(CreateGuid()), true, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The new card is the membership default, the old one is not, and the switch is recorded once
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Adding the second card should succeed. Response: %1', ResponseText));
+        Assert.IsTrue(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('The response must report the new card as the default. Response: %1', ResponseText));
+        NewCard.GetBySystemId(JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.id', true));
+        MembershipPmtMethodMap.Get(NewCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The new card must become the membership default.');
+        MembershipPmtMethodMap.Get(OldCard.SystemId, Membership.SystemId);
+        Assert.IsFalse(MembershipPmtMethodMap.Default, 'The old card must no longer be the membership default.');
+        Assert.AreEqual(1, PaymentMethodChangeCount(Subscription), 'The switch must be recorded once in the subscription history.');
+
+        // [WHEN] The old card is deleted through the API
+        Response := InvokeDeletePaymentMethod(OldCard);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The delete succeeds, because the subscription now charges the new card
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('The old card should be removable once it is no longer the default. Response: %1', ResponseText));
+        Assert.IsFalse(OldCard.GetBySystemId(OldCard.SystemId), 'The old card must be deleted.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PatchPaymentMethod_DefaultTrueOnCard_SwitchesNoMembership()
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        Membership: Record "NPR MM Membership";
+        OtherMembership: Record "NPR MM Membership";
+        Subscription: Record "NPR MM Subscription";
+        OtherSubscription: Record "NPR MM Subscription";
+        FirstDefaultCard: Record "NPR MM Member Payment Method";
+        OtherDefaultCard: Record "NPR MM Member Payment Method";
+        SharedCard: Record "NPR MM Member Payment Method";
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+        Response: JsonObject;
+        ResponseText: Text;
+    begin
+        // [SCENARIO] A PATCH on the card itself names no membership, so it must not change which card any membership charges
+        Initialize();
+
+        // [GIVEN] Two memberships, each with its own default card, and a third card linked to both but default for neither
+        CreateMembershipWithSubscription(Subscription."Auto-Renew"::YES_INTERNAL, Membership, Subscription);
+        CreateMembershipWithSubscription(OtherSubscription."Auto-Renew"::YES_INTERNAL, OtherMembership, OtherSubscription);
+        CreateCardForMembership(FirstDefaultCard, Membership, true);
+        CreateCardForMembership(OtherDefaultCard, OtherMembership, true);
+        CreateCardForMembership(SharedCard, Membership, false);
+        LinkCardToMembership(MembershipPmtMethodMap, SharedCard, OtherMembership, false);
+
+        // [WHEN] The shared card is patched with default true on the card endpoint
+        Response := InvokePatchPaymentMethodDefault(SharedCard, true);
+        Response.WriteTo(ResponseText);
+
+        // [THEN] The request succeeds, but both memberships keep their own default card and nothing is recorded
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), StrSubstNo('Patching the card should still succeed. Response: %1', ResponseText));
+        Assert.IsFalse(JsonHelper.GetJBoolean(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'paymentMethod.default', true), StrSubstNo('The card must not be reported as the default. Response: %1', ResponseText));
+        MembershipPmtMethodMap.Get(FirstDefaultCard.SystemId, Membership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The first membership must keep its own default card.');
+        MembershipPmtMethodMap.Get(OtherDefaultCard.SystemId, OtherMembership.SystemId);
+        Assert.IsTrue(MembershipPmtMethodMap.Default, 'The second membership must keep its own default card.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(Subscription), 'Nothing must be recorded on the first subscription.');
+        Assert.AreEqual(0, PaymentMethodChangeCount(OtherSubscription), 'Nothing must be recorded on the second subscription.');
+    end;
+
     // === Helper Procedures ===
 
     local procedure Initialize()
@@ -3483,6 +4253,104 @@ codeunit 85171 "NPR MM Subscription Audit Test"
         MembershipPmtMethodMap.Status := MembershipPmtMethodMap.Status::Active;
         MembershipPmtMethodMap.Default := true;
         MembershipPmtMethodMap.Insert(true);
+    end;
+
+    local procedure CreateMembershipWithSubscription(AutoRenew: Enum "NPR MM MembershipAutoRenew"; var Membership: Record "NPR MM Membership"; var Subscription: Record "NPR MM Subscription")
+    var
+        SubscriptionMgtImpl: Codeunit "NPR MM Subscription Mgt. Impl.";
+        MembershipId: Text;
+        MembershipNumber: Text;
+        MemberId: Text;
+        MemberNumber: Text;
+    begin
+        CreateGoldMembershipAndMember(MembershipId, MembershipNumber, MemberId, MemberNumber);
+        Membership.GetBySystemId(MembershipId);
+        SubscriptionMgtImpl.GetSubscriptionFromMembership(Membership."Entry No.", Subscription);
+        Subscription."Auto-Renew" := AutoRenew;
+        Subscription.Modify(true);
+    end;
+
+    local procedure CreateCardForMembership(var MemberPaymentMethod: Record "NPR MM Member Payment Method"; Membership: Record "NPR MM Membership"; IsDefault: Boolean)
+    var
+        MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap";
+    begin
+        CreateMemberPaymentMethod(MemberPaymentMethod);
+        LinkCardToMembership(MembershipPmtMethodMap, MemberPaymentMethod, Membership, IsDefault);
+    end;
+
+    local procedure LinkCardToMembership(var MembershipPmtMethodMap: Record "NPR MM MembershipPmtMethodMap"; MemberPaymentMethod: Record "NPR MM Member Payment Method"; Membership: Record "NPR MM Membership"; IsDefault: Boolean)
+    begin
+        MembershipPmtMethodMap.Init();
+        MembershipPmtMethodMap.PaymentMethodId := MemberPaymentMethod.SystemId;
+        MembershipPmtMethodMap.MembershipId := Membership.SystemId;
+        MembershipPmtMethodMap.Status := MembershipPmtMethodMap.Status::Active;
+        MembershipPmtMethodMap.Default := IsDefault;
+        MembershipPmtMethodMap.Insert(true);
+    end;
+
+    local procedure InvokeDeletePaymentMethod(MemberPaymentMethod: Record "NPR MM Member Payment Method"): JsonObject
+    var
+        Body: JsonObject;
+    begin
+        exit(InvokeApi('DELETE', StrSubstNo('membership/paymentMethods/%1', Format(MemberPaymentMethod.SystemId, 0, 4).ToLower()), Body));
+    end;
+
+    local procedure InvokePostPaymentMethod(Membership: Record "NPR MM Membership"; Token: Text; SendDefault: Boolean; IsDefault: Boolean): JsonObject
+    var
+        Body: JsonObject;
+        PaymentMethodJson: JsonObject;
+    begin
+        PaymentMethodJson.Add('PSP', 'Adyen');
+        PaymentMethodJson.Add('paymentToken', Token);
+        PaymentMethodJson.Add('shopperReference', 'TEST-SHOPPER');
+        PaymentMethodJson.Add('paymentBrand', 'visa');
+        PaymentMethodJson.Add('maskedPAN', '411111******1111');
+        PaymentMethodJson.Add('PANLastDigits', '1111');
+        if SendDefault then
+            PaymentMethodJson.Add('default', IsDefault);
+        Body.Add('paymentMethod', PaymentMethodJson);
+        exit(InvokeApi('POST', StrSubstNo('membership/%1/paymentMethods', Format(Membership.SystemId, 0, 4).ToLower()), Body));
+    end;
+
+    local procedure InvokePatchPaymentMethodDefault(MemberPaymentMethod: Record "NPR MM Member Payment Method"; IsDefault: Boolean): JsonObject
+    var
+        Body: JsonObject;
+        PaymentMethodJson: JsonObject;
+    begin
+        PaymentMethodJson.Add('default', IsDefault);
+        Body.Add('paymentMethod', PaymentMethodJson);
+        exit(InvokeApi('PATCH', StrSubstNo('membership/paymentMethods/%1', Format(MemberPaymentMethod.SystemId, 0, 4).ToLower()), Body));
+    end;
+
+    local procedure InvokePatchMembershipPaymentMethodDefault(Membership: Record "NPR MM Membership"; MemberPaymentMethod: Record "NPR MM Member Payment Method"; IsDefault: Boolean): JsonObject
+    var
+        Body: JsonObject;
+        PaymentMethodJson: JsonObject;
+    begin
+        PaymentMethodJson.Add('default', IsDefault);
+        Body.Add('paymentMethod', PaymentMethodJson);
+        exit(InvokeApi('PATCH', StrSubstNo('membership/%1/paymentMethods/%2', Format(Membership.SystemId, 0, 4).ToLower(), Format(MemberPaymentMethod.SystemId, 0, 4).ToLower()), Body));
+    end;
+
+    local procedure AssertPaymentMethodInUse(Response: JsonObject)
+    var
+        Assert: Codeunit Assert;
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        JsonHelper: Codeunit "NPR Json Helper";
+        ResponseText: Text;
+    begin
+        Response.WriteTo(ResponseText);
+        Assert.AreEqual(409, JsonHelper.GetJInteger(Response.AsToken(), 'statusCode', true), StrSubstNo('Deleting a card in use should answer 409. Response: %1', ResponseText));
+        Assert.AreEqual('payment_method_in_use', JsonHelper.GetJText(LibraryNPRetailAPI.GetResponseBody(Response).AsToken(), 'code', true), StrSubstNo('Deleting a card in use should answer payment_method_in_use. Response: %1', ResponseText));
+    end;
+
+    local procedure PaymentMethodChangeCount(Subscription: Record "NPR MM Subscription"): Integer
+    var
+        SubscriptionRequest: Record "NPR MM Subscr. Request";
+    begin
+        SubscriptionRequest.SetRange("Subscription Entry No.", Subscription."Entry No.");
+        SubscriptionRequest.SetRange(Type, SubscriptionRequest.Type::"Payment Method Change");
+        exit(SubscriptionRequest.Count());
     end;
 
     local procedure CreateEFTTransactionRequest(var EFTTransactionRequest: Record "NPR EFT Transaction Request"; Amount: Decimal; ManualCapture: Boolean)

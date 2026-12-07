@@ -318,4 +318,8 @@ enum 6059810 "NPR API Error Code"
     {
         Caption = 'The age check approval was rejected.', Locked = true;
     }
+    value(6059767; payment_method_in_use)
+    {
+        Caption = 'The payment method is used by a subscription and cannot be removed.', Locked = true;
+    }
 }

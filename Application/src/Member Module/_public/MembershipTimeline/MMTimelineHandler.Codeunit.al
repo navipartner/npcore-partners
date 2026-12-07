@@ -361,7 +361,8 @@ codeunit 6151092 "NPR MMTimelineHandler"
                 EventType := "NPR MMTimelineEventType"::SUBSCRIPTION_REGRET;
             RequestType::"Partial Regret":
                 EventType := "NPR MMTimelineEventType"::SUBSCRIPTION_PARTIAL_REGRET;
-            RequestType::"Payment Method Collection":
+            RequestType::"Payment Method Collection",
+            RequestType::"Payment Method Change":
                 EventType := "NPR MMTimelineEventType"::SUBSCRIPTION_PAYMENT_METHOD;
             RequestType::Terminate:
                 EventType := "NPR MMTimelineEventType"::SUBSCRIPTION_TERMINATE;
