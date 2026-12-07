@@ -187,6 +187,60 @@ codeunit 6184688 "NPR Ecom Sentry"
     begin
         exit('retries_exhausted');
     end;
+
+    internal procedure LogStatusSaveFailure(Stage: Text; EcomSalesLine: Record "NPR Ecom Sales Line"; ErrorCode: Text; ErrorCallStack: Text; ErrorTextInEnglish: Text; AttemptRecorded: Boolean)
+    var
+        LastErrorText: Text;
+    begin
+        LastErrorText := GetLastErrorText();
+        if TryLogStatusSaveFailure(Stage, EcomSalesLine, ErrorCode, ErrorCallStack, ErrorTextInEnglish, AttemptRecorded) then;
+        RestoreLastError(LastErrorText);
+    end;
+
+    [TryFunction]
+    [CommitBehavior(CommitBehavior::Error)]
+    local procedure TryLogStatusSaveFailure(Stage: Text; EcomSalesLine: Record "NPR Ecom Sales Line"; ErrorCode: Text; ErrorCallStack: Text; ErrorTextInEnglish: Text; AttemptRecorded: Boolean)
+    var
+        Tags: Dictionary of [Text, Text];
+        StatusSaveFailedTitleTok: Label 'E-com status save failed', Locked = true;
+        StatusSaveFailedReasonTok: Label 'status_save_failed', Locked = true;
+    begin
+        if not ClaimOnce(BuildDedupeKey(Stage, StatusSaveFailedReasonTok, EcomSalesLine."Document Entry No.", '')) then
+            exit;
+
+        AddLineTags(Tags, EcomSalesLine);
+        Tags.Set('error_code', ErrorCode);
+        // The failed save rolled back, so Sentry is the only place that keeps this text.
+        Tags.Set('error_text', ErrorTextInEnglish);
+        Tags.Set('e-com.attempt_recorded', Format(AttemptRecorded, 0, 9));
+        SendWarning(StatusSaveFailedTitleTok, Stage, StatusSaveFailedReasonTok, Tags, ErrorCallStack);
+    end;
+
+    internal procedure LogLinkCountMismatch(Stage: Text; EcomSalesLine: Record "NPR Ecom Sales Line"; LinkCount: Integer; ExpectedCount: Integer)
+    var
+        LastErrorText: Text;
+    begin
+        LastErrorText := GetLastErrorText();
+        if TryLogLinkCountMismatch(Stage, EcomSalesLine, LinkCount, ExpectedCount) then;
+        RestoreLastError(LastErrorText);
+    end;
+
+    [TryFunction]
+    [CommitBehavior(CommitBehavior::Error)]
+    local procedure TryLogLinkCountMismatch(Stage: Text; EcomSalesLine: Record "NPR Ecom Sales Line"; LinkCount: Integer; ExpectedCount: Integer)
+    var
+        Tags: Dictionary of [Text, Text];
+        LinkCountMismatchTitleTok: Label 'E-com link count mismatch', Locked = true;
+        LinkCountMismatchReasonTok: Label 'link_count_mismatch', Locked = true;
+    begin
+        if not ClaimOnce(BuildDedupeKey(Stage, LinkCountMismatchReasonTok, EcomSalesLine."Document Entry No.", '')) then
+            exit;
+
+        AddLineTags(Tags, EcomSalesLine);
+        Tags.Set('e-com.link_count', Format(LinkCount, 0, 9));
+        Tags.Set('e-com.expected_count', Format(ExpectedCount, 0, 9));
+        SendWarning(LinkCountMismatchTitleTok, Stage, LinkCountMismatchReasonTok, Tags, '');
+    end;
     #endregion
 
     #region Events - posting

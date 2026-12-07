@@ -14,12 +14,29 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
     trigger OnRun()
     var
         EcomCreateCouponTryProcess: Codeunit "NPR EcomCreateCouponTryProcess";
+        EcomCreateCouponTrySave: Codeunit "NPR EcomCreateCouponTrySave";
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         EcomSentry: Codeunit "NPR Ecom Sentry";
+        Sentry: Codeunit "NPR Sentry";
         SentrySpan: Codeunit "NPR Sentry Span";
         OwnsTransaction: Boolean;
-        ErrorCode: Text;
-        ErrorCallStack: Text;
+        IssueErrorText: Text;
+        IssueErrorCode: Text;
+        IssueErrorCallStack: Text;
+        SaveErrorText: Text;
+        SaveErrorCode: Text;
+        SaveErrorCallStack: Text;
+        SaveErrorInEnglish: Text;
+        SaveRan: Boolean;
+        SaveSucceeded: Boolean;
+        AttemptRecorded: Boolean;
+        PrevDocStatusWasError: Boolean;
+        NewStatusIsError: Boolean;
+        Attempts: Integer;
+        MaxRetryCount: Integer;
+        GaveUpErrorCode: Text;
+        GaveUpErrorCallStack: Text;
+        StatusSaveErrorLbl: Label '%1', Locked = true;
     begin
         ClearLastError();
         Commit();
@@ -28,25 +45,52 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
         Clear(EcomCreateCouponTryProcess);
         _Success := EcomCreateCouponTryProcess.Run(Rec);
         if not _Success then begin
-            ErrorCode := GetLastErrorCode();
-            ErrorCallStack := GetLastErrorCallStack();
+            IssueErrorText := GetLastErrorText();
+            IssueErrorCode := GetLastErrorCode();
+            IssueErrorCallStack := GetLastErrorCallStack();
             EcomSentry.ReportStageBug(EcomSentry.CouponProcessStage(), EcomSalesHeader);
         end;
 
-        HandleResponse(_Success, Rec, _UpdateRetryCount);
+        if (not _Success) or EcomCreateCouponTryProcess.StatusSaveRequired() then begin
+            SaveRan := true;
+            EcomCreateCouponTrySave.SetIssueResult(_Success, IssueErrorText, _UpdateRetryCount);
+            SaveSucceeded := EcomCreateCouponTrySave.Run(Rec);
+            if not SaveSucceeded then begin
+                SaveErrorText := GetLastErrorText();
+                SaveErrorCode := GetLastErrorCode();
+                Sentry.GetLastErrorInEnglish(SaveErrorInEnglish, SaveErrorCallStack);
+                AttemptRecorded := RecordFailedAttempt(Rec, EcomCreateCouponTrySave, BuildAttemptErrorText(_Success, IssueErrorText, SaveErrorText));
+                EcomSentry.LogStatusSaveFailure(EcomSentry.CouponProcessStage(), Rec, SaveErrorCode, SaveErrorCallStack, SaveErrorInEnglish, AttemptRecorded);
+            end;
+        end;
         Commit();
-        if EcomSentry.JustGaveUp(_Success, _ShowError, _PrevDocStatusWasError, Rec."Virtual Item Process Status" = Rec."Virtual Item Process Status"::Error) then
-            EcomSentry.LogGaveUp(EcomSentry.CouponProcessStage(), Rec, Rec."Virtual Item Proc Retry Count", _MaxRetryCount, ErrorCode, ErrorCallStack);
+
+        if SaveSucceeded or AttemptRecorded then begin
+            EcomCreateCouponTrySave.GetGaveUpContext(PrevDocStatusWasError, NewStatusIsError, Attempts, MaxRetryCount);
+            if _Success then begin
+                GaveUpErrorCode := SaveErrorCode;
+                GaveUpErrorCallStack := SaveErrorCallStack;
+            end else begin
+                GaveUpErrorCode := IssueErrorCode;
+                GaveUpErrorCallStack := IssueErrorCallStack;
+            end;
+            if EcomSentry.JustGaveUp(_Success and SaveSucceeded, _ShowError, PrevDocStatusWasError, NewStatusIsError) then
+                EcomSentry.LogGaveUp(EcomSentry.CouponProcessStage(), Rec, Attempts, MaxRetryCount, GaveUpErrorCode, GaveUpErrorCallStack);
+        end;
         EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
+        if SaveRan and (not SaveSucceeded) then begin
+            if _ShowError then
+                Error(StatusSaveErrorLbl, SaveErrorText);
+            exit;
+        end;
         if (not _Success) and _ShowError then
-            Error(GetLastErrorText);
+            Error(IssueErrorText);
     end;
 
-    internal procedure HandleResponse(Success: Boolean; var EcomSalesLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean)
+    internal procedure HandleResponse(Success: Boolean; var EcomSalesLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; IssueErrorText: Text)
     var
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
-        ErrorMessage: Text;
         UpdateErrStatus: Boolean;
     begin
         if not IncEcomSalesDocSetup.Get() then
@@ -55,16 +99,39 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
         _PrevDocStatusWasError := true;
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId());
+        if (not Success) and (EcomSalesLine."Virtual Item Process Status" = EcomSalesLine."Virtual Item Process Status"::Processed) then
+            exit;
 
         if UpdateRetryCount then
             EcomSalesLine."Virtual Item Proc Retry Count" += 1;
 
         if not Success then begin
             UpdateErrStatus := EcomSalesLine."Virtual Item Proc Retry Count" >= IncEcomSalesDocSetup."Max Virtual Item Retry Count";
-            ErrorMessage := GetLastErrorText();
-            SetSalesDocCouponStatusError(EcomSalesLine, ErrorMessage, UpdateErrStatus);
+            SetSalesDocCouponStatusError(EcomSalesLine, IssueErrorText, UpdateErrStatus);
         end else
             SetSalesDocCouponStatusCreated(EcomSalesLine);
+    end;
+
+    internal procedure GetGaveUpContext(var PrevDocStatusWasError: Boolean; var MaxRetryCount: Integer)
+    begin
+        PrevDocStatusWasError := _PrevDocStatusWasError;
+        MaxRetryCount := _MaxRetryCount;
+    end;
+
+    local procedure RecordFailedAttempt(var EcomSalesLine: Record "NPR Ecom Sales Line"; var EcomCreateCouponTrySave: Codeunit "NPR EcomCreateCouponTrySave"; AttemptErrorText: Text): Boolean
+    begin
+        Clear(EcomCreateCouponTrySave);
+        EcomCreateCouponTrySave.SetIssueResult(false, AttemptErrorText, _UpdateRetryCount);
+        exit(EcomCreateCouponTrySave.Run(EcomSalesLine));
+    end;
+
+    local procedure BuildAttemptErrorText(IssueSucceeded: Boolean; IssueErrorText: Text; SaveErrorText: Text): Text
+    var
+        IssueAndSaveErrorLbl: Label 'Issue: %1 | Save: %2', Locked = true;
+    begin
+        if IssueSucceeded then
+            exit(SaveErrorText);
+        exit(StrSubstNo(IssueAndSaveErrorLbl, CopyStr(IssueErrorText, 1, 240), CopyStr(SaveErrorText, 1, 240)));
     end;
 
     local procedure SetSalesDocCouponStatusError(var EcomSalesLine: Record "NPR Ecom Sales Line"; ErrorMessage: Text; UpdateStatus: Boolean)

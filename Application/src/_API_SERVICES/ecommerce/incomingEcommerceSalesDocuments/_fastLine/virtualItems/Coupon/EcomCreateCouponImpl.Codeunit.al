@@ -3,22 +3,31 @@ codeunit 6151118 "NPR EcomCreateCouponImpl"
 {
     Access = Internal;
 
-    internal procedure Process(var EcomSalesLine: Record "NPR Ecom Sales Line"): Boolean
+    internal procedure Process(var EcomSalesLine: Record "NPR Ecom Sales Line") StatusSaveRequired: Boolean
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         CouponTypes: List of [Code[20]];
+        CouponLinkCount: Integer;
+        UnableToIdentifyCouponTypeErr: Label 'Unable to identify the coupon type for ecommerce sales document line %1.', Comment = '%1 - ecommerce sales document line record Id.', Locked = true;
     begin
-        EcomSalesHeader.Get(EcomSalesLine."Document Entry No.");
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId());
-        CheckIfLineCanBeProcessed(EcomSalesHeader, EcomSalesLine, CouponTypes);
+        if EcomSalesLine."Virtual Item Process Status" = EcomSalesLine."Virtual Item Process Status"::Processed then
+            exit(false);
+        EcomSalesHeader.Get(EcomSalesLine."Document Entry No.");
+        CheckIfLineCanBeProcessed(EcomSalesHeader, EcomSalesLine);
+        CouponLinkCount := CountCouponLinks(EcomSalesHeader, EcomSalesLine);
+        if CouponLinkCount > 0 then begin
+            LogCouponLinkCountMismatch(EcomSalesLine, CouponLinkCount);
+            exit(true);
+        end;
+        if not IsCouponItem(EcomSalesLine, true, CouponTypes, true) then
+            Error(UnableToIdentifyCouponTypeErr, EcomSalesLine.RecordId());
         IssueCoupons(EcomSalesHeader, EcomSalesLine, CouponTypes);
         exit(true);
     end;
 
-    local procedure CheckIfLineCanBeProcessed(EcomSalesHeader: Record "NPR Ecom Sales Header"; EcomSalesLine: Record "NPR Ecom Sales Line"; var CouponTypes: List of [Code[20]])
-    var
-        UnableToIdentifyCouponTypeErr: Label 'Unable to identify the coupon type for ecommerce sales document line %1.', Comment = '%1 - ecommerce sales document line record Id.', Locked = true;
+    local procedure CheckIfLineCanBeProcessed(EcomSalesHeader: Record "NPR Ecom Sales Header"; EcomSalesLine: Record "NPR Ecom Sales Line")
     begin
         if EcomSalesHeader."Creation Status" = EcomSalesHeader."Creation Status"::Created then
             EcomSalesHeader.FieldError("Creation Status");
@@ -31,12 +40,6 @@ codeunit 6151118 "NPR EcomCreateCouponImpl"
 
         if EcomSalesLine."Document Type" = EcomSalesLine."Document Type"::"Return Order" then
             EcomSalesLine.FieldError("Document Type");
-
-        if EcomSalesLine."Virtual Item Process Status" = EcomSalesLine."Virtual Item Process Status"::Processed then
-            EcomSalesLine.FieldError(EcomSalesLine."Virtual Item Process Status");
-
-        if not IsCouponItem(EcomSalesLine, true, CouponTypes, true) then
-            Error(UnableToIdentifyCouponTypeErr, EcomSalesLine.RecordId());
     end;
 
     local procedure IssueCoupons(EcomSalesHeader: Record "NPR Ecom Sales Header"; var EcomSalesLine: Record "NPR Ecom Sales Line"; var CouponTypes: List of [Code[20]])
@@ -45,23 +48,17 @@ codeunit 6151118 "NPR EcomCreateCouponImpl"
         CouponType: Record "NPR NpDc Coupon Type";
         EcomSalesCouponLine: Record "NPR Ecom Sales Coupon Link";
         CouponMgt: Codeunit "NPR NpDc Coupon Mgt.";
-        EcomCreateWalletMgt: Codeunit "NPR EcomCreateWalletMgt";
         CouponTypeCode: Code[20];
         i: Integer;
         QtyTotalInt: Integer;
         ProcessCouponType: Boolean;
     begin
-        QtyTotalInt := Round(EcomSalesLine.Quantity, 1, '>');
-        if QtyTotalInt <= 0 then
-            QtyTotalInt := 1;
+        QtyTotalInt := GetQtyPerCouponType(EcomSalesLine);
 
         foreach CouponTypeCode in CouponTypes do begin
             CouponType.Get(CouponTypeCode);
             CouponType.TestField("Reference No. Pattern");
-            if IsCouponIssueModuleOnAttractionWallet(CouponType) then
-                ProcessCouponType := EcomCreateWalletMgt.IsPartOfAttractionWalletBundle(EcomSalesLine)
-            else
-                ProcessCouponType := true;
+            ProcessCouponType := CouponTypeIsIssuedForLine(CouponType, EcomSalesLine);
             if ProcessCouponType then
                 for i := 1 to QtyTotalInt do begin
                     Clear(Coupon);
@@ -82,6 +79,79 @@ codeunit 6151118 "NPR EcomCreateCouponImpl"
                     EcomSalesCouponLine.Insert(true);
                 end;
         end;
+    end;
+
+    local procedure CountCouponLinks(EcomSalesHeader: Record "NPR Ecom Sales Header"; EcomSalesLine: Record "NPR Ecom Sales Line"): Integer
+    var
+        EcomSalesCouponLink: Record "NPR Ecom Sales Coupon Link";
+    begin
+        EcomSalesCouponLink.SetRange("Source", EcomSalesCouponLink."Source"::"Ecom Sales Document");
+        EcomSalesCouponLink.SetRange("Source System Id", EcomSalesHeader.SystemId);
+        EcomSalesCouponLink.SetRange("Source Line System Id", EcomSalesLine.SystemId);
+        exit(EcomSalesCouponLink.Count());
+    end;
+
+    local procedure LogCouponLinkCountMismatch(EcomSalesLine: Record "NPR Ecom Sales Line"; CouponLinkCount: Integer)
+    var
+        EcomSentry: Codeunit "NPR Ecom Sentry";
+        ExpectedCount: Integer;
+    begin
+        if not GetExpectedCouponCount(EcomSalesLine, ExpectedCount) then
+            exit;
+        if CouponLinkCount = ExpectedCount then
+            exit;
+        EcomSentry.LogLinkCountMismatch(EcomSentry.CouponProcessStage(), EcomSalesLine, CouponLinkCount, ExpectedCount);
+    end;
+
+    local procedure GetExpectedCouponCount(EcomSalesLine: Record "NPR Ecom Sales Line"; var ExpectedCount: Integer): Boolean
+    var
+        CouponType: Record "NPR NpDc Coupon Type";
+        CouponTypes: List of [Code[20]];
+        CouponTypeCode: Code[20];
+        QtyPerCouponType: Integer;
+    begin
+        ExpectedCount := 0;
+        if not IsCouponItem(EcomSalesLine, true, CouponTypes, false) then
+            exit(false);
+        if FindUnsupportedCouponType(CouponTypes, CouponType) then
+            exit(false);
+        QtyPerCouponType := GetQtyPerCouponType(EcomSalesLine);
+        foreach CouponTypeCode in CouponTypes do begin
+            if not CouponType.Get(CouponTypeCode) then
+                exit(false);
+            if CouponTypeIsIssuedForLine(CouponType, EcomSalesLine) then
+                ExpectedCount += QtyPerCouponType;
+        end;
+        exit(true);
+    end;
+
+    local procedure FindUnsupportedCouponType(var CouponTypes: List of [Code[20]]; var CouponType: Record "NPR NpDc Coupon Type"): Boolean
+    var
+        CouponTypeCode: Code[20];
+        SupportedModuleList: List of [Code[20]];
+    begin
+        SupportedModuleList := SupportedModules();
+        foreach CouponTypeCode in CouponTypes do
+            if CouponType.Get(CouponTypeCode) then
+                if not SupportedModuleList.Contains(CouponType."Issue Coupon Module") then
+                    exit(true);
+        exit(false);
+    end;
+
+    local procedure GetQtyPerCouponType(EcomSalesLine: Record "NPR Ecom Sales Line") QtyPerCouponType: Integer
+    begin
+        QtyPerCouponType := Round(EcomSalesLine.Quantity, 1, '>');
+        if QtyPerCouponType <= 0 then
+            QtyPerCouponType := 1;
+    end;
+
+    local procedure CouponTypeIsIssuedForLine(CouponType: Record "NPR NpDc Coupon Type"; EcomSalesLine: Record "NPR Ecom Sales Line"): Boolean
+    var
+        EcomCreateWalletMgt: Codeunit "NPR EcomCreateWalletMgt";
+    begin
+        if IsCouponIssueModuleOnAttractionWallet(CouponType) then
+            exit(EcomCreateWalletMgt.IsPartOfAttractionWalletBundle(EcomSalesLine));
+        exit(true);
     end;
 
     internal procedure ShowRelatedCouponsAction(EcomSalesHeader: Record "NPR Ecom Sales Header")
@@ -404,16 +474,13 @@ codeunit 6151118 "NPR EcomCreateCouponImpl"
     local procedure CheckCouponTypesEligible(EcomSalesLine: Record "NPR Ecom Sales Line"; var CouponTypes: List of [Code[20]])
     var
         CouponType: Record "NPR NpDc Coupon Type";
-        CouponTypeCode: Code[20];
         SupportedModuleList: List of [Code[20]];
         UnsupportedModuleErr: Label 'Coupon type %1 has Issue Coupon Module %2 which is not supported for ecommerce sales documents. Supported modules: %3. Ecommerce sales document line: %4', Comment = '%1 - coupon type, %2 - module code, %3 - supported module codes, %4 - ecommerce sales document line record Id.', Locked = true;
     begin
+        if not FindUnsupportedCouponType(CouponTypes, CouponType) then
+            exit;
         SupportedModuleList := SupportedModules();
-        foreach CouponTypeCode in CouponTypes do begin
-            CouponType.Get(CouponTypeCode);
-            if not SupportedModuleList.Contains(CouponType."Issue Coupon Module") then
-                Error(UnsupportedModuleErr, CouponTypeCode, CouponType."Issue Coupon Module", SupportedModuleListStr(SupportedModuleList), EcomSalesLine.RecordId());
-        end;
+        Error(UnsupportedModuleErr, CouponType.Code, CouponType."Issue Coupon Module", SupportedModuleListStr(SupportedModuleList), EcomSalesLine.RecordId());
     end;
 
     local procedure SupportedModules(): List of [Code[20]]

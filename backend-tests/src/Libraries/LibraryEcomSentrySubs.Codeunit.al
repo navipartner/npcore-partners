@@ -6,6 +6,7 @@ codeunit 85624 "NPR Library Ecom Sentry Subs"
     var
         _Attempts: Integer;
         _AttemptsByReason: Dictionary of [Text, Integer];
+        _WarningTextByReason: Dictionary of [Text, Text];
         _Bound: Boolean;
         _FailBeforeSend: Boolean;
         _OrdersForDefaultReadIsolation: List of [Guid];
@@ -17,6 +18,7 @@ codeunit 85624 "NPR Library Ecom Sentry Subs"
         Clear(_FailBeforeSend);
         Clear(_Attempts);
         Clear(_AttemptsByReason);
+        Clear(_WarningTextByReason);
         Clear(_OrdersForDefaultReadIsolation);
         Clear(_ExhaustedOrderWarnings);
         Clear(_ExhaustedNotificationWarnings);
@@ -89,6 +91,11 @@ codeunit 85624 "NPR Library Ecom Sentry Subs"
         exit(_AttemptsByReason.Get(Reason));
     end;
 
+    procedure GetWarningText(Reason: Text) Value: Text
+    begin
+        if _WarningTextByReason.Get(Reason, Value) then;
+    end;
+
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Ecom Sentry", 'OnBeforeSendEcomSentryWarning', '', false, false)]
     local procedure SuppressAndCount(WarningText: Text; Reason: Text; var Handled: Boolean)
     var
@@ -102,6 +109,7 @@ codeunit 85624 "NPR Library Ecom Sentry Subs"
                 _ExhaustedNotificationWarnings.Add(WarningText);
         end;
         _Attempts += 1;
+        _WarningTextByReason.Set(Reason, WarningText);
         if _AttemptsByReason.ContainsKey(Reason) then
             _AttemptsByReason.Set(Reason, _AttemptsByReason.Get(Reason) + 1)
         else

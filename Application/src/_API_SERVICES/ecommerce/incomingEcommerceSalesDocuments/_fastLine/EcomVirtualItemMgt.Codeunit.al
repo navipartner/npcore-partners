@@ -181,6 +181,7 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     var
         EcomCreateCouponProcess: Codeunit "NPR EcomCreateCouponProcess";
         EcomSentry: Codeunit "NPR Ecom Sentry";
+        ProcessorErrorLbl: Label '%1', Locked = true;
     begin
         Clear(EcomCreateCouponProcess);
         EcomCreateCouponProcess.SetShowError(ShowError);
@@ -188,6 +189,8 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
         Success := EcomCreateCouponProcess.Run(EcomSalesLine);
         if not Success and not ShowError then
             EcomSentry.LogRunFailure(EcomSentry.CouponProcessStage(), EcomSalesLine);
+        if not Success and ShowError then
+            Error(ProcessorErrorLbl, GetLastErrorText());
     end;
 
     local procedure CreateWallets(var EcomSalesLine: Record "NPR Ecom Sales Line"; ShowError: Boolean; UpdateRetryCount: Boolean)

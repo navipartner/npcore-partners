@@ -485,6 +485,19 @@ codeunit 85161 "NPR Library Ecommerce"
     // semantics with it. The module row is shared by design: its code is the product's own module
     // identifier, so it is get-or-created rather than generated.
     procedure CreateEcomCouponItem(var CouponType: Record "NPR NpDc Coupon Type") ItemNo: Code[20]
+    begin
+        CreateEcomCouponType(CouponType);
+        ItemNo := CreateEcomCouponItemForType(CouponType.Code);
+    end;
+
+    // A further enabled ON-ECOM-SALE coupon type for an item that already has one, so one line issues two types.
+    procedure AddEcomCouponTypeToItem(ItemNo: Code[20]; var CouponType: Record "NPR NpDc Coupon Type")
+    begin
+        CreateEcomCouponType(CouponType);
+        CreateEcomCouponLine(CouponType.Code, ItemNo);
+    end;
+
+    local procedure CreateEcomCouponType(var CouponType: Record "NPR NpDc Coupon Type")
     var
         CouponModule: Record "NPR NpDc Coupon Module";
         LibraryCoupon: Codeunit "NPR Library Coupon";
@@ -504,8 +517,6 @@ codeunit 85161 "NPR Library Ecommerce"
         LibraryCoupon.CreateDiscountAmountCouponType(CopyStr('ECOMCPN' + LibraryRandom.RandText(10), 1, MaxStrLen(CouponType.Code)), CouponType, 10);
         CouponType."Issue Coupon Module" := OnEcomSaleCouponModule.ModuleCode();
         CouponType.Modify();
-
-        ItemNo := CreateEcomCouponItemForType(CouponType.Code);
     end;
 
     // The item half on its own, for a caller that has already built the coupon type it wants to test with -
