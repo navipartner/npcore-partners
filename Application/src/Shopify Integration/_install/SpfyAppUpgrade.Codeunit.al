@@ -48,6 +48,8 @@ codeunit 6184802 "NPR Spfy App Upgrade"
         RestampPreReleaseRefundDocs();
         // After the pre-release restamp: a "Refund/" Entry ID on a Return Order is a refund's, not a return's.
         RetypeReturnStampsStep();
+        // After the re-typing: a held entry must find the stamps of its return when it is processed.
+        HoldReturnOrderEntriesStep();
     end;
 
     internal procedure UpdateShopifySetup()
@@ -983,6 +985,43 @@ codeunit 6184802 "NPR Spfy App Upgrade"
                 ShopifyStore."Get Refunds Starting From" := StartingFrom;
                 ShopifyStore.Modify();
             until ShopifyStore.Next() = 0;
+    end;
+
+    local procedure HoldReturnOrderEntriesStep()
+    begin
+        _UpgradeStep := 'HoldReturnOrderEntries';
+        if HasUpgradeTag() then
+            exit;
+        LogStart();
+
+        HoldReturnOrderEntries();
+
+        SetUpgradeTag();
+        LogFinish();
+    end;
+
+    /// <summary>
+    /// Return Order entries logged before returns were processed automatically may have been credited by hand since, so the job must not credit them again unasked. Each unfinished entry that was never reviewed is set to Error with Review Status Held for Review, which the job skips until a user runs Process Document or Mark as Credited by Hand on the entry.
+    /// </summary>
+    internal procedure HoldReturnOrderEntries()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        HeldNoteLbl: Label 'This return was logged before returns were credited automatically. Check whether it was already credited by hand: if it was, run Mark as Credited by Hand on the entry; if not, run Process Document on it.';
+    begin
+        LogEntry.SetRange("Document Type", LogEntry."Document Type"::"Return Order");
+        LogEntry.SetFilter("Processing Status", '%1|%2|%3', LogEntry."Processing Status"::Ready, LogEntry."Processing Status"::Error, LogEntry."Processing Status"::Postponed);
+        LogEntry.SetRange("Review Status", LogEntry."Review Status"::" ");
+        if LogEntry.FindSet(true) then
+            repeat
+                LogEntry."Processing Status" := LogEntry."Processing Status"::Error;
+                LogEntry."Last Error Message" := HeldNoteLbl;
+                LogEntry."Last Error Date" := Today();
+                LogEntry."Review Status" := LogEntry."Review Status"::"Held for Review";
+                LogEntry."Process Retry Count" := 0;
+                LogEntry.Postponed := false;
+                LogEntry."Not Before Date-Time" := 0DT;
+                LogEntry.Modify();
+            until LogEntry.Next() = 0;
     end;
 
     local procedure RetypeReturnStampsStep()

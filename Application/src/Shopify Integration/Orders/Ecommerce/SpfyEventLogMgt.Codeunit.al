@@ -215,7 +215,8 @@ codeunit 6248621 "NPR Spfy Event Log Mgt."
         Case SpfyEventLogEntry."Processing Status" of
             SpfyEventLogEntry."Processing Status"::Error:
                 StyleText := 'Unfavorable';
-            SpfyEventLogEntry."Processing Status"::Processed:
+            SpfyEventLogEntry."Processing Status"::Processed,
+            SpfyEventLogEntry."Processing Status"::"Nothing to Credit":
                 StyleText := 'Favorable';
             SpfyEventLogEntry."Processing Status"::Postponed:
                 StyleText := 'Attention';
@@ -252,6 +253,7 @@ codeunit 6248621 "NPR Spfy Event Log Mgt."
     /// not only a re-download: each un-parked entry is retried up to the maximum retry count again. That is the
     /// intended shape of the gesture - an operator rewinding the marker is asking for the store to be re-read - but it
     /// is worth showing them how many entries it touched, which is why the count is returned rather than discarded.
+    /// An entry with a review status (held for review, or credited by hand) is neither touched nor counted.
     /// </summary>
     internal procedure DiscardStoredOrderData(StoreCode: Code[20]; DocType: Enum "NPR SpfyEventLogDocType"): Integer
     var
@@ -262,6 +264,7 @@ codeunit 6248621 "NPR Spfy Event Log Mgt."
         SpfyEventLogEntry.SetRange("Store Code", StoreCode);
         SpfyEventLogEntry.SetRange("Document Type", DocType);
         SpfyEventLogEntry.SetRange("Processing Status", SpfyEventLogEntry."Processing Status"::Error);
+        SpfyEventLogEntry.SetRange("Review Status", SpfyEventLogEntry."Review Status"::" ");
         exit(DiscardStoredOrderData(SpfyEventLogEntry));
     end;
 

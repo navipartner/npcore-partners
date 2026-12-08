@@ -32,6 +32,9 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92801', '601', 2);
+
         // [GIVEN] A return of 2 units at gross 500 refunded 500 by card, answered by the mock
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2801', '92801', '#92801', Sku, '601', 2, 400, 100, 13, '71001', _ReturnLib.RefundTxnJson('1', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
         RefundImport.SetGraphQLClient(MockClient);
@@ -137,6 +140,145 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
     end;
 
     [Test]
+    procedure Import_ReturnOfOrderNotInBusinessCentral_Waits()
+    var
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of an order Business Central has no Sales Order, invoice or shipment of waits, naming the order, and builds no Return Order.
+        // [GIVEN] A store, and no document of order 92830 in Business Central
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A return of 2 units of that order refunded by card, and a buffer naming it
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2830', '92830', '#92830', Sku, '2830', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2830', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2830', '92830');
+
+        // [WHEN] The import runs
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The return waits with a message naming the order
+        _Assert.AreEqual(TempImportBuffer.Outcome::Waiting, TempImportBuffer.Outcome, 'The return waits until the order is in Business Central.');
+        _Assert.IsTrue(StrPos(TempImportBuffer."Outcome Message", '#92830') > 0, 'The message must name the order: ' + TempImportBuffer."Outcome Message");
+
+        // [THEN] No Return Order exists
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure Import_ReturnWhileSalesOrderStillToInvoice_Waits()
+    var
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        OpenSalesOrder: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of units Business Central has not invoiced yet, while the order's Sales Order still has them to post, waits naming the Sales Order and builds no Return Order.
+        // [GIVEN] A store and an open Sales Order of order 92831, nothing of it invoiced
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.CreateOpenShopifyOrder(StoreCode, CustomerNo, Sku, '92831', OpenSalesOrder);
+
+        // [GIVEN] A return of 2 units of line item 2831 of that order, refunded by card
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2831', '92831', '#92831', Sku, '2831', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2831', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2831', '92831');
+
+        // [WHEN] The import runs
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The return waits with a message naming the Sales Order
+        _Assert.AreEqual(TempImportBuffer.Outcome::Waiting, TempImportBuffer.Outcome, 'The return waits until the order is invoiced.');
+        _Assert.IsTrue(StrPos(TempImportBuffer."Outcome Message", OpenSalesOrder."No.") > 0, 'The message must name the Sales Order: ' + TempImportBuffer."Outcome Message");
+
+        // [THEN] No Return Order exists
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+
+        // Cleanup: the library commits the order.
+        OpenSalesOrder.Find();
+        OpenSalesOrder.Delete(true);
+        Commit();
+    end;
+
+    [Test]
+    procedure Import_ReturnBeyondInvoicedUnits_FailsForManualHandling()
+    var
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of more units than Business Central invoiced, when the order has nothing left to invoice, fails asking for manual handling and builds no Return Order.
+        // [GIVEN] A store and an invoice of 1 unit of line item 2832 of order 92832, with no Sales Order left
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92832', '2832', 1);
+
+        // [GIVEN] A return of 2 units of that line item, refunded by card
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2832', '92832', '#92832', Sku, '2832', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2832', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2832', '92832');
+
+        // [WHEN] The import runs
+        asserterror RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The error names the returned and the invoiced quantity and asks for manual handling
+        _Assert.ExpectedError('invoiced only 1');
+        _Assert.IsTrue(StrPos(GetLastErrorText(), 'manually') > 0, 'The error must ask for manual handling: ' + GetLastErrorText());
+
+        // [THEN] No Return Order exists
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure Import_ReturnOfUnitsInvoicedFromShipments_Builds()
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of units invoiced from the order's posted shipment, with no stamped invoice and no Sales Order left, is built.
+        // [GIVEN] A store that does not post returns automatically
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        ShopifyStore."Post Returns Automatically" := false;
+        ShopifyStore.Modify();
+
+        // [GIVEN] A posted shipment of order 92833 with 2 units of line item 2833 shipped and invoiced
+        _ReturnLib.InsertShipmentInvoicedOrderLine(StoreCode, '92833', '2833', 2);
+
+        // [GIVEN] A return of those 2 units, refunded by card
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2833', '92833', '#92833', Sku, '2833', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2833', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2833', '92833');
+
+        // [WHEN] The import runs
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] A Return Order is built
+        _Assert.AreEqual(TempImportBuffer.Outcome::"Draft Built", TempImportBuffer.Outcome, 'Units invoiced from the shipment can be returned: ' + TempImportBuffer."Outcome Message");
+    end;
+
+    [Test]
     procedure Import_OwnDraftGiven_ReusesItWithoutRebuilding()
     var
         ShopifyStore: Record "NPR Spfy Store";
@@ -158,6 +300,9 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92804', '601', 2);
+
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2804', '92804', '#92804', Sku, '601', 2, 400, 100, 13, '71001', _ReturnLib.RefundTxnJson('1', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
         RefundImport.SetGraphQLClient(MockClient);
 
@@ -267,6 +412,9 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92806', '601', 2);
 
         // [GIVEN] A return of 2 units refunded 500 by card, answered by the mock, and a buffer naming it
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2806', '92806', '#92806', Sku, '601', 2, 400, 100, 13, '71001', _ReturnLib.RefundTxnJson('1', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
@@ -655,6 +803,10 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
         ShopifyStore."Send Order Fulfillments" := true;
         ShopifyStore.Modify();
         _ReturnLib.InsertQueueRow(StoreCode, '2817', '92817', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92817', '2817', 2);
+
         _ReturnLib.BuildUnlinkedDraft(QueueRow, _ReturnLib.ReturnDetailResponse('2817', '92817', '#92817', Sku, '2817', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2817', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()), SalesHeader);
         QueueRow.Delete(false);
         _ReturnLib.DeleteSettlement(StoreCode, '2817');

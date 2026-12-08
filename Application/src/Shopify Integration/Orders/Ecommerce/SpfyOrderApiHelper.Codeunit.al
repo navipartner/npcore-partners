@@ -24,22 +24,21 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         OrderGID: Text[100];
         Replayed: Boolean;
         WrongJSONFormatErr: Label 'Unable to serialize Shopify JSON response.';
+        ReturnOrderEntryErr: Label 'A Return Order log entry reached the order details fetch, but returns are imported by the refund engine. This is a programming bug.', Locked = true;
     begin
-        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then begin
-            if not TryGetReturnDetails(SpfyEventLogEntry, ShopifyResponse) then
+        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
+            Error(ReturnOrderEntryErr);
+
+        OrderGID := 'gid://shopify/Order/' + SpfyEventLogEntry."Shopify ID";
+
+        if not _HasExternalCache then
+            _FulfillmentCache.ClearCache();
+        Replayed := TryReplayOrderData(SpfyEventLogEntry, ShopifyResponse);
+        if not Replayed then begin
+            if not TryGetOrderDetails(OrderGID, SpfyEventLogEntry, LineItemsArr, HeaderResponse, FulfilmentsArr, ShippingLinesArr, _FulfillmentCache) then
                 Error(GetLastErrorText());
-        end else begin
-            OrderGID := 'gid://shopify/Order/' + SpfyEventLogEntry."Shopify ID";
 
-            if not _HasExternalCache then
-                _FulfillmentCache.ClearCache();
-            Replayed := TryReplayOrderData(SpfyEventLogEntry, ShopifyResponse);
-            if not Replayed then begin
-                if not TryGetOrderDetails(OrderGID, SpfyEventLogEntry, LineItemsArr, HeaderResponse, FulfilmentsArr, ShippingLinesArr, _FulfillmentCache) then
-                    Error(GetLastErrorText());
-
-                ShopifyResponse := BuildUnifiedOrderJson(HeaderResponse, LineItemsArr, FulfilmentsArr, ShippingLinesArr);
-            end;
+            ShopifyResponse := BuildUnifiedOrderJson(HeaderResponse, LineItemsArr, FulfilmentsArr, ShippingLinesArr);
         end;
 
         if ShouldSkipEcommerceDocumentImport(SpfyEventLogEntry, ShopifyResponse) then
@@ -145,163 +144,6 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         Clear(RootObj);
         RootObj.Add('data', DataObj);
         exit(RootObj.AsToken());
-    end;
-
-    local procedure TryGetReturnDetails(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var ShopifyResponse: JsonToken): Boolean
-    var
-        ReturnResponse: JsonToken;
-        ReturnGID: Text;
-    begin
-        ClearLastError();
-        ReturnGID := 'gid://shopify/Return/' + SpfyEventLogEntry."Shopify ID";
-        if not GetReturn(ReturnGID, SpfyEventLogEntry."Store Code", ReturnResponse) then
-            exit(false);
-        exit(BuildUnifiedReturnJson(ReturnResponse, ShopifyResponse));
-    end;
-
-    local procedure GetReturn(ReturnGID: Text; ShopifyStoreCode: Code[20]; var ReturnResponse: JsonToken): Boolean
-    var
-        NcTask: Record "NPR Nc Task";
-        ReturnRequest: Label 'query GetReturn($OrderId: ID!) { return(id: $OrderId) { id name status order { id name number email phone note sourceName taxesIncluded currencyCode presentmentCurrencyCode customer { id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } defaultAddress { phone } } billingAddress { firstName lastName company countryCodeV2 zip address1 address2 city } shippingAddress { firstName lastName company address1 address2 zip city countryCodeV2 phone } } refunds(first: 50) { pageInfo { hasNextPage } edges { node { id totalRefundedSet { presentmentMoney { amount } shopMoney { amount currencyCode } } refundLineItems(first: 100) { pageInfo { hasNextPage } edges { node { quantity subtotalSet { presentmentMoney { amount } } totalTaxSet { presentmentMoney { amount } } lineItem { id sku name title variantTitle isGiftCard variant { id inventoryItem { id } } taxLines { ratePercentage priceSet { presentmentMoney { amount } } } } } } } transactions(first: 100) { pageInfo { hasNextPage } edges { node { id kind status gateway processedAt createdAt authorizationExpiresAt amountSet { presentmentMoney { amount currencyCode } shopMoney { amount currencyCode } } paymentId paymentDetails { ... on CardPaymentDetails { company expirationMonth expirationYear name number paymentMethodName } ... on LocalPaymentMethodsPaymentDetails { paymentDescriptor paymentMethodName } } receiptJson } } } } } } } }', Locked = true;
-    begin
-        ClearLastError();
-        Clear(NcTask);
-        SpfyCommunicationHandler.CreateGraphQLRequestWithOrderIdFilter(NcTask, '', ShopifyStoreCode, ReturnRequest, ReturnGID, false);
-        exit(GetGraphQLClient().ExecuteRequest(NcTask, false, ReturnResponse));
-    end;
-
-    // Reshapes the Shopify return/refund response into the same unified order JSON shape the importer consumes:
-    // data.order { ...header..., lineItems[] (edges, built from refundLineItems), shippingLines[] (empty), transactions[] (refund transactions) }.
-    [TryFunction]
-    local procedure BuildUnifiedReturnJson(ReturnResponse: JsonToken; var ShopifyResponse: JsonToken)
-    var
-        RootObj: JsonObject;
-        DataObj: JsonObject;
-        OrderObj: JsonObject;
-        LineItemsArr: JsonArray;
-        ShippingLinesArr: JsonArray;
-        TransactionsArr: JsonArray;
-        OrderToken: JsonToken;
-        RefundsToken: JsonToken;
-        RefundEdge: JsonToken;
-        RefundNode: JsonToken;
-        SuccessfulRefundTransactions: Integer;
-        IncompleteReturnErr: Label 'The Shopify return has more refunds, refunded lines or refund transactions than the import can retrieve in a single request, so it cannot be imported without risking an incorrect credit memo.';
-        MissingOrderLbl: Label 'Invalid Shopify response: missing "data.return.order" node.', Locked = true;
-        NoLinesErr: Label 'The Shopify return has no refunded line items to import.';
-        NoRefundTransactionErr: Label 'The Shopify return has no successful refund transaction to import.';
-    begin
-        if not ReturnResponse.SelectToken('data.return.order', OrderToken) then
-            Error(MissingOrderLbl);
-        OrderObj := OrderToken.AsObject();
-
-        if JsonHelper.GetJBoolean(ReturnResponse, 'data.return.refunds.pageInfo.hasNextPage', false) then
-            Error(IncompleteReturnErr);
-        if ReturnResponse.SelectToken('data.return.refunds.edges', RefundsToken) and RefundsToken.IsArray() then
-            foreach RefundEdge in RefundsToken.AsArray() do begin
-                RefundEdge.SelectToken('node', RefundNode);
-                if RefundDataTruncated(RefundNode) then
-                    Error(IncompleteReturnErr);
-                AddReturnLineItems(LineItemsArr, RefundNode);
-                AddReturnTransactions(TransactionsArr, RefundNode, SuccessfulRefundTransactions);
-            end;
-
-        if LineItemsArr.Count() = 0 then
-            Error(NoLinesErr);
-        if SuccessfulRefundTransactions = 0 then
-            Error(NoRefundTransactionErr);
-
-        OrderObj.Add('lineItems', LineItemsArr);
-        OrderObj.Add('shippingLines', ShippingLinesArr);
-        OrderObj.Add('transactions', TransactionsArr);
-
-        Clear(DataObj);
-        DataObj.Add('order', OrderObj);
-        Clear(RootObj);
-        RootObj.Add('data', DataObj);
-        ShopifyResponse := RootObj.AsToken();
-    end;
-
-    local procedure RefundDataTruncated(RefundNode: JsonToken): Boolean
-    begin
-        exit(
-            JsonHelper.GetJBoolean(RefundNode, 'refundLineItems.pageInfo.hasNextPage', false) or
-            JsonHelper.GetJBoolean(RefundNode, 'transactions.pageInfo.hasNextPage', false));
-    end;
-
-    local procedure AddReturnLineItems(var LineItemsArr: JsonArray; RefundNode: JsonToken)
-    var
-        RefundLineItemsToken: JsonToken;
-        RefundLineItemEdge: JsonToken;
-        RefundLineItemNode: JsonToken;
-    begin
-        if not (RefundNode.SelectToken('refundLineItems.edges', RefundLineItemsToken) and RefundLineItemsToken.IsArray()) then
-            exit;
-        foreach RefundLineItemEdge in RefundLineItemsToken.AsArray() do begin
-            RefundLineItemEdge.SelectToken('node', RefundLineItemNode);
-            LineItemsArr.Add(BuildReturnLineItemEdge(RefundLineItemNode));
-        end;
-    end;
-
-    local procedure BuildReturnLineItemEdge(RefundLineItemNode: JsonToken) EdgeObj: JsonObject
-    var
-        LineItemNode: JsonObject;
-        OriginalUnitPriceSet: JsonObject;
-        PresentmentMoney: JsonObject;
-        EmptyArray: JsonArray;
-        LineItemToken: JsonToken;
-        TaxLinesToken: JsonToken;
-        VariantToken: JsonToken;
-        Quantity: Decimal;
-        UnitPrice: Decimal;
-    begin
-        RefundLineItemNode.SelectToken('lineItem', LineItemToken);
-        Quantity := JsonHelper.GetJDecimal(RefundLineItemNode, 'quantity', true);
-        if Quantity <> 0 then
-            UnitPrice := JsonHelper.GetJDecimal(RefundLineItemNode, 'subtotalSet.presentmentMoney.amount', false) / Quantity;
-
-        LineItemNode.Add('id', JsonHelper.GetJText(LineItemToken, 'id', false));
-        LineItemNode.Add('sku', JsonHelper.GetJText(LineItemToken, 'sku', false));
-        LineItemNode.Add('name', JsonHelper.GetJText(LineItemToken, 'name', false));
-        LineItemNode.Add('title', JsonHelper.GetJText(LineItemToken, 'title', false));
-        LineItemNode.Add('variantTitle', JsonHelper.GetJText(LineItemToken, 'variantTitle', false));
-        if LineItemToken.SelectToken('variant', VariantToken) and VariantToken.IsObject() then
-            LineItemNode.Add('variant', VariantToken.AsObject());
-        LineItemNode.Add('quantity', Quantity);
-        LineItemNode.Add('unfulfilledQuantity', Quantity);
-        LineItemNode.Add('currentQuantity', Quantity);
-        LineItemNode.Add('nonFulfillableQuantity', 0);
-        LineItemNode.Add('isGiftCard', false);
-
-        PresentmentMoney.Add('amount', UnitPrice);
-        OriginalUnitPriceSet.Add('presentmentMoney', PresentmentMoney);
-        LineItemNode.Add('originalUnitPriceSet', OriginalUnitPriceSet);
-
-        if LineItemToken.SelectToken('taxLines', TaxLinesToken) and TaxLinesToken.IsArray() then
-            LineItemNode.Add('taxLines', TaxLinesToken.AsArray())
-        else
-            LineItemNode.Add('taxLines', EmptyArray);
-        LineItemNode.Add('discountAllocations', EmptyArray);
-
-        EdgeObj.Add('node', LineItemNode);
-    end;
-
-    local procedure AddReturnTransactions(var TransactionsArr: JsonArray; RefundNode: JsonToken; var SuccessfulRefundTransactions: Integer)
-    var
-        TransactionsToken: JsonToken;
-        TransactionEdge: JsonToken;
-        TransactionNode: JsonToken;
-    begin
-        if not (RefundNode.SelectToken('transactions.edges', TransactionsToken) and TransactionsToken.IsArray()) then
-            exit;
-        foreach TransactionEdge in TransactionsToken.AsArray() do begin
-            TransactionEdge.SelectToken('node', TransactionNode);
-            // Only successful refund transactions are real refunds; FAILURE/PENDING/ERROR must not become payment lines downstream.
-            if JsonHelper.GetJText(TransactionNode, 'status', false).ToUpper() = 'SUCCESS' then begin
-                TransactionsArr.Add(TransactionNode);
-                SuccessfulRefundTransactions += 1;
-            end;
-        end;
     end;
 
     local procedure TryGetOrderDetails(OrderGID: Text[100]; var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var LineItemsArr: JsonArray; var HeaderResponse: JsonObject; var FulfilmentsArr: JsonArray; var ShippingLinesArr: JsonArray; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean

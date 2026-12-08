@@ -12,6 +12,10 @@ enum 6059932 "NPR SpfyEventLogProcessStatus"
     {
         Caption = 'Processed';
     }
+    value(2; "Nothing to Credit")
+    {
+        Caption = 'Nothing to Credit';
+    }
     value(4; "Error")
     {
         Caption = 'Error';

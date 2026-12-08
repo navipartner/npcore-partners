@@ -23,6 +23,8 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         Details.Add('retries', SpfyEventLogEntry."Process Retry Count");
         Details.Add('maxRetries', SpfyIntegrationMgt.GetMaxDocRetryCount());
         Details.Add('ecomError', EcomError);
+        Details.Add('outcomeNote', SpfyEventLogEntry."Outcome Note");
+        Details.Add('returnOrderNo', SpfyEventLogEntry."Return Order No.");
 
         Details.Add('documentName', SpfyEventLogEntry."Document Name");
         Details.Add('storeCode', SpfyEventLogEntry."Store Code");
@@ -68,6 +70,8 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         Labels.Add('storeCode', SpfyEventLogEntry.FieldCaption("Store Code"));
         Labels.Add('externalNo', ExternalNoLbl);
         Labels.Add('eventDate', EventDateLbl);
+        Labels.Add('outcomeNote', SpfyEventLogEntry.FieldCaption("Outcome Note"));
+        Labels.Add('returnOrderNo', SpfyEventLogEntry.FieldCaption("Return Order No."));
         Labels.Add('closedAt', SpfyEventLogEntry.FieldCaption("Closed Date-Time"));
         Labels.Add('cancelledAt', SpfyEventLogEntry.FieldCaption("Cancelled Date"));
         Labels.Add('amountSCY', SpfyEventLogEntry.FieldCaption("Amount (SCY)"));
@@ -111,6 +115,8 @@ codeunit 6151569 "NPR Spfy Event Log Details"
     var
         NoEcomDocLbl: Label 'Completed without an ecommerce document';
     begin
+        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
+            exit(ReturnPipelineSteps(SpfyEventLogEntry));
         if not EcomDocFound and (SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Processed) then begin
             AddStep(Steps, 'noEcomDoc', 'done', NoEcomDocLbl, '', '');
             exit;
@@ -123,6 +129,34 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         AddSalesDocStep(Steps, EcomSalesHeader);
         AddPostedStep(Steps, EcomSalesHeader);
         AddCompletedStep(Steps, SpfyEventLogEntry, EcomDocFound);
+    end;
+
+    local procedure ReturnPipelineSteps(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry") Steps: JsonArray
+    var
+        ReturnOrderDoneLbl: Label 'Return Order created';
+        ReturnOrderFailedLbl: Label 'Return Order was not created';
+        ReturnOrderPendingLbl: Label 'Return Order not created';
+        WaitingLbl: Label 'Waiting before the return can be processed';
+        NothingToCreditLbl: Label 'Nothing to credit';
+        AlreadyCreditedLbl: Label 'The return was already credited';
+        ReturnOrderCreated: Boolean;
+    begin
+        ReturnOrderCreated := SpfyEventLogEntry."Return Order No." <> '';
+        case true of
+            SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::"Nothing to Credit":
+                AddStep(Steps, 'nothingToCredit', 'done', NothingToCreditLbl, '', SpfyEventLogEntry."Outcome Note");
+            ReturnOrderCreated:
+                AddStep(Steps, 'returnOrder', 'done', ReturnOrderDoneLbl, '', '');
+            SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Processed:
+                AddStep(Steps, 'alreadyCredited', 'done', AlreadyCreditedLbl, '', '');
+            SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Postponed:
+                AddStep(Steps, 'waiting', 'pending', WaitingLbl, '', SpfyEventLogEntry."Outcome Note");
+            SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Error:
+                AddStep(Steps, 'returnOrder', 'failed', ReturnOrderFailedLbl, '', FirstLine(SpfyEventLogEntry."Last Error Message"));
+            else
+                AddStep(Steps, 'returnOrder', 'pending', ReturnOrderPendingLbl, '', '');
+        end;
+        AddCompletedStep(Steps, SpfyEventLogEntry, ReturnOrderCreated);
     end;
 
     local procedure AddEcomDocStep(var Steps: JsonArray; SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; EcomDocFound: Boolean)
@@ -221,7 +255,7 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         PendingLbl: Label 'Processing not completed';
     begin
         case true of
-            SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Processed:
+            SpfyEventLogEntry."Processing Status" in [SpfyEventLogEntry."Processing Status"::Processed, SpfyEventLogEntry."Processing Status"::"Nothing to Credit"]:
                 AddStep(Steps, 'completed', 'done', DoneLbl, '', '');
             (SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Error) and EcomDocFound:
                 AddStep(Steps, 'completed', 'failed', FailedLbl, '', FirstLine(SpfyEventLogEntry."Last Error Message"));

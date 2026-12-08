@@ -31,6 +31,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2301001', '2301701', 2);
+
         // [GIVEN] A Return Order built from a return refunded 500 by card, and no queue row for that return
         _Lib.BuildReturnOrderWithoutQueue(StoreCode, _ReturnLib.ReturnDetailResponse('2301901', '2301001', '#2301001', Sku, '2301701', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2301801', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()), '2301901', SalesHeader);
         ReturnOrderNo := SalesHeader."No.";
@@ -75,6 +78,10 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [GIVEN] A legacy-path store and a Return Order built by the builder for a return refunded 500 by card
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2301002', '2301702', 2);
+
         _Lib.BuildReturnOrderWithoutQueue(StoreCode, _ReturnLib.ReturnDetailResponse('2301902', '2301002', '#2301002', Sku, '2301702', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2301802', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()), '2301902', SalesHeader);
         ReturnOrderNo := SalesHeader."No.";
 
@@ -118,6 +125,10 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _ReturnLib.InsertQueueRow(StoreCode, '2301903', '2301003', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2301003', '2301703', 1);
+
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2301903', '2301003', '#2301003', Sku, '2301703', 1, 80, 20, 25, '71001', _ReturnLib.RefundTxnJson('2301803', 'shopify_payments', 100, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
         _Assert.IsTrue(_ReturnLib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
         _Assert.IsTrue(Settlement.Get(StoreCode, Settlement."Source Doc. Type"::Return, '2301903'), 'Precondition: the build wrote a settlement row.');
@@ -455,6 +466,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [GIVEN] A legacy-path store with a discrepancy account
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2301007', '2301707', 1);
 
         // [GIVEN] A queued return of one line worth 100, refunded 130 with an order adjustment of -30
         _ReturnLib.InsertQueueRow(StoreCode, '2301907', '2301007', QueueRow);
@@ -4832,6 +4846,10 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [GIVEN] A legacy-path store and a Return Order built by the builder for a return refunded 500 by card, which writes its settlement row
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.GetStore(StoreCode, ShopifyStore);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2302706', '2302716', 2);
+
         _Lib.BuildReturnOrderWithoutQueue(StoreCode, _ReturnLib.ReturnDetailResponse('2302796', '2302706', '#2302706', Sku, '2302716', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2302896', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()), '2302796', SalesHeader);
 
         // [GIVEN] The draft is deleted by hand, which leaves its settlement row behind
@@ -5552,6 +5570,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         _ReturnLib.CreateVoucherWithGiftCardId('SPFYLRV2701', StoreCode, '9271', Voucher);
         _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-2302701', StoreCode, '2302711', Voucher."No.", 100);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2302711', '2302721', 2);
+
         // [GIVEN] A queued return of that order refunded 300 by card and 200 to the gift card
         _ReturnLib.InsertQueueRow(StoreCode, '2302701', '2302711', QueueRow);
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2302701', '2302711', '#2302711', Sku, '2302721', 2, 400, 100, 25, '71001',
@@ -5587,6 +5608,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.CreateVoucherWithGiftCardId('SPFYLRV2702', StoreCode, '9272', Voucher);
         _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-2302702', StoreCode, '2302712', Voucher."No.", 100);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2302712', '2302722', 1);
 
         // [GIVEN] A first return of the order, refunded 40 by card and 60 to the gift card, imported and posted
         _ReturnLib.InsertQueueRow(StoreCode, '2302702', '2302712', FirstRow);
@@ -6155,6 +6179,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         Voucher.CalcFields(Amount);
         AmountBefore := Voucher.Amount;
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2303005', '2303016', 2);
+
         // [GIVEN] A queued return of that order refunded 300 by card and 200 to the gift card
         _ReturnLib.InsertQueueRow(StoreCode, '2303025', '2303005', QueueRow);
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2303025', '2303005', '#2303005', Sku, '2303016', 2, 400, 100, 25, '71001',
@@ -6217,6 +6244,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         Voucher.CalcFields(Amount);
         AmountBefore := Voucher.Amount;
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2309061', '2309761', 2);
+
         // [GIVEN] A queued return 2309962 of the same order refunded 300 by card and 200 to the gift card
         _ReturnLib.InsertQueueRow(StoreCode, '2309962', '2309061', QueueRow);
         MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2309962', '2309061', '#2309061', Sku, '2309761', 2, 400, 100, 25, '71001',
@@ -6275,6 +6305,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         VoucherEntry.Insert();
         Voucher.CalcFields(Amount);
         AmountBefore := Voucher.Amount;
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2309081', '2309781', 2);
 
         // [GIVEN] A queued return 2309982 of the order refunded 250 by card and 250 to the gift card
         _ReturnLib.InsertQueueRow(StoreCode, '2309982', '2309081', QueueRow);
@@ -6349,6 +6382,10 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [GIVEN] A legacy-path store with return 2303042 imported and posted
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.InsertQueueRow(StoreCode, '2303042', '2303007', ReturnRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '2303007', '2303017', 1);
+
         ReturnMockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2303042', '2303007', '#2303007', Sku, '2303017', 1, 80, 20, 25, '71001', _ReturnLib.RefundTxnJson('2303052', 'shopify_payments', 100, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
         _Assert.IsTrue(_ReturnLib.RunImport(ReturnRow, ReturnMockClient), 'Precondition: the return must post: ' + GetLastErrorText());
         ReturnRow.Get(ReturnRow."Entry No.");

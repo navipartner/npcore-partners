@@ -7,10 +7,13 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     trigger OnRun()
     var
         CompletionNote: Text;
+        ReturnOrderEntryErr: Label 'A Return Order log entry reached the order importer, but returns are imported by the refund engine. This is a programming bug.', Locked = true;
     begin
+        if Rec."Document Type" = Rec."Document Type"::"Return Order" then
+            Error(ReturnOrderEntryErr);
         Rec.ReadIsolation := IsolationLevel::UpdLock;
         Rec.Get(Rec."Entry No.");
-        if Rec."Processing Status" = Rec."Processing Status"::Processed then
+        if Rec."Processing Status" in [Rec."Processing Status"::Processed, Rec."Processing Status"::"Nothing to Credit"] then
             exit;
         if Rec.Postponed then begin
             Rec.Postponed := false;
@@ -213,11 +216,11 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         LogEntry.Modify();
     end;
 
-    local procedure SiblingWaitBackoff(): Duration
+    internal procedure SiblingWaitBackoff(): Duration
     var
         JobQueueManagement: Codeunit "NPR Job Queue Management";
     begin
-        // Every postponement costs a retry, so the waiter must not retry faster than what it waits for.
+        // The waiter must not come back faster than what it waits for can finish; an order entry also spends a retry on each postponement.
         exit(JobQueueManagement.MinutesToDuration(5));
     end;
 
@@ -600,9 +603,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             foreach PaymentLineJsonToken in PaymentLinesJsonToken.AsArray() do begin
                 ShopifyTransactionKind := JsonHelper.GetJText(PaymentLineJsonToken, 'kind', false).ToUpper();
                 if JsonHelper.GetJText(PaymentLineJsonToken, 'status', true).ToUpper() = 'SUCCESS' then
-                    if SpfyCapturePayment.IsAuthorizationTransaction(ShopifyTransactionKind) or SpfyCapturePayment.IsSaleTransaction(ShopifyTransactionKind) or
-                       ((EcomSalesHeader."Document Type" = EcomSalesHeader."Document Type"::"Return Order") and SpfyCapturePayment.IsRefundTransaction(ShopifyTransactionKind))
-                    then
+                    if SpfyCapturePayment.IsAuthorizationTransaction(ShopifyTransactionKind) or SpfyCapturePayment.IsSaleTransaction(ShopifyTransactionKind) then
                         InsertEcommerceSalesPaymentLine(PaymentLineJsonToken, EcomSalesHeader, LogEntry);
             end;
         IsHandled := false;
@@ -988,7 +989,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     /// <summary>
     /// The quantity the line should carry when Shopify reports no fulfillment for it. "Without fulfillment" is the
     /// precondition of the whole path, not what this flag is about: within it the quantity is either taken from Shopify
-    /// (the ordinary line) or kept at what Business Central already has - for a return, for a virtual item, or when the
+    /// (the ordinary line) or kept at what Business Central already has - for a virtual item, or when the
     /// item could not be resolved. QuantityTakenFromShopify says which of the two happened, so the caller can source
     /// the price from the same place it sourced the quantity.
     /// </summary>
@@ -999,9 +1000,6 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         VirtualItemCheckSkippedLbl: Label 'Log entry %1, store %2: the virtual item check of an order line was skipped because the item could not be resolved, so the line keeps the quantity Business Central already has. %3', Locked = true;
     begin
         QuantityTakenFromShopify := false;
-        if LogEntry."Document Type" <> LogEntry."Document Type"::Order then
-            exit(SalesLine.Quantity);
-
         if not TryOrderLineIsVirtualItem(LogEntry."Store Code", SalesLineJsonToken, LineIsVirtualItem) then begin
             // Tolerated on purpose - an unresolvable item, usually an unsynced SKU, must not block the whole order -
             // but not silently: the quantity below stays frozen at what BC has, and the virtual-item guard cannot run
@@ -1300,7 +1298,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
         EcomSalesLine."No." := ItemVariant."Item No.";
         EcomSalesLine."Variant Code" := ItemVariant.Code;
-        EcomSalesLine.Subtype := DetermineItemSubtype(Item, EcomSalesLine."Document Type");
+        EcomSalesLine.Subtype := DetermineItemSubtype(Item);
     end;
 
     local procedure ResolveShopifyItem(ShopifyStoreCode: Code[20]; SalesLineJsonToken: JsonToken; ShopifyLineId: Text; var ItemVariant: Record "Item Variant"; var Item: Record Item)
@@ -1708,15 +1706,6 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         exit(Subtype::Item);
     end;
 
-    // Return lines are only credited. Virtual items (tickets, memberships) are neither provisioned nor reversed
-    // on a return, and the ecom virtual-item processors reject Return Orders, so a return line is a plain item.
-    internal procedure DetermineItemSubtype(Item: Record Item; DocumentType: Enum "NPR Ecom Sales Doc Type") Subtype: Enum "NPR Ecom Sales Line Subtype"
-    begin
-        if DocumentType = DocumentType::"Return Order" then
-            exit(Subtype::Item);
-        exit(DetermineItemSubtype(Item));
-    end;
-
     local procedure CheckIsNpGiftCard(PropertyDict: Dictionary of [Text, Text]): Boolean
     var
         PropertyValue: Text;
@@ -1829,8 +1818,6 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         case true of
             LogEntry."Document Type" = LogEntry."Document Type"::Order:
                 exit(IncDocType::Order);
-            LogEntry."Document Type" = LogEntry."Document Type"::"Return Order":
-                exit(IncDocType::"Return Order");
             else
                 Error(NotMappedTypeErr, Format(LogEntry."Document Type"));
         end;
@@ -2165,11 +2152,6 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             SalesHeader."Document Type"::Order:
                 begin
                     SalesHeader.Ship := true;
-                    SalesHeader.Invoice := true;
-                end;
-            SalesHeader."Document Type"::"Return Order":
-                begin
-                    SalesHeader.Receive := true;
                     SalesHeader.Invoice := true;
                 end;
             else begin

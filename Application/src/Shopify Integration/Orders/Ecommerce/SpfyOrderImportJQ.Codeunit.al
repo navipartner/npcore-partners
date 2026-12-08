@@ -31,6 +31,11 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         until not Rec."Recurring Job" or EcomJobManagement.DurationLimitReached(StartTime, MaxDuration);
     end;
 
+    internal procedure SetGraphQLClient(GraphQLClient: Interface "NPR Spfy IGraphQL Client")
+    begin
+        SpfyAPIOrderHelper.SetGraphQLClient(GraphQLClient);
+    end;
+
     internal procedure PollInterval(OrdersLogged: Integer): Duration
     begin
         case true of
@@ -191,7 +196,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
     internal procedure ProcessOrder(ShopifyStore: Record "NPR Spfy Store"; OrderTkn: JsonToken; OrderStatus: Enum "NPR SpfyAPIDocumentStatus"; OrderGID: Text): Boolean
     begin
         ClearLastError();
-        if InsertShopifyLog(OrderTkn, OrderStatus, "NPR SpfyEventLogDocType"::Order, ShopifyStore) then
+        if InsertShopifyLog(OrderTkn, OrderStatus, "NPR SpfyEventLogDocType"::Order, ShopifyStore, '') then
             exit(true);
         LogError(GetErrorText(OrderStatus, OrderGID), ShopifyStore.Code, "NPR SpfyEventLogDocType"::Order);
         exit(false);
@@ -253,7 +258,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
     begin
         // First page: the returns connection is embedded in the orders-list response.
         if ReturnsNode.SelectToken('edges', ReturnsEdges) and ReturnsEdges.IsArray() then
-            if ProcessReturnEdges(ShopifyStore, ReturnsEdges.AsArray()) then
+            if ProcessReturnEdges(ShopifyStore, OrderGID, ReturnsEdges.AsArray()) then
                 ReturnProcessed := true;
         // Remaining pages (rare: an order with more closed returns than the page size). Fetch and process them all so none are dropped.
         HasNext := JsonHelper.GetJBoolean(ReturnsNode, 'pageInfo.hasNextPage', false);
@@ -268,12 +273,12 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
                 LogError(GetReturnErrorText(OrderGID), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
                 exit;
             end;
-            if ProcessReturnEdges(ShopifyStore, ReturnsArr) then
+            if ProcessReturnEdges(ShopifyStore, OrderGID, ReturnsArr) then
                 ReturnProcessed := true;
         end;
     end;
 
-    local procedure ProcessReturnEdges(ShopifyStore: Record "NPR Spfy Store"; ReturnsArr: JsonArray) ReturnProcessed: Boolean
+    local procedure ProcessReturnEdges(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; ReturnsArr: JsonArray) ReturnProcessed: Boolean
     var
         ReturnEdge: JsonToken;
         ReturnNode: JsonToken;
@@ -284,14 +289,14 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
                 exit;
 
             ReturnEdge.SelectToken('node', ReturnNode);
-            if ProcessReturn(ShopifyStore, ReturnNode) then begin
+            if ProcessReturn(ShopifyStore, OrderGID, ReturnNode) then begin
                 ReturnProcessed := true;
                 _OrdersLoggedInCycle += 1;
             end;
         end;
     end;
 
-    local procedure ProcessReturn(ShopifyStore: Record "NPR Spfy Store"; ReturnNode: JsonToken): Boolean
+    internal procedure ProcessReturn(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; ReturnNode: JsonToken): Boolean
     var
         ReturnGID: Text;
     begin
@@ -299,7 +304,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         ReturnGID := JsonHelper.GetJText(ReturnNode, 'id', true);
         if not ValidateReturn(ShopifyStore, ReturnNode, ReturnGID) then
             exit(false);
-        if InsertShopifyLog(ReturnNode, "NPR SpfyAPIDocumentStatus"::Closed, "NPR SpfyEventLogDocType"::"Return Order", ShopifyStore) then
+        if InsertShopifyLog(ReturnNode, "NPR SpfyAPIDocumentStatus"::Closed, "NPR SpfyEventLogDocType"::"Return Order", ShopifyStore, OrderMgt.GetNumericId(OrderGID)) then
             exit(true);
         LogError(GetReturnErrorText(ReturnGID), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
         exit(false);
@@ -309,12 +314,17 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
     var
         SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
         ReturnId: Text[30];
+        ClosedAt: DateTime;
     begin
         ClearLastError();
         if not TryGetReturnId(ReturnNode, ReturnId) then begin
             LogError(GetReturnErrorText(ReturnGID), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
             exit(false);
         end;
+        // Returns closed before the start date stay with manual handling, as on the legacy path.
+        ClosedAt := JsonHelper.GetJDT(ReturnNode, 'closedAt', false);
+        if (ClosedAt <> 0DT) and (ClosedAt < ShopifyStore."Get Returns Starting From") then
+            exit(false);
         if SpfyAPIEventLogMgt.LogEntryExist(ReturnId, "NPR SpfyAPIDocumentStatus"::Closed, ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order") then
             exit(false);
         exit(true);
@@ -488,7 +498,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         OrderGID := JsonHelper.GetJText(OrderTkn, 'id', true);
     end;
 
-    local procedure InsertShopifyLog(OrderTkn: JsonToken; OrderStatus: Enum "NPR SpfyAPIDocumentStatus"; DocType: Enum "NPR SpfyEventLogDocType"; ShopifyStore: Record "NPR Spfy Store"): Boolean
+    local procedure InsertShopifyLog(OrderTkn: JsonToken; OrderStatus: Enum "NPR SpfyAPIDocumentStatus"; DocType: Enum "NPR SpfyEventLogDocType"; ShopifyStore: Record "NPR Spfy Store"; ShopifyOrderId: Text[30]): Boolean
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
@@ -498,6 +508,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         SpfyEventLogEntry."Document Status" := OrderStatus;
         SpfyEventLogEntry."Store Code" := ShopifyStore.Code;
         SpfyEventLogEntry."Document Type" := DocType;
+        SpfyEventLogEntry."Shopify Order Id" := ShopifyOrderId;
         SpfyEventLogEntry."Not Before Date-Time" := CurrentDateTime();
         exit(SpfyAPIEventLogMgt.InsertShopifyLog(OrderTkn, SpfyEventLogEntry));
     end;

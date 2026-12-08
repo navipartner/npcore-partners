@@ -33,6 +33,16 @@ page 6184903 "NPR Spfy Event Log Entries"
                     ToolTip = 'Specifies the Document Name assigned in Shopify.';
                     ApplicationArea = NPRShopifyEcommerce;
                 }
+                field("Return Order No."; Rec."Return Order No.")
+                {
+                    ToolTip = 'Specifies the sales return order created for this return.';
+                    ApplicationArea = NPRShopifyEcommerce;
+                }
+                field("Review Status"; Rec."Review Status")
+                {
+                    ToolTip = 'Specifies whether a user has to review the return entry. Blank means the entry is processed as usual. Held for Review means the job queue does not process the entry until someone runs Process Document or Mark as Credited by Hand on it. Credited by Hand means the return was already credited by hand, so the entry is never imported. An entry with a review status cannot be deleted, because it is the record of that review.';
+                    ApplicationArea = NPRShopifyEcommerce;
+                }
                 field("Event Date-Time"; Rec."Event Date-Time")
                 {
                     ToolTip = 'Specifies the date and time of the event in Shopify.';
@@ -209,6 +219,25 @@ page 6184903 "NPR Spfy Event Log Entries"
                     ProcessSelectedEntries();
                 end;
             }
+            action(MarkCreditedByHand)
+            {
+                Caption = 'Mark as Credited by Hand';
+                ToolTip = 'Closes the selected return entries that are held for review because the returns were already credited by hand, so they are never imported. Their review status becomes Credited by Hand, and the entries are kept as the record of that decision and cannot be deleted.';
+                ApplicationArea = NPRShopifyEcommerce;
+                Image = Approve;
+                trigger OnAction()
+                var
+                    SelectedEntries: Record "NPR Spfy Event Log Entry";
+                    SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+                    MarkCreditedByHandQst: Label 'Mark %1 selected entries as credited by hand? Their returns are then never imported.', Comment = '%1 = number of selected entries';
+                begin
+                    CurrPage.SetSelectionFilter(SelectedEntries);
+                    if not Confirm(MarkCreditedByHandQst, false, SelectedEntries.Count()) then
+                        exit;
+                    SpfyEventLogDocProcessr.MarkCreditedByHand(SelectedEntries);
+                    CurrPage.Update(false);
+                end;
+            }
             action(GetOrderFromShopify)
             {
                 Caption = 'Get Order from Shopify';
@@ -244,6 +273,7 @@ page 6184903 "NPR Spfy Event Log Entries"
         area(Promoted)
         {
             actionref(ProcessLogEntries_Promoted; ProcessLogEntries) { }
+            actionref(MarkCreditedByHand_Promoted; MarkCreditedByHand) { }
             group(Category_Category9)
             {
                 Caption = 'Process';
@@ -281,7 +311,7 @@ page 6184903 "NPR Spfy Event Log Entries"
         view(NotProcessed)
         {
             Caption = 'Not processed';
-            Filters = where("Processing Status" = filter(<> Processed));
+            Filters = where("Processing Status" = filter(<> Processed&<> "Nothing to Credit"));
             OrderBy = descending("Entry No.");
         }
         view(Postponed)
@@ -300,7 +330,7 @@ page 6184903 "NPR Spfy Event Log Entries"
 
     trigger OnAfterGetCurrRecord()
     begin
-        _EntryCanBeDownloadedAgain := Rec."Processing Status" <> Rec."Processing Status"::Processed;
+        _EntryCanBeDownloadedAgain := not (Rec."Processing Status" in [Rec."Processing Status"::Processed, Rec."Processing Status"::"Nothing to Credit"]);
     end;
 
     trigger OnAfterGetRecord()
@@ -332,7 +362,7 @@ page 6184903 "NPR Spfy Event Log Entries"
     begin
         CurrPage.SetSelectionFilter(SelectedEntries);
         SpfyEventLogMgt.ExpandSelectionToSiblings(SelectedEntries, EntriesToDiscard);
-        EntriesToDiscard.SetFilter("Processing Status", '<>%1', EntriesToDiscard."Processing Status"::Processed);
+        EntriesToDiscard.SetFilter("Processing Status", '<>%1&<>%2', EntriesToDiscard."Processing Status"::Processed, EntriesToDiscard."Processing Status"::"Nothing to Credit");
         DiscardedCount := SpfyEventLogMgt.DiscardStoredOrderData(EntriesToDiscard);
         if DiscardedCount = 0 then
             Message(NothingToDownloadMsg)

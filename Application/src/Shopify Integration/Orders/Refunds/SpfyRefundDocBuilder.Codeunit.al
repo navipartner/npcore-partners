@@ -38,6 +38,9 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         CheckSourceIsImportable(TempReturnBuffer);
         if RefundStillPending(TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::Waiting);
+        if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Return then
+            if ReturnWaitsForInvoice(ShopifyStore.Code, DisplayName, TempReturnBuffer, TempLineBuffer, OutcomeMessage) then
+                exit(Outcome::Waiting);
         if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Refund then begin
             if OrderStillOpen(ShopifyStore.Code, TempReturnBuffer."Order Id", TempReturnBuffer."Order Name", OutcomeMessage) then
                 exit(Outcome::Waiting);
@@ -338,6 +341,109 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             OrderName := OrderId;
         WaitingMessage := StrSubstNo(WaitingForOrderMsg, OrderName, SalesHeader.TableCaption(), SalesHeader."No.");
         exit(true);
+    end;
+
+    /// <summary>
+    /// A return credits only units Business Central invoiced, so it waits while the order can still be invoiced and is refused once it cannot.
+    /// Invoices made from posted shipments carry no line stamps, so what the shipments show as invoiced counts too.
+    /// </summary>
+    internal procedure ReturnWaitsForInvoice(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var WaitingMessage: Text): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+        Invoiced: Dictionary of [Text, Decimal];
+        ShipmentInvoiced: Dictionary of [Text, Decimal];
+        Returned: Dictionary of [Text, Decimal];
+        LineItemId: Text;
+        InvoicedQuantity: Decimal;
+        Qty: Decimal;
+        WaitingForInvoiceMsg: Label 'Waiting until Business Central has invoiced what Shopify %1 returns of order %2 (%3 %4); the return is imported then.', Comment = '%1 = Shopify document caption, %2 = Shopify order name, %3 = Sales Header table caption, %4 = Sales Order no.';
+        ReturnedBeyondInvoicedErr: Label 'Shopify %1 returns %2 unit(s) of %3, but Business Central invoiced only %4 of them for order %5 and has nothing left to invoice, so the rest was never sold here. Check the order''s invoices and handle this return manually.', Comment = '%1 = Shopify document caption, %2 = returned quantity, %3 = SKU or title of the line, %4 = invoiced quantity, %5 = Shopify order name';
+    begin
+        if OrderNotInBusinessCentral(ShopifyStoreCode, TempReturnBuffer."Order Id", TempReturnBuffer."Order Name", DisplayName, WaitingMessage) then
+            exit(true);
+        TempLineBuffer.Reset();
+        if TempLineBuffer.FindSet() then
+            repeat
+                Qty := 0;
+                if Returned.ContainsKey(TempLineBuffer."Order Line Item Id") then
+                    Qty := Returned.Get(TempLineBuffer."Order Line Item Id");
+                Returned.Set(TempLineBuffer."Order Line Item Id", Qty + TempLineBuffer.Quantity);
+            until TempLineBuffer.Next() = 0;
+        CollectInvoiced(ShopifyStoreCode, TempReturnBuffer."Order Id", Invoiced);
+        CollectShipmentInvoiced(ShopifyStoreCode, TempReturnBuffer."Order Id", ShipmentInvoiced);
+        foreach LineItemId in Returned.Keys() do begin
+            InvoicedQuantity := 0;
+            if Invoiced.ContainsKey(LineItemId) then
+                InvoicedQuantity := Invoiced.Get(LineItemId);
+            if ShipmentInvoiced.ContainsKey(LineItemId) then
+                if ShipmentInvoiced.Get(LineItemId) > InvoicedQuantity then
+                    InvoicedQuantity := ShipmentInvoiced.Get(LineItemId);
+            if Returned.Get(LineItemId) > InvoicedQuantity then begin
+                if FindSalesOrder(ShopifyStoreCode, TempReturnBuffer."Order Id", true, SalesHeader) then begin
+                    WaitingMessage := StrSubstNo(WaitingForInvoiceMsg, DisplayName, OrderCaption(TempReturnBuffer."Order Name", TempReturnBuffer."Order Id"), SalesHeader.TableCaption(), SalesHeader."No.");
+                    exit(true);
+                end;
+                TempLineBuffer.SetRange("Order Line Item Id", LineItemId);
+                TempLineBuffer.FindFirst();
+                Error(ReturnedBeyondInvoicedErr, DisplayName, Returned.Get(LineItemId), LineCaption(TempLineBuffer), InvoicedQuantity, OrderCaption(TempReturnBuffer."Order Name", TempReturnBuffer."Order Id"));
+            end;
+        end;
+        TempLineBuffer.Reset();
+        exit(false);
+    end;
+
+    /// <summary>
+    /// An order with no Sales Order, invoice or shipment here was not imported yet, or its import failed, so nothing of it was sold here so far.
+    /// </summary>
+    local procedure OrderNotInBusinessCentral(ShopifyStoreCode: Code[20]; OrderId: Text[30]; OrderName: Text; DisplayName: Text[50]; var WaitingMessage: Text): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        WaitingForOrderMsg: Label 'Waiting until Business Central has Shopify order %1, which has no %2 or %3 here yet; Shopify %4 is imported once the order is invoiced. If the order is never imported here, handle the return manually.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Invoice Header table caption, %4 = Shopify document caption';
+    begin
+        if OrderId = '' then
+            exit(false);
+        if OrderHasDocument(ShopifyStoreCode, OrderId) then
+            exit(false);
+        WaitingMessage := StrSubstNo(WaitingForOrderMsg, OrderCaption(OrderName, OrderId), SalesHeader.TableCaption(), SalesInvoiceHeader.TableCaption(), DisplayName);
+        exit(true);
+    end;
+
+    /// <summary>
+    /// Whether the order is in Business Central at all: a Sales Order, a posted invoice or a posted shipment of it. An order invoiced from its shipments may have neither a Sales Order nor a stamped invoice left, but its shipments stay.
+    /// </summary>
+    internal procedure OrderHasDocument(ShopifyStoreCode: Code[20]; OrderId: Text[30]): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+        TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
+    begin
+        if CollectOrderInvoices(ShopifyStoreCode, OrderId, TempSalesInvoiceHeader) then
+            exit(true);
+        if FindSalesOrder(ShopifyStoreCode, OrderId, false, SalesHeader) then
+            exit(true);
+        exit(HasOrderShipment(ShopifyStoreCode, OrderId));
+    end;
+
+    local procedure HasOrderShipment(ShopifyStoreCode: Code[20]; OrderId: Text[30]): Boolean
+    var
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+    begin
+        if OrderId = '' then
+            exit(false);
+        _SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Shipment Header", "NPR Spfy ID Type"::"Entry ID", OrderId, ShopifyAssignedID);
+        if ShopifyAssignedID.FindSet() then
+            repeat
+                if _SpfyAssignedIDMgt.GetAssignedShopifyID(ShopifyAssignedID."BC Record ID", "NPR Spfy ID Type"::"Store Code") = ShopifyStoreCode then
+                    exit(true);
+            until ShopifyAssignedID.Next() = 0;
+        exit(false);
+    end;
+
+    local procedure OrderCaption(OrderName: Text; OrderId: Text[30]): Text
+    begin
+        if OrderName <> '' then
+            exit(OrderName);
+        exit(OrderId);
     end;
 
     local procedure FindSalesOrder(ShopifyStoreCode: Code[20]; OrderId: Text[30]; WithQuantityLeftToPost: Boolean; var SalesHeader: Record "Sales Header"): Boolean

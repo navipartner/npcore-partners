@@ -53,11 +53,20 @@ codeunit 6248591 "NPR Spfy Event Doc ProcessorJQ"
     internal procedure ApplyProcessableEventLogFilters(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; BucketFilter: Text)
     begin
         SpfyEventLogEntry.SetCurrentKey("Processing Status", "Process Retry Count", "Not Before Date-Time", "Document Type", "Bucket Id");
-        SpfyEventLogEntry.SetFilter("Processing Status", '<>%1', SpfyEventLogEntry."Processing Status"::Processed);
-        SpfyEventLogEntry.SetFilter("Process Retry Count", '<=%1', SpfyIntegrationMgt.GetMaxDocRetryCount());
+        SpfyEventLogEntry.SetFilter("Processing Status", '%1|%2|%3', SpfyEventLogEntry."Processing Status"::Ready, SpfyEventLogEntry."Processing Status"::Error, SpfyEventLogEntry."Processing Status"::Postponed);
+        SetStillRetriedFilter(SpfyEventLogEntry);
         SpfyEventLogEntry.SetFilter("Not Before Date-Time", '<=%1', CurrentDateTime());
-        SpfyEventLogEntry.SetRange("Document Type", SpfyEventLogEntry."Document Type"::Order);
+        SpfyEventLogEntry.SetFilter("Document Type", '%1|%2', SpfyEventLogEntry."Document Type"::Order, SpfyEventLogEntry."Document Type"::"Return Order");
         SpfyEventLogEntry.SetFilter("Bucket Id", BucketFilter);
+        SpfyEventLogEntry.SetRange("Review Status", SpfyEventLogEntry."Review Status"::" ");
+    end;
+
+    /// <summary>
+    /// The job's retry rule: it picks an entry up again only while its retry count is within the maximum.
+    /// </summary>
+    internal procedure SetStillRetriedFilter(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
+    begin
+        SpfyEventLogEntry.SetFilter("Process Retry Count", '<=%1', SpfyIntegrationMgt.GetMaxDocRetryCount());
     end;
 
     internal procedure SetupJobQueues()

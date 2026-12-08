@@ -1473,62 +1473,291 @@ codeunit 85468 "NPR Spfy Order Import JQ Tests"
 
     #endregion
 
-    #region [Returns - EventDocProcessor filter stays Order-only]
+    #region [Returns - EventDocProcessor filter selects Order and Return Order]
 
     [Test]
-    procedure Returns_EventDocProcessor_FilterSkipsReturnDocumentType()
+    procedure Returns_EventDocProcessor_FilterIncludesReadyReturnOrder()
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
         InsertedEntryNo: BigInteger;
     begin
-        // [SCENARIO] Production ApplyProcessableEventLogFilters must not select a Ready Return-Order log entry:
-        //            return order processing is not released yet. Asserting against production (not against a
-        //            hand-copied filter) so widening the filter to Return Order fails this test.
+        // [SCENARIO] The production filter selects a Ready Return-Order log entry, so return entries are processed by the same job as orders.
         InitializeJQ();
         SetJQStore(true, false);
         _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
 
-        // [WHEN] a Ready Return-Order entry exists
+        // [GIVEN] A Ready Return-Order entry
         InsertedEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order");
 
-        // [THEN] production filter skips it (narrowed by primary key to guard against pre-existing tenant rows)
+        // [WHEN] The production filter is applied, narrowed by primary key to guard against pre-existing tenant rows
         SpfyEventDocProcessorJQ.ApplyProcessableEventLogFilters(SpfyEventLogEntry, '');
         SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
-        _Assert.IsTrue(SpfyEventLogEntry.IsEmpty(), 'Production filter must not select the Return-Order entry.');
+
+        // [THEN] The Return-Order entry is selected
+        _Assert.IsFalse(SpfyEventLogEntry.IsEmpty(), 'Production filter must select the Return-Order entry.');
 
         DeleteEventLogEntry(InsertedEntryNo);
         RestoreJQConfig();
     end;
 
     [Test]
-    procedure Returns_EventDocProcessor_MixedQueueOnlyOrderVisible()
+    procedure Returns_EventDocProcessor_MixedQueueBothVisible()
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
         OrderEntryNo: BigInteger;
         ReturnEntryNo: BigInteger;
-        SelectedCount: Integer;
     begin
-        // [SCENARIO] In a mixed Ready queue - one Order, one Return-Order - the production filter selects only the Order.
+        // [SCENARIO] In a mixed Ready queue - one Order, one Return-Order - the production filter selects both.
         InitializeJQ();
         SetJQStore(true, false);
         _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
 
-        // [WHEN] one Order and one Return-Order entry are Ready in the same bucket
+        // [GIVEN] One Order and one Return-Order entry Ready in the same bucket
         OrderEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::Order);
         ReturnEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order");
 
-        // [THEN] production filter narrows to just those two rows and selects only the Order
+        // [WHEN] The production filter is applied, narrowed to just those two rows
         SpfyEventDocProcessorJQ.ApplyProcessableEventLogFilters(SpfyEventLogEntry, '');
         SpfyEventLogEntry.SetFilter("Entry No.", '%1|%2', OrderEntryNo, ReturnEntryNo);
-        SelectedCount := SpfyEventLogEntry.Count();
-        _Assert.AreEqual(1, SelectedCount, 'Only the Order entry must be selected.');
-        _Assert.IsTrue(SpfyEventLogEntry.FindFirst(), 'Expected the Order entry to be selected.');
-        _Assert.AreEqual(OrderEntryNo, SpfyEventLogEntry."Entry No.", 'Expected the selected entry to be the Order entry.');
+
+        // [THEN] Both entries are selected
+        _Assert.AreEqual(2, SpfyEventLogEntry.Count(), 'Both the Order and the Return-Order entry must be selected.');
 
         DeleteEventLogEntry(OrderEntryNo);
         DeleteEventLogEntry(ReturnEntryNo);
+        RestoreJQConfig();
+    end;
+
+    [Test]
+    procedure Returns_EventDocProcessor_FilterSkipsNothingToCredit()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
+        InsertedEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A Return-Order entry finished as Nothing to Credit is not selected again by the job.
+        InitializeJQ();
+        SetJQStore(true, false);
+        _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
+
+        // [GIVEN] A Return-Order entry with status Nothing to Credit
+        InsertedEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order");
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        SpfyEventLogEntry."Processing Status" := SpfyEventLogEntry."Processing Status"::"Nothing to Credit";
+        SpfyEventLogEntry.Modify();
+
+        // [WHEN] The production filter is applied, narrowed by primary key
+        Clear(SpfyEventLogEntry);
+        SpfyEventDocProcessorJQ.ApplyProcessableEventLogFilters(SpfyEventLogEntry, '');
+        SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
+
+        // [THEN] The entry is not selected
+        _Assert.IsTrue(SpfyEventLogEntry.IsEmpty(), 'Production filter must not select a Nothing to Credit entry.');
+
+        DeleteEventLogEntry(InsertedEntryNo);
+        RestoreJQConfig();
+    end;
+
+    [Test]
+    procedure Returns_EventDocProcessor_FilterSkipsPostponedBeforeNotBefore()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
+        InsertedEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A Postponed Return-Order entry is not selected by the processing job before its Not Before Date-Time.
+        InitializeJQ();
+        SetJQStore(true, false);
+        _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
+
+        // [GIVEN] A Postponed Return-Order entry that must wait another hour
+        InsertedEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order");
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        SpfyEventLogEntry."Processing Status" := SpfyEventLogEntry."Processing Status"::Postponed;
+        SpfyEventLogEntry.Postponed := true;
+        SpfyEventLogEntry."Not Before Date-Time" := CurrentDateTime() + 3600000;
+        SpfyEventLogEntry.Modify();
+
+        // [WHEN] The production filter is applied, narrowed by primary key
+        Clear(SpfyEventLogEntry);
+        SpfyEventDocProcessorJQ.ApplyProcessableEventLogFilters(SpfyEventLogEntry, '');
+        SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
+
+        // [THEN] The entry is not selected yet
+        _Assert.IsTrue(SpfyEventLogEntry.IsEmpty(), 'A Postponed entry must not be selected before its Not Before Date-Time.');
+
+        DeleteEventLogEntry(InsertedEntryNo);
+        RestoreJQConfig();
+    end;
+
+    [Test]
+    procedure Returns_EventDocProcessor_FilterSelectsPostponedOnceNotBeforeHasPassed()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
+        InsertedEntryNo: BigInteger;
+    begin
+        // [SCENARIO] A Postponed Return-Order entry is selected by the processing job once its Not Before Date-Time has passed.
+        InitializeJQ();
+        SetJQStore(true, false);
+        _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
+
+        // [GIVEN] A Postponed Return-Order entry whose wait ended a second ago
+        InsertedEntryNo := InsertReadyEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order");
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        SpfyEventLogEntry."Processing Status" := SpfyEventLogEntry."Processing Status"::Postponed;
+        SpfyEventLogEntry.Postponed := true;
+        SpfyEventLogEntry."Not Before Date-Time" := CurrentDateTime() - 1000;
+        SpfyEventLogEntry.Modify();
+
+        // [WHEN] The production filter is applied, narrowed by primary key
+        Clear(SpfyEventLogEntry);
+        SpfyEventDocProcessorJQ.ApplyProcessableEventLogFilters(SpfyEventLogEntry, '');
+        SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
+
+        // [THEN] The entry is selected
+        _Assert.IsFalse(SpfyEventLogEntry.IsEmpty(), 'A Postponed entry must be selected once its Not Before Date-Time has passed.');
+
+        DeleteEventLogEntry(InsertedEntryNo);
+        RestoreJQConfig();
+    end;
+
+    #endregion
+
+    #region [Returns - Nothing to Credit counts as finished]
+
+    [Test]
+    procedure Returns_NothingToCredit_ImportRunLeavesTheEntryAlone()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEcomReturnImport: Codeunit "NPR Spfy Ecom Return Import";
+        InsertedEntryNo: BigInteger;
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] Running the return import on a Nothing to Credit entry does nothing: the entry is finished.
+        // [GIVEN] A Closed Return-Order entry with status Nothing to Credit and the Postponed flag set
+        InsertedEntryNo := InsertEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Document Status"::Closed, '9101');
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        SpfyEventLogEntry.Postponed := true;
+        SpfyEventLogEntry.Modify();
+
+        Commit(); // Codeunit.Run result is read, which the platform only allows outside a write transaction
+
+        // [WHEN] The import runs on it
+        Succeeded := SpfyEcomReturnImport.Run(SpfyEventLogEntry);
+
+        // [THEN] It exits untouched
+        _Assert.IsTrue(Succeeded, 'The import must exit without error.');
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        _Assert.IsTrue(SpfyEventLogEntry.Postponed, 'The import must not touch a Nothing to Credit entry.');
+        _Assert.AreEqual(SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Processing Status", 'The status must stay Nothing to Credit.');
+
+        DeleteEventLogEntry(InsertedEntryNo);
+        Commit();
+    end;
+
+    [Test]
+    procedure Returns_NothingToCredit_ProcessLogEntriesLeavesTheEntryAlone()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        InsertedEntryNo: BigInteger;
+        NoErrors: Boolean;
+    begin
+        // [SCENARIO] Processing a selection that holds a Nothing to Credit entry reports no error and leaves the entry untouched.
+        // [GIVEN] A Closed Return-Order entry with status Nothing to Credit and the Postponed flag set
+        InsertedEntryNo := InsertEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Document Status"::Closed, '9102');
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        SpfyEventLogEntry.Postponed := true;
+        SpfyEventLogEntry.Modify();
+        SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
+
+        Commit(); // Codeunit.Run result is read, which the platform only allows outside a write transaction
+
+        // [WHEN] The selection is processed
+        NoErrors := SpfyEventLogDocProcessr.ProcessLogEntries(SpfyEventLogEntry);
+
+        // [THEN] No error is reported and the entry is untouched
+        _Assert.IsTrue(NoErrors, 'Processing must report no error.');
+        SpfyEventLogEntry.Get(InsertedEntryNo);
+        _Assert.IsTrue(SpfyEventLogEntry.Postponed, 'Processing must not touch a Nothing to Credit entry.');
+        _Assert.AreEqual(SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Processing Status", 'The status must stay Nothing to Credit.');
+
+        DeleteEventLogEntry(InsertedEntryNo);
+        Commit();
+    end;
+
+    [Test]
+    procedure Returns_NothingToCredit_DoesNotBlockALaterEntryOfTheSameDocument()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        FirstEntryNo: BigInteger;
+        LaterEntryNo: BigInteger;
+        MustWait: Boolean;
+    begin
+        // [SCENARIO] A Nothing to Credit entry is finished, so a later entry of the same document does not wait for it.
+        InitializeJQ();
+        SetJQStore(true, false);
+
+        // [GIVEN] The integration setup exists, so the check reads it without creating it inside the TryFunction
+        _LibrarySpfyJQ.SetEnableIntegration(true);
+
+        // [GIVEN] An Open and a Closed Return-Order entry of the same document, the Open one Nothing to Credit
+        FirstEntryNo := InsertEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Document Status"::Open, '9103');
+        LaterEntryNo := InsertEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Processing Status"::Ready, SpfyEventLogEntry."Document Status"::Closed, '9103');
+        SpfyEventLogEntry.Get(LaterEntryNo);
+
+        // [WHEN] The later entry checks whether it has to wait for an unprocessed entry
+        MustWait := not SpfyEventLogDocProcessr.TryCheckForUnprocessedEntry(SpfyEventLogEntry);
+
+        // [THEN] It does not wait
+        _Assert.IsFalse(MustWait, 'A Nothing to Credit entry must not block the later entry.');
+
+        DeleteEventLogEntry(FirstEntryNo);
+        DeleteEventLogEntry(LaterEntryNo);
+        RestoreJQConfig();
+    end;
+
+    #endregion
+
+    #region [Returns - DownloadReturns]
+
+    [Test]
+    procedure Returns_DownloadReturns_StoresTheOrderId()
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        LibrarySpfyLegacyReturn: Codeunit "NPR Library Spfy Legacy Return";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyOrderImportJQ: Codeunit "NPR Spfy Order Import JQ";
+        AreaEnabled: Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean];
+        StoresDict: Dictionary of [Code[20], Dictionary of [Enum "NPR SpfyEventLogDocType", Boolean]];
+    begin
+        // [SCENARIO] A return found by the import is logged with the numeric id of the order it belongs to.
+        InitializeJQ();
+        SetJQStore(true, false);
+        _LibrarySpfyJQ.SetSalesReturnIntegration(_JQStoreCodeLbl, true);
+
+        // [GIVEN] A mock Shopify answering the return list with one closed return of order 8801
+        MockClient.AddResponse('sortKey:UPDATED_AT', LibrarySpfyLegacyReturn.ReturnListResponse('gid://shopify/Order/8801', '#8801', 'gid://shopify/Return/8855', '#8801-R1'));
+        SpfyOrderImportJQ.SetGraphQLClient(MockClient);
+        AreaEnabled.Set("NPR SpfyEventLogDocType"::"Return Order", true);
+        StoresDict.Add(_JQStoreCodeLbl, AreaEnabled);
+
+        // [WHEN] The import cycle runs
+        SpfyOrderImportJQ.Process(StoresDict);
+
+        // [THEN] The return's log entry carries the numeric id of its order
+        SpfyEventLogEntry.SetRange(Type, SpfyEventLogEntry.Type::"Incoming Sales Order");
+        SpfyEventLogEntry.SetRange("Store Code", _JQStoreCodeLbl);
+        SpfyEventLogEntry.SetRange("Document Type", SpfyEventLogEntry."Document Type"::"Return Order");
+        SpfyEventLogEntry.SetRange("Shopify ID", '8855');
+        _Assert.IsTrue(SpfyEventLogEntry.FindFirst(), 'The return must be logged.');
+        _Assert.AreEqual('8801', SpfyEventLogEntry."Shopify Order Id", 'The entry must carry the numeric order id.');
+
+        DeleteEventLogEntry(SpfyEventLogEntry."Entry No.");
         RestoreJQConfig();
     end;
 
@@ -2516,6 +2745,24 @@ codeunit 85468 "NPR Spfy Order Import JQ Tests"
         SpfyEventLogEntry."Document Type" := DocType;
         SpfyEventLogEntry."Processing Status" := SpfyEventLogEntry."Processing Status"::Ready;
         SpfyEventLogEntry."Process Retry Count" := 0;
+        SpfyEventLogEntry."Not Before Date-Time" := CurrentDateTime() - 1000;
+        SpfyEventLogEntry."Bucket Id" := 1;
+        SpfyEventLogEntry."Event Date-Time" := CurrentDateTime();
+        SpfyEventLogEntry.Insert(true);
+        exit(SpfyEventLogEntry."Entry No.");
+    end;
+
+    local procedure InsertEventLogEntry(StoreCode: Code[20]; DocType: Enum "NPR SpfyEventLogDocType"; ProcessingStatus: Enum "NPR SpfyEventLogProcessStatus"; DocStatus: Enum "NPR SpfyAPIDocumentStatus"; ShopifyId: Text[30]): BigInteger
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+    begin
+        Clear(SpfyEventLogEntry);
+        SpfyEventLogEntry.Type := SpfyEventLogEntry.Type::"Incoming Sales Order";
+        SpfyEventLogEntry."Store Code" := StoreCode;
+        SpfyEventLogEntry."Shopify ID" := ShopifyId;
+        SpfyEventLogEntry."Document Type" := DocType;
+        SpfyEventLogEntry."Document Status" := DocStatus;
+        SpfyEventLogEntry."Processing Status" := ProcessingStatus;
         SpfyEventLogEntry."Not Before Date-Time" := CurrentDateTime() - 1000;
         SpfyEventLogEntry."Bucket Id" := 1;
         SpfyEventLogEntry."Event Date-Time" := CurrentDateTime();

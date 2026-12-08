@@ -66,6 +66,29 @@ table 6150989 "NPR Spfy Event Log Entry"
             AutoFormatType = 1;
         }
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
+        field(2; "Shopify Order Id"; Text[30])
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Shopify Order Id';
+        }
+        field(3; "Return Order No."; Code[20])
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Sales Return Order No.';
+            Editable = false;
+        }
+        field(4; "Outcome Note"; Text[2048])
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Outcome Note';
+            Editable = false;
+        }
+        field(5; "Review Status"; Enum "NPR SpfyEventLogReviewStatus")
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Review Status';
+            Editable = false;
+        }
         field(160; "Closed Date-Time"; DateTime)
         {
             DataClassification = CustomerContent;
@@ -195,6 +218,15 @@ table 6150989 "NPR Spfy Event Log Entry"
         key(Key7; "Type", "Store Code", "Document Type", "Processing Status") { }
 #endif
     }
+
+    trigger OnDelete()
+    var
+        ReviewedEntryDeleteErr: Label 'You cannot delete %1 %2 because its %3 is %4. The entry is the record of the review of the return, and it stops the return from being logged and credited again.', Comment = '%1 = Shopify Event Log table caption, %2 = entry no., %3 = Review Status field caption, %4 = review status';
+    begin
+        // A hand-made credit memo carries no Shopify stamp, so the entry is the only evidence of the review and what stops discovery from logging the return again.
+        if "Review Status" <> "Review Status"::" " then
+            Error(ReviewedEntryDeleteErr, TableCaption(), "Entry No.", FieldCaption("Review Status"), Format("Review Status"));
+    end;
 
     local procedure FilterShopifyEventLogs(EventType: Enum "NPR Spfy Event Log Entry Type"; ShopifyStoreCode: Code[20]; ShopifyID: Text[30]; var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
     begin

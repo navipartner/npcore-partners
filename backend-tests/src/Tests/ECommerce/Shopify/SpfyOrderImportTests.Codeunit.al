@@ -3813,46 +3813,6 @@ codeunit 85389 "NPR Spfy Order Import Tests"
     end;
 
     [Test]
-    procedure UpdateSalesLines_ReturnOrder_QuantityUntouched()
-    var
-        LogEntry: Record "NPR Spfy Event Log Entry";
-        SalesHeader: Record "Sales Header";
-        SalesLine: Record "Sales Line";
-        UpdatedLine: Record "Sales Line";
-        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
-        SpfyEcomSalesDocImport: Codeunit "NPR Spfy Ecom Sales Doc Import";
-        Assert: Codeunit Assert;
-        OrderResponse: JsonToken;
-        ExpectedQty: Decimal;
-        OrderLineId: Text[30];
-        StoreCode: Code[20];
-        ShopifyId: Text[30];
-    begin
-        // [SCENARIO] The quantity correction is for orders only. A return arrives as one line per refund line, all
-        // carrying the same Shopify line id, so several of them resolve to the same sales line and correcting the
-        // quantity would overwrite it again and again with the last refund's number. The guard reads the log
-        // entry's document type, which is what this drives - the header itself stays an order, as it is on the
-        // path where the correction would otherwise run.
-        StoreCode := 'SPFYQTY5';
-        ShopifyId := '916000000005';
-        OrderLineId := '916000000501';
-        LibrarySpfyImport.CreateStore(StoreCode);
-        LibrarySpfyImport.InsertOrderLogEntry(LogEntry, StoreCode, ShopifyId, "NPR SpfyEventLogDocType"::"Return Order", "NPR SpfyAPIDocumentStatus"::Closed, CurrentDateTime());
-        LibrarySpfyImport.SetupSalesOrderWithShopifyLine(OrderLineId, 100, SalesHeader, SalesLine);
-        SalesLine.Validate(Quantity, 3);
-        SalesLine.Modify(true);
-
-        // [WHEN] the return comes back claiming 5 units on that line, with no fulfillment
-        OrderResponse := LibrarySpfyImport.WrapOrderText(ShopifyId, '[' + LibrarySpfyImport.ItemLineNodeText(OrderLineId, SalesLine."No.", 100, 5, '[]') + ']', '[]');
-        SpfyEcomSalesDocImport.UpdateSalesLinesFromJson(SalesHeader, OrderResponse, LogEntry);
-
-        // [THEN] the quantity is left alone
-        UpdatedLine.Get(SalesLine."Document Type", SalesLine."Document No.", SalesLine."Line No.");
-        ExpectedQty := 3;
-        Assert.AreEqual(ExpectedQty, UpdatedLine.Quantity, 'A return must not have its quantity corrected from the order.');
-    end;
-
-    [Test]
     procedure UpdateSalesLines_CancelledFulfillment_QuantityFollowsTheOrder()
     var
         LogEntry: Record "NPR Spfy Event Log Entry";
@@ -5791,77 +5751,26 @@ codeunit 85389 "NPR Spfy Order Import Tests"
     end;
 
     [Test]
-    procedure DetermineItemSubtype_ReturnOrder_VirtualItem_IsItem()
+    procedure EcomImport_ReturnOrderEntryInOrderImport_IsAProgrammingBug()
     var
-        Item: Record Item;
-        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
-        SpfyEcomSalesDocImport: Codeunit "NPR Spfy Ecom Sales Doc Import";
-        Subtype: Enum "NPR Ecom Sales Line Subtype";
-        TicketMembershipItemNoLbl: Label 'T-SPFY-TKMM', Locked = true;
-    begin
-        // [Scenario] On a return the item is only credited, so a virtual item is classified as a plain item.
-
-        // [Given] An item with a membership sales setup and a ticket type
-        CreateMembershipItem(TicketMembershipItemNoLbl, 'Shopify ticket and membership item', Item);
-        LibrarySpfyImport.MakeItemATicketItem(Item."No.");
-        Item.Get(Item."No.");
-
-        // [When] The importer classifies the line for a return order
-        Subtype := SpfyEcomSalesDocImport.DetermineItemSubtype(Item, "NPR Ecom Sales Doc Type"::"Return Order");
-
-        // [Then] The line is an ordinary item line
-        _Assert.AreEqual(Subtype::Item, Subtype, 'A virtual item on a return order must be classified as an ordinary item line.');
-
-        // [When] The importer classifies the same item for an order
-        Subtype := SpfyEcomSalesDocImport.DetermineItemSubtype(Item, "NPR Ecom Sales Doc Type"::Order);
-
-        // [Then] The order path still sees the ticket
-        _Assert.AreEqual(Subtype::Ticket, Subtype, 'The same item on an order must still be classified as a ticket line.');
-    end;
-
-    [Test]
-    procedure EcomImport_ReturnOrder_VirtualItemLine_IsPlainItem()
-    var
-        EcomSalesHeader: Record "NPR Ecom Sales Header";
-        EcomSalesLine: Record "NPR Ecom Sales Line";
-        Item: Record Item;
         LogEntry: Record "NPR Spfy Event Log Entry";
         LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
         SpfyEcomSalesDocImport: Codeunit "NPR Spfy Ecom Sales Doc Import";
         StoreCode: Code[20];
         Sku: Code[20];
         ItemNo: Code[20];
-        ShopifyId: Text[30];
-        ReturnItemNoLbl: Label 'T-SPFY-RETVI', Locked = true;
     begin
-        // [Scenario] A Shopify return line for a ticket and membership item is imported on the ecom create path as a
-        // plain item line, so the return posts as a credit memo and no ticket reservation is required for it.
+        // [SCENARIO] A Return Order entry handed to the order importer fails as a programming bug, because returns go through the shared refund engine.
 
-        // [Given] A Shopify store and an item with a membership sales setup and a ticket type
-        ShopifyId := '939000000001';
+        // [GIVEN] An open Return Order log entry
         LibrarySpfyImport.SetupSimpleItemOrder(StoreCode, Sku, ItemNo);
-        CreateMembershipItem(ReturnItemNoLbl, 'Shopify return virtual item', Item);
-        LibrarySpfyImport.MakeItemATicketItem(Item."No.");
-        Item.Get(Item."No.");
+        LibrarySpfyImport.InsertOrderLogEntry(LogEntry, StoreCode, '939000000002', "NPR SpfyEventLogDocType"::"Return Order", "NPR SpfyAPIDocumentStatus"::Open, CurrentDateTime());
 
-        // [Given] An open return order log entry
-        LibrarySpfyImport.InsertOrderLogEntry(LogEntry, StoreCode, ShopifyId, "NPR SpfyEventLogDocType"::"Return Order", "NPR SpfyAPIDocumentStatus"::Open, CurrentDateTime());
+        // [WHEN] The order importer runs on it
+        asserterror SpfyEcomSalesDocImport.Run(LogEntry);
 
-        // [When] The create path runs from the order JSON, with the line SKU pointing at that item
-        _Assert.IsTrue(
-            SpfyEcomSalesDocImport.CreateEcommerceDocumentFromJson(LogEntry, LibrarySpfyImport.BuildSimpleItemOrderJson(ShopifyId, Item."No.", 100), EcomSalesHeader),
-            'CreateEcommerceDocumentFromJson should succeed for a return order with a virtual item line.');
-
-        // [Then] The line is an ordinary item line
-        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
-        _Assert.IsTrue(EcomSalesLine.FindFirst(), 'The return order must have an ecom sales line.');
-        _Assert.AreEqual(EcomSalesLine.Subtype::Item, EcomSalesLine.Subtype, 'A virtual item line on a return order must be imported as an ordinary item line.');
-
-        // [Then] The header carries no virtual item flags
-        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
-        _Assert.IsFalse(EcomSalesHeader."Virtual Items Exist", 'A return order must not be flagged as having virtual items.');
-        _Assert.IsFalse(EcomSalesHeader."Tickets Exist", 'A return order must not be flagged as having tickets.');
-        _Assert.IsFalse(EcomSalesHeader."Memberships Exist", 'A return order must not be flagged as having memberships.');
+        // [THEN] The error is a programming bug
+        _Assert.ExpectedError('A Return Order log entry reached the order importer');
     end;
 
     #endregion

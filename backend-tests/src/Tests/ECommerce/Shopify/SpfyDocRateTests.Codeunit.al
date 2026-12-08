@@ -1688,89 +1688,55 @@ codeunit 85574 "NPR Spfy Doc Rate Tests"
     end;
 
     [Test]
-    procedure EcomImportOfShopifyReturn_TakesOrderInvoiceRate()
-    var
-        ReturnOrder: Record "Sales Header";
-        SalesInvoiceHeader: Record "Sales Invoice Header";
-        EcomSalesHeader: Record "NPR Ecom Sales Header";
-        LogEntry: Record "NPR Spfy Event Log Entry";
-    begin
-        // [SCENARIO] The ecommerce import creates the BC return order for a Shopify return at the rate the order's invoice posted at and protects it there.
-        Initialize();
-        // [GIVEN] A posted invoice for Shopify order 944500000041 at Shopify's rate, in a foreign currency whose table rate differs from it
-        // [GIVEN] Shopify return 944500000042 of that order, its log entry with the stored order data and its ecommerce document naming the order
-        CreateShopifyEcomReturnOfInvoicedOrder('944500000041', '944500000042', SalesInvoiceHeader, LogEntry, EcomSalesHeader);
-
-        // [WHEN] The ecommerce document is processed into a sales return order
-        ProcessEcomDocument(EcomSalesHeader);
-
-        // [THEN] The return order is valued at the invoice's rate
-        ReturnOrder.Get(ReturnOrder."Document Type"::"Return Order", EcomSalesHeader."Created Doc No.");
-        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", ReturnOrder."Currency Factor", 'The import must value the return at the invoice''s rate.');
-        // [THEN] The return order is protected at the invoice's rate
-        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", ReturnOrder."NPR Spfy Currency Factor", 'The import must protect the invoice''s rate.');
-    end;
-
-    [Test]
-    procedure EcomImportOfShopifyReturnAfterOrderDataDiscarded_TakesOrderInvoiceRate()
-    var
-        ReturnOrder: Record "Sales Header";
-        SalesInvoiceHeader: Record "Sales Invoice Header";
-        EcomSalesHeader: Record "NPR Ecom Sales Header";
-        LogEntry: Record "NPR Spfy Event Log Entry";
-        SpfyEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
-    begin
-        // [SCENARIO] A Shopify return whose log entry lost its stored order data before the return order was created still takes the rate the order's invoice posted at.
-        Initialize();
-        // [GIVEN] A posted invoice for Shopify order 944500000043 at Shopify's rate, in a foreign currency whose table rate differs from it
-        // [GIVEN] Shopify return 944500000044 of that order, its log entry and its ecommerce document naming the order
-        CreateShopifyEcomReturnOfInvoicedOrder('944500000043', '944500000044', SalesInvoiceHeader, LogEntry, EcomSalesHeader);
-        // [GIVEN] The log entry's stored order data is discarded
-        LogEntry.SetRecFilter();
-        SpfyEventLogMgt.DiscardStoredOrderData(LogEntry);
-
-        // [WHEN] The ecommerce document is processed into a sales return order
-        ProcessEcomDocument(EcomSalesHeader);
-
-        // [THEN] The return order is valued and protected at the invoice's rate
-        ReturnOrder.Get(ReturnOrder."Document Type"::"Return Order", EcomSalesHeader."Created Doc No.");
-        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", ReturnOrder."Currency Factor", 'The return must be valued at the invoice''s rate without the stored order data.');
-        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", ReturnOrder."NPR Spfy Currency Factor", 'The return must be protected at the invoice''s rate without the stored order data.');
-    end;
-
-    /// <summary>
-    /// A posted invoice for Shopify order OrderId at Shopify's rate in a new foreign currency, and Shopify return ReturnId of it: its log entry with the order data stored, and its ecommerce document with the order's GID, as the import writes them.
-    /// </summary>
-    local procedure CreateShopifyEcomReturnOfInvoicedOrder(OrderId: Text[30]; ReturnId: Text[30]; var SalesInvoiceHeader: Record "Sales Invoice Header"; var LogEntry: Record "NPR Spfy Event Log Entry"; var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    procedure EcomReturnEntry_TakesOrderInvoiceRate()
     var
         Currency: Record Currency;
-        SalesHeader: Record "Sales Header";
-        LibrarySales: Codeunit "Library - Sales";
+        ShopifyStore: Record "NPR Spfy Store";
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
         LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
-        OrderData: JsonToken;
-        OrderGIDTok: Label 'gid://shopify/Order/%1', Locked = true;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
         StoreCode: Code[20];
         Sku: Code[20];
-        ItemNo: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        CrMemoNo: Code[20];
+        IsCreditMemo: Boolean;
     begin
-        LibrarySpfyImport.SetupSimpleItemOrder(StoreCode, Sku, ItemNo);
+        // [SCENARIO] A Shopify return logged by the Ecommerce import is credited through the refund engine at the rate the order's invoice posted at, and the credit keeps that rate.
+        Initialize();
+        // [GIVEN] A store that posts returns automatically and a foreign currency whose table rate differs from Shopify's
+        _LibraryReturn.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _LibraryReturn.GetStore(StoreCode, ShopifyStore);
         CreateCurrency(Currency);
-        CreateShopifyOrder(SalesHeader, Currency.Code, true);
-        AddGLLine(SalesHeader, 100);
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", OrderId, false);
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
-        SalesInvoiceHeader.Get(LibrarySales.PostSalesDocument(SalesHeader, true, true));
-        InsertShopifyLogEntry(LogEntry, ReturnId, LogEntry."Document Type"::"Return Order", Currency.Code, 0, 0);
-        LogEntry."Store Code" := StoreCode;
+        // [GIVEN] A Shopify order of 100.00 in that currency, invoiced at Shopify's rate and paid
+        PostPaidShopifyOrder('94450011', StoreCode, Sku, CustomerNo, LocationCode, Currency.Code, ShopifyStore, SalesInvoiceHeader);
+        // [GIVEN] Its return, logged as a Closed Return Order entry and refunded by card at 100.00 that Shopify booked at 760.00 LCY
+        LibrarySpfyImport.InsertOrderLogEntry(LogEntry, StoreCode, '944500119', LogEntry."Document Type"::"Return Order", LogEntry."Document Status"::Closed, CurrentDateTime());
+        LogEntry."Shopify Order Id" := '94450011';
         LogEntry.Modify();
-        OrderData.ReadFrom('{"data":{"order":{"id":"' + StrSubstNo(OrderGIDTok, OrderId) + '"}}}');
-        LibrarySpfyImport.WriteOrderDataBlob(LogEntry, OrderData);
-        InsertShopifyEcomHeader(EcomSalesHeader."Document Type"::"Return Order", CopyStr(ReturnId, 1, 20), SalesHeader."Sell-to Customer No.", Currency.Code, 0, EcomSalesHeader);
-        EcomSalesHeader."External Document Id" := StrSubstNo(OrderGIDTok, OrderId);
-        EcomSalesHeader.Modify();
-    end;
+        MockClient.AddResponse('GetReturn', _LibraryReturn.ReturnDetailResponse('944500119', '94450011', '#94450011', Sku, '944500111', 1, 80, 20, 25, '71001',
+            _LibraryReturn.RefundTxnJsonWithShopMoney('944500118', 'shopify_payments', 100, Currency.Code, 760, LcyCode()), Currency.Code));
 
+        // [WHEN] The entry is processed
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+        SpfyEventLogDocProcessr.ProcessLogEntry(LogEntry);
+
+        // [THEN] The entry is Processed
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'The return entry must be Processed: ' + LogEntry."Last Error Message");
+        // [THEN] The credit memo reverses at the invoice's rate
+        _Assert.IsTrue(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, SourceDocType::Return, '944500119', CrMemoNo, IsCreditMemo) and IsCreditMemo, 'A credit memo must carry the return id.');
+        SalesCrMemoHeader.Get(CrMemoNo);
+        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", SalesCrMemoHeader."Currency Factor", 'The return must reverse at the invoice''s rate.');
+        // [THEN] The credit memo is protected at the invoice's rate
+        _Assert.AreEqual(SalesInvoiceHeader."Currency Factor", SalesCrMemoHeader."NPR Spfy Currency Factor", 'The return must keep the invoice''s rate.');
+    end;
 
     [Test]
     procedure EcomReturnRefund_PaysOutShopifyAmountLCY()

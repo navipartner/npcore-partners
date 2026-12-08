@@ -263,6 +263,7 @@
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'MoveLegacyReturnQueue'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'RestampPreReleaseRefundDocs'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'RetypeReturnStamps'));
+        PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'HoldReturnOrderEntries'));
 #endif
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG Dig. Rcpt. Enable", 'UpgradeDigitalReceiptSetupEnable'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG Dig. Rcpt. Enable", 'UpdateDigitalReceiptSetupTable'));
@@ -1056,6 +1057,8 @@
                         exit('NPR-Spfy-RestampPreReleaseRefundDocs-20261006');
                     'RetypeReturnStamps':
                         exit('NPR-Spfy-RetypeReturnStamps-20261028');
+                    'HoldReturnOrderEntries':
+                        exit('NPR-Spfy-HoldReturnOrderEntries-20261028');
                 end;
 #endif
             Codeunit::"NPR UPG Dig. Rcpt. Enable":

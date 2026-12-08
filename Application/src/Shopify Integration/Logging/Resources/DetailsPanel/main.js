@@ -111,6 +111,8 @@ var NprSpfyDetails = (function () {
             row(label('storeCode'), d.storeCode) +
             row(label('externalNo'), d.externalNo, 'ExternalNoClicked') +
             row(label('eventDate'), d.eventDate) +
+            row(label('outcomeNote'), d.outcomeNote) +
+            row(label('returnOrderNo'), d.returnOrderNo) +
             row(label('closedAt'), d.closedAt) +
             row(label('cancelledAt'), d.cancelledAt) +
             row(label('amountSCY'), d.amountSCY) +

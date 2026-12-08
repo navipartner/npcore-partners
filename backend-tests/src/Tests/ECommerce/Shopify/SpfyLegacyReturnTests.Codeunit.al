@@ -471,6 +471,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9801', '601', 2);
+
         // [GIVEN] A queued return of 2 units at gross 500 refunded 500 by card, whose tax line reports a 13 % rate the item's VAT setup does not use, and a mock answering the detail query
         _Lib.InsertQueueRow(StoreCode, '801', '9801', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('801', '9801', '#9801', Sku, '601', 2, 400, 100, 13, '71001', _Lib.RefundTxnJson('1', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()));
@@ -517,6 +520,39 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     end;
 
     [Test]
+    procedure Import_ReturnOfOrderNotInBusinessCentral_RowWaits()
+    var
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A queued return of an order whose import failed, so Business Central has no Sales Order, invoice or shipment of it, waits naming the order and credits nothing.
+        // [GIVEN] A legacy-path store and no document of order 91853 in Business Central
+        _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A queued return of that order refunded 500 by card, and a mock answering the detail query
+        _Lib.InsertQueueRow(StoreCode, '1853', '91853', QueueRow);
+        MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1853', '91853', '#91853', Sku, '1853', 2, 400, 100, 25, '71001', _Lib.RefundTxnJson('1853', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()));
+
+        // [WHEN] The import runs
+        _Lib.RunImport(QueueRow, MockClient);
+
+        // [THEN] The row waits with a note naming the order
+        QueueRow.Find();
+        _Assert.AreEqual(QueueRow.Status::Waiting, QueueRow.Status, 'The return must wait for its order: ' + QueueRow."Last Error");
+        _Assert.IsTrue(StrPos(QueueRow."Outcome Note", '91853') > 0, 'The note must name the order: ' + QueueRow."Outcome Note");
+
+        // [THEN] No Return Order exists for the customer
+        SalesHeader.SetRange("Document Type", SalesHeader."Document Type"::"Return Order");
+        SalesHeader.SetRange("Sell-to Customer No.", CustomerNo);
+        _Assert.IsTrue(SalesHeader.IsEmpty(), 'No Return Order may be built.');
+    end;
+
+    [Test]
     procedure Import_UnknownSku_RollsBackEverything()
     var
         QueueRow: Record "NPR Spfy NC Return Queue";
@@ -532,6 +568,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [SCENARIO] A return with an unknown SKU fails and leaves no Return Order behind, because the import runs as one transaction that rolls back on error.
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9802', '602', 1);
 
         // [GIVEN] A queued return whose only line has a SKU that exists nowhere in BC
         _Lib.InsertQueueRow(StoreCode, '802', '9802', QueueRow);
@@ -569,6 +608,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9803', '603', 1);
+
         // [GIVEN] A queued return with a line but no successful REFUND transaction
         _Lib.InsertQueueRow(StoreCode, '803', '9803', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('803', '9803', '#9803', Sku, '603', 1, 80, 20, 25, '71001', '', _Lib.Lcy()));
@@ -604,6 +646,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [SCENARIO] A return that contains an exchange line is refused with an explicit error.
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9804', '604', 1);
 
         // [GIVEN] A detail response with one exchange line item
         _Lib.InsertQueueRow(StoreCode, '804', '9804', QueueRow);
@@ -648,6 +693,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9805', '605', 1);
+
         // [GIVEN] A currency with an exchange rate valid on the return's closing date, 2026-09-20, and a return presented in it on an order whose shop currency is another code
         LibraryERM.CreateCurrency(Currency);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 7.5);
@@ -687,6 +735,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9806', '606', 3);
 
         // [GIVEN] A queued return of 3 units at gross 100 (net 80, tax 20) refunded 100 by card
         _Lib.InsertQueueRow(StoreCode, '806', '9806', QueueRow);
@@ -736,6 +787,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] The original order's posted invoice was paid with exactly one voucher, so the order fallback would find it
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR807', StoreCode, '9807', Voucher1."No.");
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9807', '607', 1);
+
         // [GIVEN] A queued return of gross 200 refunded 100 and 50 to the two gift cards and 50 by card
         _Lib.InsertQueueRow(StoreCode, '807', '9807', QueueRow);
         TransactionsJson := _Lib.RefundTxnJson('71', 'gift_card', 100, _Lib.Lcy(), '9001') + ',' + _Lib.RefundTxnJson('72', 'gift_card', 50, _Lib.Lcy(), '9002') + ',' + _Lib.RefundTxnJson('73', 'shopify_payments', 50, _Lib.Lcy(), '');
@@ -777,6 +831,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
 
         // [GIVEN] Shopify gift card 9003 mapped to a voucher
         _Lib.CreateVoucherWithGiftCardId('SPFYLRV1505', StoreCode, '9003', Voucher);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9505', '1505', 1);
 
         // [GIVEN] A queued return of gross 200 refunded 100 and 50 to gift card 9003 in two transactions and 50 by card
         _Lib.InsertQueueRow(StoreCode, '1505', '9505', QueueRow);
@@ -821,6 +878,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9808', '608', 1);
 
         // [GIVEN] Shopify gift card 9004 mapped to a voucher and a return of gross 200 refunded 200 to that card
         _Lib.CreateVoucherWithGiftCardId('SPFYLRV881', StoreCode, '9004', Voucher);
@@ -885,6 +945,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9602', '1602', 1);
+
         // [GIVEN] A Return Order for return 1602, refunded 100 by card, that carries the return's marker but is not linked to the queue row
         ResponseText := _Lib.ReturnDetailResponse('1602', '9602', '#9602', Sku, '1602', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1602', 'shopify_payments', 100, _Lib.Lcy(), '').Replace('"processedAt":"2026-09-20T10:00:00Z"', '"processedAt":"2026-09-22T10:00:00Z"'), _Lib.Lcy());
         _Lib.InsertQueueRow(StoreCode, '1602', '9602', QueueRow);
@@ -944,6 +1007,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9603', '1603', 1);
+
         // [GIVEN] A Return Order for return 1603 worth 100 that carries the return's marker but is not linked to the queue row
         _Lib.InsertQueueRow(StoreCode, '1603', '9603', QueueRow);
         _Lib.BuildUnlinkedDraft(QueueRow, _Lib.ReturnDetailResponse('1603', '9603', '#9603', Sku, '1603', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1603', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()), SalesHeader);
@@ -990,6 +1056,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9809', '609', 1);
 
         // [GIVEN] A queued return of gross 100 with a 15 return shipping fee withheld, refunded 85 by card
         _Lib.InsertQueueRow(StoreCode, '809', '9809', QueueRow);
@@ -1041,6 +1110,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Ret. Shipping Refund G/L Acc." := '';
         ShopifyStore.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9810', '610', 1);
+
         // [GIVEN] A queued return of gross 100 plus a refunded shipping line of 20 net and 5 tax, refunded 125 by card
         _Lib.InsertQueueRow(StoreCode, '810', '9810', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('810', '9810', '#9810', Sku, '610', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('10', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', _Lib.RefundShippingLineJson(20, 5)));
@@ -1078,6 +1150,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Send Order Fulfillments" := true;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9609', '1609', 2);
 
         // [GIVEN] A queued return refunded 500 by card
         _Lib.InsertQueueRow(StoreCode, '1609', '9609', QueueRow);
@@ -1126,6 +1201,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with automatic posting, a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9610', '1610', 1);
+
         // [GIVEN] A queued return of one item at 49.97 including 9.99 tax, a 10.00 return shipping fee and 39.97 refunded by card, on an order with taxes included
         _Lib.InsertQueueRow(StoreCode, '1610', '9610', QueueRow);
         Response := _Lib.ReturnDetailResponse('1610', '9610', '#9610', Sku, '1610', 1, 49.97, 9.99, 25, '71001', _Lib.RefundTxnJson('1610', 'shopify_payments', 39.97, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), _Lib.ReturnShippingFeeJson(10), '');
@@ -1167,6 +1245,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [SCENARIO] A closed return that carries no refund at all, for instance because the refund was made on the order, is refused instead of posting a credit memo of zero.
         // [GIVEN] A legacy-path store with automatic posting, a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9611', '1611', 1);
 
         // [GIVEN] A queued return whose Shopify detail lists no refunds
         _Lib.InsertQueueRow(StoreCode, '1611', '9611', QueueRow);
@@ -1213,6 +1294,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRV1612', StoreCode, '9612', OrderVoucher);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR1612', StoreCode, '9612', OrderVoucher."No.");
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9612', '1612', 1);
+
         // [GIVEN] A queued return of gross 100 refunded to Shopify gift card 7612, which has no voucher in BC
         _Lib.InsertQueueRow(StoreCode, '1612', '9612', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1612', '9612', '#9612', Sku, '1612', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1612', 'gift_card', 100, _Lib.Lcy(), '7612'), _Lib.Lcy()));
@@ -1248,6 +1332,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9613', '1613', 1);
 
         // [GIVEN] A queued return refunded 100 by card whose draft the import already built
         _Lib.InsertQueueRow(StoreCode, '1613', '9613', QueueRow);
@@ -1382,6 +1469,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9901', '701', 2);
+
         // [GIVEN] A queued return refunded 500 by card
         _Lib.InsertQueueRow(StoreCode, '901', '9901', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('901', '9901', '#9901', Sku, '701', 2, 400, 100, 25, '71001', _Lib.RefundTxnJson('11', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()));
@@ -1436,6 +1526,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with automatic posting, a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9601', '1601', 2);
+
         // [GIVEN] A queued return of order line item 1601 with one return line per parcel, quantity 1 each, and one refund line of quantity 2 at gross 500 (net 400, tax 100) refunded 500 by card
         _Lib.InsertQueueRow(StoreCode, '1601', '9601', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcels('1601', '9601', '#9601', Sku, '1601', 2, 400, 100, 25, '71001', _Lib.RefundTxnJson('1601', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()));
@@ -1479,6 +1572,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A currency whose amounts round to whole units, with an exchange rate valid before the return's closing date
         CreateWholeUnitCurrency(Currency);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9606', '1606', 2);
+
         // [GIVEN] A queued return of order line item 1606 with one return line per parcel, quantity 1 each, and one refund line of quantity 2 at gross 1001 (net 801, tax 200) refunded 1001 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1606', '9606', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcels('1606', '9606', '#9606', Sku, '1606', 2, 801, 200, 25, '71001', _Lib.RefundTxnJson('1606', 'shopify_payments', 1001, Currency.Code, ''), Currency.Code));
@@ -1518,6 +1614,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
 
         // [GIVEN] A currency whose amounts round to whole units, with an exchange rate valid before the return's closing date
         CreateWholeUnitCurrency(Currency);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9607', '1607', 4);
 
         // [GIVEN] A queued return of order line item 1607 with one return line per parcel for four parcels, quantity 1 each, and one refund line of quantity 4 at gross 2 refunded 2 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1607', '9607', QueueRow);
@@ -1596,6 +1695,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         if not CurrencyExchangeRate.Get(LcyCurrency.Code, 20260101D) then
             LibraryERM.CreateExchangeRate(LcyCurrency.Code, 20260101D, 1, 1);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9608', '1608', 2);
+
         // [GIVEN] A queued return of order line item 1608 with one return line per parcel for two parcels and one refund line of quantity 2 at gross 1001 (net 801, tax 200) refunded 1001 by card in LCY
         _Lib.InsertQueueRow(StoreCode, '1608', '9608', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcels('1608', '9608', '#9608', Sku, '1608', 2, 801, 200, 25, '71001', _Lib.RefundTxnJson('1608', 'shopify_payments', 1001, LcyCurrency.Code, ''), LcyCurrency.Code));
@@ -1660,6 +1762,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVA', StoreCode, '9921', VoucherA);
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVB', StoreCode, '9922', VoucherB);
         _Lib.InsertQueueRow(StoreCode, '902', '9902', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9902', '702', 2);
 
         // [GIVEN] The original order's posted invoice was paid with voucher B first, so the order fallback alone would pick B, and with 200 from voucher A
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR902', StoreCode, '9902', VoucherB."No.");
@@ -1916,6 +2021,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store and a queued return of one gift card from Shopify line 764 that no posted invoice carries
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.InsertQueueRow(StoreCode, '564', '9564', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9564', '764', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseGiftCard('564', '9564', '#9564', '764', 1, 50, '71001', _Lib.RefundTxnJson('64', 'shopify_payments', 50, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import runs
@@ -1954,6 +2063,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9903', '703', 1);
 
         // [GIVEN] A queued return refunded 100 by card
         _Lib.InsertQueueRow(StoreCode, '903', '9903', QueueRow);
@@ -2000,6 +2112,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9905', '705', 1);
 
         // [GIVEN] A queued return refunded 100 by card whose first import built and committed the draft, then failed in settlement
         _Lib.InsertQueueRow(StoreCode, '905', '9905', QueueRow);
@@ -2058,6 +2173,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CurrencyExchangeRate.Validate("Relational Adjmt Exch Rate Amt", 7.5);
         CurrencyExchangeRate.Modify(true);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9904', '704', 1);
+
         // [GIVEN] A queued return of 100 in that currency, refunded by card
         _Lib.InsertQueueRow(StoreCode, '904', '9904', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('904', '9904', '#9904', Sku, '704', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('15', 'shopify_payments', 100, Currency.Code, ''), Currency.Code));
@@ -2108,6 +2226,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9906', '706', 2);
 
         // [GIVEN] An imported draft of 2 units refunded 500 by card
         _Lib.InsertQueueRow(StoreCode, '906', '9906', QueueRow);
@@ -2164,6 +2285,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with automatic posting, a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9907', '707', 1);
 
         // [GIVEN] A queued return of gross 100 with a 15 return shipping fee withheld, refunded 85 by card
         _Lib.InsertQueueRow(StoreCode, '907', '9907', QueueRow);
@@ -2225,6 +2349,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9501', '1501', 1);
 
         // [GIVEN] A return refunded 100 by card whose import committed the draft and then failed in settlement, leaving the row at Error as the process job records it
         _Lib.InsertQueueRow(StoreCode, '1501', '9501', QueueRow);
@@ -2288,6 +2415,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9503', '1503', 1);
 
         // [GIVEN] An imported draft refunded 100 by card, on a row at Error with an earlier error, so a wrong status change would show
         _Lib.InsertQueueRow(StoreCode, '1503', '9503', QueueRow);
@@ -2588,6 +2718,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9605', '1605', 1);
+
         // [GIVEN] A queued return refunded 100 by card whose draft the import built with automatic posting off
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
@@ -2645,6 +2778,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [SCENARIO] A return whose Return Order carries the marker and was received but not invoiced, with no queue link, ends in Error with the received-but-not-invoiced message instead of Imported, because the customer has not been credited.
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9604', '1604', 1);
 
         // [GIVEN] A Return Order for return 1604 that carries the return's marker but is not linked to the queue row, as the other engine leaves it
         _Lib.InsertQueueRow(StoreCode, '1604', '9604', QueueRow);
@@ -3324,6 +3460,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with a posting-capable customer, item and location
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9401', '801', 1);
+
         // [GIVEN] Return 1401 imported and posted by the legacy engine, and an event log entry for it as the new engine would write
         _Lib.InsertQueueRow(StoreCode, '1401', '9401', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1401', '9401', '#9401', Sku, '801', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('21', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
@@ -3367,6 +3506,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9402', '802', 1);
 
         // [GIVEN] A Return Order for return 1402 carrying its Return ID and store code, and a queue row with no link to it
         ResponseText := _Lib.ReturnDetailResponse('1402', '9402', '#9402', Sku, '802', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('22', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy());
@@ -3494,6 +3636,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Refund Discrepancy G/L Acc." := '';
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '812', '9812', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9812', '612', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('812', '9812', '#9812', Sku, '612', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('22', 'shopify_payments', 120, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', '', _Lib.OrderAdjustmentJson(-20, 0, 'REFUND_DISCREPANCY')));
 
         // [WHEN] The import runs
@@ -3537,6 +3683,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '813', '9813', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9813', '613', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('813', '9813', '#9813', Sku, '613', 1, 100, 0, 0, '71001', _Lib.RefundTxnJson('23', 'shopify_payments', 92, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', '', _Lib.OrderAdjustmentJson(8, 2, 'REFUND_DISCREPANCY')).Replace('"taxesIncluded":false', '"taxesIncluded":true'));
 
         // [WHEN] The import runs with automatic posting
@@ -3576,6 +3726,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVS', StoreCode, '9941', VoucherB);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR941', StoreCode, '9941', VoucherB."No.");
         _Lib.InsertQueueRow(StoreCode, '941', '9941', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9941', '741', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('941', '9941', '#9941', Sku, '741', 2, 400, 100, 25, '71001',
             _Lib.RefundTxnJson('41', 'shopify_payments', 300, _Lib.Lcy(), '') + ',' + _Lib.RefundTxnJson('42', 'shopify_store_credit', 200, _Lib.Lcy(), ''), _Lib.Lcy()));
 
@@ -3624,6 +3778,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVC2', StoreCode, '9942', VoucherC);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR942', StoreCode, '9942', VoucherC."No.", 100);
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9942', '742', 2);
+
         // [GIVEN] A return of that order refunded 250 by card, 50 to gift card 9942 and 200 to store credit
         _Lib.InsertQueueRow(StoreCode, '942', '9942', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('942', '9942', '#9942', Sku, '742', 2, 400, 100, 25, '71001',
@@ -3669,6 +3826,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR979', StoreCode, '9979', VoucherU."No.", 100);
         _Lib.AddVoucherPaymentToPostedInvoice('SI-LR979', VoucherV."No.", 100);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9979', '7979', 2);
+
         // [GIVEN] A return refunded 300 by card and 200 to store credit
         _Lib.InsertQueueRow(StoreCode, '979', '9979', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('979', '9979', '#9979', Sku, '7979', 2, 400, 100, 25, '71001',
@@ -3713,6 +3873,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVT', StoreCode, '99978', VoucherT);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR978', StoreCode, '9978', VoucherT."No.", 200);
         _Lib.InsertQueueRow(StoreCode, '978', '9978', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9978', '7978', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('978', '9978', '#9978', Sku, '7978', 2, 400, 100, 25, '71001',
             _Lib.RefundTxnJson('97801', 'shopify_payments', 300, _Lib.Lcy(), '') + ',' + _Lib.RefundTxnJson('97802', 'gift_card', 200, _Lib.Lcy(), '99978'), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
@@ -3973,6 +4137,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVG', StoreCode, '9951', VoucherA);
         _Lib.InsertQueueRow(StoreCode, '951', '9951', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9951', '751', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('951', '9951', '#9951', Sku, '751', 2, 400, 100, 25, '71001',
             _Lib.RefundTxnJson('51', 'shopify_payments', 300, _Lib.Lcy(), '') + ',' + _Lib.RefundTxnJson('52', 'gift_card', 200, _Lib.Lcy(), '9951'), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
@@ -4025,6 +4193,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVR', StoreCode, '9952', VoucherA);
         _Lib.InsertQueueRow(StoreCode, '952', '9952', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9952', '752', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('952', '9952', '#9952', Sku, '752', 2, 400, 100, 25, '71001',
             _Lib.RefundTxnJson('53', 'shopify_payments', 300, _Lib.Lcy(), '') + ',' + _Lib.RefundTxnJson('54', 'gift_card', 200, _Lib.Lcy(), '9952'), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
@@ -4098,6 +4270,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CurrencyExchangeRate.Modify(true);
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVF', StoreCode, '9961', VoucherA);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9961', '7961', 1);
+
         // [GIVEN] A return of 100 in that currency refunded 80 by card and 20 to gift card 9961, which paid 20 on the order's invoice
         _Lib.InsertQueueRow(StoreCode, '961', '9961', QueueRow);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR961', StoreCode, '9961', VoucherA."No.", 20);
@@ -4141,6 +4316,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CurrencyExchangeRate.Modify(true);
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVG2', StoreCode, '99962', VoucherG);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR962', StoreCode, '9962', VoucherG."No.", 20);
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9962', '7962', 1);
+
         // [GIVEN] A return of 100 in that currency refunded 80 by card and 20 to the gift card, booked by the shop as 151.20 LCY
         _Lib.InsertQueueRow(StoreCode, '962', '9962', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('962', '9962', '#9962', Sku, '7962', 1, 80, 20, 25, '71001',
@@ -4184,6 +4362,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CurrencyExchangeRate.Modify(true);
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVG4', StoreCode, '99976', VoucherG);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR976', StoreCode, '9976', VoucherG."No.", 100);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9976', '7976', 1);
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9976', '7977', 1);
 
         // [GIVEN] A first return of the order, refunded 40 by card and 60 to the gift card, booked by the shop as 453.60 LCY, imported and posted
         _Lib.InsertQueueRow(StoreCode, '976', '9976', QueueRowA);
@@ -4406,6 +4588,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.InsertPostedInvoiceWithOrderIds('SI-LR971A', StoreCode, '9971');
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR971B', StoreCode, '9971', VoucherB."No.");
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9971', '771', 2);
+
         // [GIVEN] A return refunded 300 by card and 200 to a gift card that carries no id
         _Lib.InsertQueueRow(StoreCode, '971', '9971', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('971', '9971', '#9971', Sku, '771', 2, 400, 100, 25, '71001',
@@ -4441,6 +4626,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '814', '9814', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9814', '614', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('814', '9814', '#9814', Sku, '614', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('24', 'shopify_payments', 90, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', '', _Lib.OrderAdjustmentJson(8, 2, 'REFUND_DISCREPANCY')));
 
         // [WHEN] The import runs with automatic posting
@@ -4937,6 +5126,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR972A', StoreCode, '9972', VoucherA."No.");
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR972B', StoreCode, '9972', VoucherB."No.");
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9972', '772', 2);
+
         // [GIVEN] A return refunded 300 by card and 200 to a gift card that carries no id
         _Lib.InsertQueueRow(StoreCode, '972', '9972', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('972', '9972', '#9972', Sku, '772', 2, 400, 100, 25, '71001',
@@ -4971,6 +5163,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVQ', StoreCode, '99750', VoucherQ);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR975', StoreCode, '9975', VoucherQ."No.", 120);
         _Lib.AddVoucherPaymentToPostedInvoice('SI-LR975', VoucherQ."No.", 80);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9975', '7975', 2);
 
         // [GIVEN] A return refunded 300 by card and 200 to a gift card that carries no id
         _Lib.InsertQueueRow(StoreCode, '975', '9975', QueueRow);
@@ -5008,6 +5203,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVO', StoreCode, '99730', VoucherB);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR973', StoreCode, '9973', VoucherB."No.");
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9973', '773', 2);
 
         // [GIVEN] A return refunded 300 by card and twice 100 to gift cards without ids
         _Lib.InsertQueueRow(StoreCode, '973', '9973', QueueRow);
@@ -5104,6 +5302,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '816', '9816', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9816', '616', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('816', '9816', '#9816', Sku, '616', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('26', 'shopify_payments', 112.5, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', _Lib.RefundShippingLineJson(10, 2.5)));
 
         // [WHEN] The import runs with automatic posting
@@ -5140,6 +5342,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '817', '9817', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9817', '617', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('817', '9817', '#9817', Sku, '617', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('27', 'shopify_payments', 90, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"restockingFee":null', '"restockingFee":{"amountSet":{"presentmentMoney":{"amount":"10.00"}}}'));
 
         // [WHEN] The import runs with automatic posting
@@ -5176,6 +5382,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '818', '9818', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9818', '618', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('818', '9818', '#9818', Sku, '618', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('28', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.MixedDispositionsJson('71001', '71002')));
 
         // [WHEN] The import builds the draft
@@ -5213,6 +5423,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVP', StoreCode, '9981', VoucherA);
         _Lib.InsertQueueRow(StoreCode, '981', '9981', QueueRow);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR981', StoreCode, '9981', VoucherA."No.", 200);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9981', '781', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('981', '9981', '#9981', Sku, '781', 2, 400, 100, 25, '71001',
             _Lib.RefundTxnJson('91', 'shopify_payments', 300, _Lib.Lcy(), '') + ',' + _Lib.RefundTxnJson('92', 'gift_card', 200, _Lib.Lcy(), '9981'), _Lib.Lcy()));
 
@@ -5494,6 +5708,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [SCENARIO] A draft the other engine left for a return that carries an exchange line is refused like a fresh import of that return would be, and stays unlinked.
         // [GIVEN] A legacy-path store and an unlinked Return Order draft for return 1405
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9405', '805', 1);
+
         ResponseText := _Lib.ReturnDetailResponse('1405', '9405', '#9405', Sku, '805', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('95', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy());
         _Lib.InsertQueueRow(StoreCode, '1405', '9405', QueueRow);
         _Lib.BuildUnlinkedDraft(QueueRow, ResponseText, SalesHeader);
@@ -5571,6 +5789,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         SalesSetup.Modify();
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.InsertQueueRow(StoreCode, '819', '9819', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9819', '619', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('819', '9819', '#9819', Sku, '619', 2, 160, 40, 25, '71001', _Lib.RefundTxnJson('29', 'shopify_payments', 200, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import runs with automatic posting
@@ -5850,6 +6072,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '820', '9820', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9820', '620', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('820', '9820', '#9820', Sku, '620', 1, 100, 0, 0, '71001', _Lib.RefundTxnJson('30', 'shopify_payments', 115, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), '[]', _Lib.RefundShippingLineJson(12.5, 2.5)).Replace('"taxesIncluded":false', '"taxesIncluded":true'));
 
         // [WHEN] The import runs with automatic posting
@@ -5886,6 +6112,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         _Lib.InsertQueueRow(StoreCode, '1159', '91159', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '91159', '51159', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1159', '91159', '#1159', Sku, '51159', 1, 612.48, 122.5, 25, '71001', _Lib.RefundTxnJson('1159', 'shopify_payments', 601.48, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), _Lib.ReturnShippingFeeJson(40), _Lib.RefundShippingLineJson(23.2, 5.8)).Replace('"taxesIncluded":false', '"taxesIncluded":true'));
 
         // [WHEN] The import runs with automatic posting
@@ -5927,6 +6157,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A legacy-path store with automatic posting and such a return refunded 90 by card
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.InsertQueueRow(StoreCode, '821', '9821', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9821', '621', 2 + 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcelQuantities('821', '9821', '#9821', Sku, '621', 2, 1, 72, 18, 25, '71001', _Lib.RefundTxnJson('31', 'shopify_payments', 90, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import runs with automatic posting
@@ -5972,6 +6206,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Return Generic SKU Prefix" := 'GEN-';
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '822', '9822', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9822', '622', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('822', '9822', '#9822', 'GEN-XYZ', '622', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('32', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -6143,6 +6381,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1040', '9140', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9140', '1040', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1040', '9140', '#9140', Sku, '1040', 2, 160, 40, 25, '71001', _Lib.RefundTxnJson('1040', 'shopify_payments', 200, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -6189,6 +6431,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1041', '9141', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9141', '1041', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1041', '9141', '#9141', Sku, '1041', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1041', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsFalse(_Lib.RunImport(QueueRow, MockClient), 'The automatic posting must fail without a refund account.');
         QueueRow.Find();
@@ -6476,6 +6722,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1049', '9149', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9149', '1049', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1049', '9149', '#9149', Sku, '1049', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1049', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsFalse(_Lib.RunImport(QueueRow, MockClient), 'The automatic posting must fail without a refund account.');
         QueueRow.Find();
@@ -6527,6 +6777,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1050', '9150', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9150', '1050', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1050', '9150', '#9150', Sku, '1050', 1, 100, 25, 25, '71001', _Lib.RefundTxnJsonWithShopMoney('1050', 'shopify_payments', 125, _Lib.Lcy(), 1000, 'SEK'), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -6582,6 +6836,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Validate("Return Fee G/L Account No.", GLAccount."No.");
         ShopifyStore.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9151', '1051', 1);
+
         // [GIVEN] A queued return of gross 100 with a 15 return shipping fee withheld, refunded 85 by card
         _Lib.InsertQueueRow(StoreCode, '1051', '9151', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1051', '9151', '#9151', Sku, '1051', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1051', 'shopify_payments', 85, _Lib.Lcy(), ''), _Lib.Lcy(), _Lib.SingleRestockedDispositionJson('71001', 1), _Lib.ReturnShippingFeeJson(15), ''));
@@ -6629,6 +6886,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         NpEcStore.Validate(LocationCode, 'SPFYLRL3');
         NpEcStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1052', '9152', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9152', '1052', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcelLocations('1052', '9152', '#9152', Sku, '1052', '71001', '71052', 160, 40, 25, _Lib.RefundTxnJson('1052', 'shopify_payments', 200, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -6805,6 +7066,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.CreateVoucherWithGiftCardId('SPFYLRVZ1', StoreCode, '91550', Voucher);
         _Lib.InsertQueueRow(StoreCode, '1055', '9155', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9155', '1055', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1055', '9155', '#9155', Sku, '1055', 1, 80, 20, 25, '71001',
             _Lib.RefundTxnJson('1055', 'gift_card', 60, _Lib.Lcy(), '91550') + ',' + _Lib.RefundTxnJson('1056', 'gift_card', 40, _Lib.Lcy(), ''), _Lib.Lcy()));
 
@@ -7123,6 +7388,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         // [GIVEN] A queued return whose detail now says OPEN
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.InsertQueueRow(StoreCode, '1069', '9169', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9169', '1069', 1);
+
         ResponseText := _Lib.ReturnDetailResponse('1069', '9169', '#9169', Sku, '1069', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1069', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy());
         _Assert.IsTrue(StrPos(ResponseText, '"status":"CLOSED"') > 0, 'Precondition: the fixture carries a closed return.');
         MockClient.AddResponse('GetReturn', ResponseText.Replace('"status":"CLOSED"', '"status":"OPEN"'));
@@ -7303,6 +7572,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.CreateLocationLink(StoreCode, 'SPFYLRL2', '71052');
         _Lib.InsertQueueRow(StoreCode, '1075', '9175', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9175', '1075', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1075', '9175', '#9175', Sku, '1075', 1, 100, 25, 25, '71052', _Lib.RefundTxnJson('1075', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -7341,6 +7614,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         NpEcStore.Validate(LocationCode, '');
         NpEcStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1076', '9176', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9176', '1076', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1076', '9176', '#9176', Sku, '1076', 1, 100, 25, 25, '71999', _Lib.RefundTxnJson('1076', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import runs
@@ -7477,6 +7754,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1080', '9180', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9180', '1080', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1080', '9180', '#9180', Sku, '1080', 1, 100, 25, 25, '71999', _Lib.RefundTxnJson('1080', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -7523,6 +7804,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         NpEcStore.Validate(LocationCode, '');
         NpEcStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1081', '9181', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9181', '1081', 2);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseParcelLocations('1081', '9181', '#9181', Sku, '1081', '71001', '71052', 160, 40, 25, _Lib.RefundTxnJson('1081', 'shopify_payments', 200, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -8242,6 +8527,11 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1098', '9198', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9198', '1098', 2);
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9198', '2098', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponseTwoLines('1098', '9198', '#9198', Sku, '1098', 2, 200, 50, '2098', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1098', 'shopify_payments', 375, _Lib.Lcy(), ''), _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -8404,6 +8694,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
             CustomerPostingGroup.Modify();
         end;
         Commit();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9210', '1110', 1);
 
         // [GIVEN] A queued return of one unit refunded 124.50 by card, a gross that misses the whole unit
         _Lib.InsertQueueRow(StoreCode, '1110', '9210', QueueRow);
@@ -8606,6 +8899,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         TransactionJson := _Lib.RefundTxnJson('1127', 'shopify_payments', 125, _Lib.Lcy(), '');
         _Assert.IsTrue(StrPos(TransactionJson, '"processedAt":"2026-09-20T10:00:00Z"') > 0, 'Precondition: the fixture processes on 20 September.');
         TransactionJson := TransactionJson.Replace('"processedAt":"2026-09-20T10:00:00Z"', '"processedAt":"2026-09-22T10:00:00Z"');
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9227', '1127', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1127', '9227', '#9227', Sku, '1127', 1, 100, 25, 25, '71001', TransactionJson, _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -8645,6 +8942,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1128', '9228', QueueRow);
         TransactionJson := _Lib.RefundTxnJson('1128', 'shopify_payments', 125, _Lib.Lcy(), '').Replace('"processedAt":"2026-09-20T10:00:00Z"', '"processedAt":null').Replace('"createdAt":"2026-09-20T10:00:00Z"', '"createdAt":"2026-09-18T10:00:00Z"');
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9228', '1128', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1128', '9228', '#9228', Sku, '1128', 1, 100, 25, 25, '71001', TransactionJson, _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -8685,6 +8986,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1129', '9229', QueueRow);
         TransactionJson := _Lib.RefundTxnJson('1129', 'shopify_payments', 125, _Lib.Lcy(), '').Replace('"processedAt":"2026-09-20T10:00:00Z"', '"processedAt":null').Replace('"createdAt":"2026-09-20T10:00:00Z"', '"createdAt":null');
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9229', '1129', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1129', '9229', '#9229', Sku, '1129', 1, 100, 25, 25, '71001', TransactionJson, _Lib.Lcy()));
 
         // [WHEN] The import builds the draft
@@ -8777,6 +9082,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         PaymentMapping.Modify();
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1130', '9230', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9230', '1130', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1130', '9230', '#9230', Sku, '1130', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1130', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -8843,6 +9152,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore.Modify();
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1139', '9239', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9239', '1139', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1139', '9239', '#9239', Sku, '1139', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1139', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -8902,6 +9215,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ArchVoucher.SetRange("Arch. No.", VoucherNo);
         _Assert.IsTrue(ArchVoucher.FindFirst(), 'Precondition: the archive holds the voucher.');
         _Assert.AreEqual('9006', SpfyAssignedIDMgt.GetAssignedShopifyID(ArchVoucher.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'Precondition: the Shopify id moved to the archive.');
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9231', '1131', 1);
 
         // [GIVEN] A queued return of gross 125 refunded wholly to that gift card, which paid 125 on the order's invoice
         _Lib.InsertQueueRow(StoreCode, '1131', '9231', QueueRow);
@@ -9021,6 +9337,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1134', '9234', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9234', '1134', 3);
+
         ResponseText := _Lib.ReturnDetailResponse('1134', '9234', '#9234', Sku, '1134', 3, 200, 50, 25, '71001', _Lib.RefundTxnJson('1134', 'shopify_payments', 250, _Lib.Lcy(), ''), _Lib.Lcy());
         _Assert.IsTrue(StrPos(ResponseText, '"name":"#9234-R1","status":"CLOSED"') > 0, 'Precondition: the fixture closes the return.');
         ResponseText := ResponseText.Replace('"name":"#9234-R1","status":"CLOSED"', '"name":"#9234-R1","status":"OPEN"').Replace('"quantity":3,"subtotalSet"', '"quantity":2,"subtotalSet"');
@@ -9265,6 +9585,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1142', '9242', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9242', '1142', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1142', '9242', '#9242', Sku, '1142', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1142', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'Precondition: the draft must build: ' + GetLastErrorText());
         QueueRow.Find();
@@ -9305,6 +9629,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1176', '9276', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9276', '1176', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1176', '9276', '#9276', Sku, '1176', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1176', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'Precondition: the draft must build: ' + GetLastErrorText());
         QueueRow.Find();
@@ -9450,6 +9778,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Assert.IsTrue(ArchVoucher.FindFirst(), 'Precondition: the archive holds the voucher.');
         _Assert.AreNotEqual(VoucherNo, ArchVoucher."No.", 'Precondition: the archive uses a number of its own.');
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9245', '1145', 1);
+
         // [GIVEN] A queued return of gross 125 refunded wholly to that gift card, which paid 125 on the order's invoice
         _Lib.InsertQueueRow(StoreCode, '1145', '9245', QueueRow);
         _Lib.InsertPostedInvoiceWithVoucherPayment('SI-LR1145', StoreCode, '9245', 'SPFYLRVARCS', 125);
@@ -9524,6 +9855,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         GeneralLedgerSetup.Modify();
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1146', '9246', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9246', '1146', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1146', '9246', '#9246', Sku, '1146', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1146', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -9643,6 +9978,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9247', '1147', 1);
+
         // [GIVEN] A queued return of 100.005 net plus 25.001 tax, refunded 125.006 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1147', '9247', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1147', '9247', '#9247', Sku, '1147', 1, 100.005, 25.001, 25, '71001', _Lib.RefundTxnJson('1147', 'shopify_payments', 125.006, Currency.Code, ''), Currency.Code));
@@ -9709,6 +10047,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ArchVoucher."Disabled at Shopify" := true;
         ArchVoucher.Modify();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9248', '1148', 1);
+
         // [GIVEN] A queued return of gross 125 refunded wholly to that gift card
         _Lib.InsertQueueRow(StoreCode, '1148', '9248', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1148', '9248', '#9248', Sku, '1148', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1148', 'gift_card', 125, _Lib.Lcy(), '9008'), _Lib.Lcy()));
@@ -9769,6 +10110,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         PaymentMapping."Allow Adjust Payment Amount" := true;
         PaymentMapping.Modify();
         Commit();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9249', '1149', 1);
 
         // [GIVEN] A queued return refunded 125 by a visa card through shopify_payments
         _Lib.InsertQueueRow(StoreCode, '1149', '9249', QueueRow);
@@ -9884,6 +10228,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Send Order Fulfillments" := true;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1152', '9252', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9252', '1152', 2);
+
         _Lib.BuildUnlinkedDraft(QueueRow, _Lib.ReturnDetailResponse('1152', '9252', '#9252', Sku, '1152', 2, 400, 100, 25, '71001', _Lib.RefundTxnJson('1152', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()), SalesHeader);
         QueueRow.Delete(false);
         _Lib.DeleteSettlement(StoreCode, '1152');
@@ -10050,6 +10398,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         GeneralLedgerSetup.Modify();
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1155', '9255', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9255', '1155', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1155', '9255', '#9255', Sku, '1155', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1155', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -10154,6 +10506,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Return Refund G/L Account No." := '';
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1157', '9257', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9257', '1157', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1157', '9257', '#9257', Sku, '1157', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1157', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsFalse(_Lib.RunImport(QueueRow, MockClient), 'The automatic posting must fail without a refund account.');
         QueueRow.Find();
@@ -10366,6 +10722,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         end;
         Commit();
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9262', '1162', 1);
+
         // [GIVEN] A queued return of one unit refunded 124.40 by card, which rounding up lifts by 0.60
         _Lib.InsertQueueRow(StoreCode, '1162', '9262', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1162', '9262', '#9262', Sku, '1162', 1, 99.52, 24.88, 25, '71001', _Lib.RefundTxnJson('1162', 'shopify_payments', 124.4, _Lib.Lcy(), ''), _Lib.Lcy()));
@@ -10468,6 +10827,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         end;
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1163', '9263', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9263', '1163', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1163', '9263', '#9263', Sku, '1163', 1, 99.92, 24.98, 25, '71001', _Lib.RefundTxnJson('1163', 'shopify_payments', 124.9, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -10580,6 +10943,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9264', '1164', 1);
+
         // [GIVEN] A queued return of 8.001 net plus 2.000 tax, refunded 10.001 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1164', '9264', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1164', '9264', '#9264', Sku, '1164', 1, 8.001, 2, 25, '71001', _Lib.RefundTxnJson('1164', 'shopify_payments', 10.001, Currency.Code, ''), Currency.Code));
@@ -10636,6 +11002,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1166', '9266', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9266', '1166', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1166', '9266', '#9266', Sku, '1166', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('1166', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
         QueueRow.Find();
@@ -10720,6 +11090,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         end;
         Commit();
         _Lib.InsertQueueRow(StoreCode, '1169', '9269', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9269', '1169', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1169', '9269', '#9269', Sku, '1169', 1, 99.2, 24.8, 25, '71001', _Lib.RefundTxnJson('1169', 'shopify_payments', 124, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'The draft must build: ' + GetLastErrorText());
 
@@ -10831,6 +11205,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Validate("Invoice Rounding Type", Currency."Invoice Rounding Type"::Nearest);
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9268', '1168', 1);
 
         // [GIVEN] A queued return of 8.003 net plus 2.001 tax, refunded 10.004 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1168', '9268', QueueRow);
@@ -11002,6 +11379,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9272', '1172', 1);
+
         // [GIVEN] A queued return of 8.001 net plus 2.000 tax, refunded 10.001 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1172', '9272', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1172', '9272', '#9272', Sku, '1172', 1, 8.001, 2.000, 25, '71001', _Lib.RefundTxnJson('1172', 'shopify_payments', 10.001, Currency.Code, ''), Currency.Code));
@@ -11102,6 +11482,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Validate("Invoice Rounding Type", Currency."Invoice Rounding Type"::Nearest);
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9273', '1173', 1);
 
         // [GIVEN] A draft built for a return of 8.003 net plus 2.001 tax, refunded 10.004 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1173', '9273', QueueRow);
@@ -11279,6 +11662,9 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Currency.Modify(true);
         LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
 
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9277', '1177', 1);
+
         // [GIVEN] A draft built for a return of 8.001 net plus 2.000 tax, refunded 10.001 by card in that currency
         _Lib.InsertQueueRow(StoreCode, '1177', '9277', QueueRow);
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1177', '9277', '#9277', Sku, '1177', 1, 8.001, 2.000, 25, '71001', _Lib.RefundTxnJson('1177', 'shopify_payments', 10.001, Currency.Code, ''), Currency.Code));
@@ -11347,6 +11733,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1178', '9278', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9278', '1178', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1178', '9278', '#9278', Sku, '1178', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1178', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'Precondition: the draft must build: ' + GetLastErrorText());
         QueueRow.Find();
@@ -11393,6 +11783,10 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
         _Lib.InsertQueueRow(StoreCode, '1179', '9279', QueueRow);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _Lib.InsertInvoicedOrderLine(StoreCode, '9279', '1179', 1);
+
         MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('1179', '9279', '#9279', Sku, '1179', 1, 100, 25, 25, '71001', _Lib.RefundTxnJson('1179', 'shopify_payments', 125, _Lib.Lcy(), ''), _Lib.Lcy()));
         _Assert.IsTrue(_Lib.RunImport(QueueRow, MockClient), 'Precondition: the draft must build: ' + GetLastErrorText());
         QueueRow.Find();

@@ -110,14 +110,52 @@ page 6185129 "NPR Spfy Event Log FactBox"
     local procedure ShowExternalDocument()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
         SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
         NotFoundMsg: Label 'Ecommerce document %1 was not found.', Comment = '%1 = External No.';
+        ReturnOrderNotFoundMsg: Label '%1 %2 was not found.', Comment = '%1 = Return Order document type caption, %2 = Return Order No.';
     begin
+        if Rec."Document Type" = Rec."Document Type"::"Return Order" then begin
+            if (Rec."Return Order No." <> '') and SalesHeader.Get(SalesHeader."Document Type"::"Return Order", Rec."Return Order No.") then begin
+                Page.Run(Page::"Sales Return Order", SalesHeader);
+                exit;
+            end;
+            // Posting deletes the Return Order, so a posted return opens its credit memo or return receipt.
+            if OpenPostedReturnDocument() then
+                exit;
+            if Rec."Return Order No." <> '' then begin
+                Message(ReturnOrderNotFoundMsg, Format(SalesHeader."Document Type"::"Return Order"), Rec."Return Order No.");
+                exit;
+            end;
+        end;
         if not SpfyEventLogDocProcessr.GetCreatedEcommerceDoc(Rec, EcomSalesHeader) then begin
             Message(NotFoundMsg, Rec."Shopify ID");
             exit;
         end;
         Page.Run(Page::"NPR Ecom Sales Document", EcomSalesHeader);
+    end;
+
+    local procedure OpenPostedReturnDocument(): Boolean
+    var
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+        PostedDocNo: Code[20];
+        IsCreditMemo: Boolean;
+    begin
+        if not SpfyRefundMgt.FindPostedDocumentForReturn(Rec."Store Code", SourceDocType::Return, Rec."Shopify ID", PostedDocNo, IsCreditMemo) then
+            exit(false);
+        if IsCreditMemo then begin
+            if not SalesCrMemoHeader.Get(PostedDocNo) then
+                exit(false);
+            Page.Run(Page::"Posted Sales Credit Memo", SalesCrMemoHeader);
+            exit(true);
+        end;
+        if not ReturnReceiptHeader.Get(PostedDocNo) then
+            exit(false);
+        Page.Run(Page::"Posted Return Receipt", ReturnReceiptHeader);
+        exit(true);
     end;
 }
 #endif

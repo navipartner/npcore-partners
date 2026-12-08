@@ -61,17 +61,25 @@ codeunit 6184585 "NPR Spfy Refund Import"
                 SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::Waiting, OutcomeMessage);
                 exit;
             end;
+            if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Return then
+                if _Builder.ReturnWaitsForInvoice(TempImportBuffer."Shopify Store Code", _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempReturnBuffer, TempLineBuffer, OutcomeMessage) then begin
+                    SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::Waiting, OutcomeMessage);
+                    exit;
+                end;
             _Builder.VerifyDocumentCoversRefund(SalesHeader, ShopifyStore, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), _Builder.RefundTotal(TempRefundTxnBuffer));
             _Builder.StampRefundDateOnPaymentLines(SalesHeader, TempRefundTxnBuffer);
             _Builder.SetQuantitiesToPost(SalesHeader);
-            // Settlement is ours, as in the builder.
+            // Settlement is ours, as in the builder. A draft the shared builder made keeps what its settlement row applies; one without a row (the old Ecommerce engine's) applies nothing.
+            AppliedAmount := 0;
+            if Settlement.FindForSalesHeader(SalesHeader) then
+                AppliedAmount := Settlement."Applied Amount";
             if SalesHeader."Payment Method Code" <> '' then begin
                 SalesHeader.Validate("Payment Method Code", '');
                 SalesHeader.Modify(true);
             end;
             TempImportBuffer."Sales Header Doc. No." := SalesHeader."No.";
             DeriveFromDetail(TempImportBuffer, TempReturnBuffer, TempLineBuffer);
-            _Builder.WriteSettlement(ShopifyStore.Code, SalesHeader, TempReturnBuffer, TempRefundTxnBuffer, 0);
+            _Builder.WriteSettlement(ShopifyStore.Code, SalesHeader, TempReturnBuffer, TempRefundTxnBuffer, AppliedAmount);
             SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Draft Adopted", '');
             exit;
         end;

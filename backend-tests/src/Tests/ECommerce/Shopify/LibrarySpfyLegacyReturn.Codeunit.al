@@ -480,6 +480,60 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         PaymentLine.DeleteAll();
     end;
 
+    /// <summary>
+    /// A posted invoice of the Shopify order with one item line of the quantity for the order line item, as the order import posts once Shopify fulfils the line. Its amounts stay zero, so no price or discount is read from it.
+    /// </summary>
+    procedure InsertInvoicedOrderLine(StoreCode: Code[20]; OrderId: Text[30]; LineItemId: Text[30]; Qty: Decimal)
+    var
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        SalesInvoiceLine: Record "Sales Invoice Line";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+    begin
+        SalesInvoiceHeader.Init();
+        SalesInvoiceHeader."No." := UniqueDocumentNo('TI');
+        SalesInvoiceHeader.Insert();
+        SpfyAssignedIDMgt.AssignShopifyID(SalesInvoiceHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", OrderId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesInvoiceHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
+        SalesInvoiceLine.Init();
+        SalesInvoiceLine."Document No." := SalesInvoiceHeader."No.";
+        SalesInvoiceLine."Line No." := 10000;
+        SalesInvoiceLine.Type := SalesInvoiceLine.Type::Item;
+        SalesInvoiceLine.Description := 'Invoiced order line';
+        SalesInvoiceLine.Quantity := Qty;
+        SalesInvoiceLine.Insert();
+        SpfyAssignedIDMgt.AssignShopifyID(SalesInvoiceLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", LineItemId, false);
+    end;
+
+    /// <summary>
+    /// A posted shipment of the Shopify order with one line for the order line item, shipped and invoiced in the quantity, as an invoice made from posted shipments leaves it: that invoice itself carries no Shopify stamps.
+    /// </summary>
+    procedure InsertShipmentInvoicedOrderLine(StoreCode: Code[20]; OrderId: Text[30]; LineItemId: Text[30]; Qty: Decimal)
+    var
+        SalesShipmentHeader: Record "Sales Shipment Header";
+        SalesShipmentLine: Record "Sales Shipment Line";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+    begin
+        SalesShipmentHeader.Init();
+        SalesShipmentHeader."No." := UniqueDocumentNo('TS');
+        SalesShipmentHeader.Insert();
+        SpfyAssignedIDMgt.AssignShopifyID(SalesShipmentHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", OrderId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesShipmentHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
+        SalesShipmentLine.Init();
+        SalesShipmentLine."Document No." := SalesShipmentHeader."No.";
+        SalesShipmentLine."Line No." := 10000;
+        SalesShipmentLine.Type := SalesShipmentLine.Type::Item;
+        SalesShipmentLine.Description := 'Shipped order line';
+        SalesShipmentLine.Quantity := Qty;
+        SalesShipmentLine."Quantity Invoiced" := Qty;
+        SalesShipmentLine.Insert();
+        SpfyAssignedIDMgt.AssignShopifyID(SalesShipmentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", LineItemId, false);
+    end;
+
+    local procedure UniqueDocumentNo(Prefix: Text): Code[20]
+    begin
+        exit(CopyStr(Prefix + DelChr(Format(CreateGuid()), '=', '{}-'), 1, 20));
+    end;
+
     procedure InsertPostedInvoiceWithVoucherPayment(InvoiceNo: Code[20]; StoreCode: Code[20]; OrderId: Text[30]; VoucherNo: Code[20])
     begin
         InsertPostedInvoiceWithVoucherPayment(InvoiceNo, StoreCode, OrderId, VoucherNo, 100);

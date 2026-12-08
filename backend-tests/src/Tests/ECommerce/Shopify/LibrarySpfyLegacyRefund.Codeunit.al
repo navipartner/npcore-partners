@@ -197,6 +197,20 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
     procedure PayInvoice(StoreCode: Code[20]; InvoiceNo: Code[20])
     var
         CustLedgerEntry: Record "Cust. Ledger Entry";
+    begin
+        CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::Invoice);
+        CustLedgerEntry.SetRange("Document No.", InvoiceNo);
+        CustLedgerEntry.FindFirst();
+        CustLedgerEntry.CalcFields("Remaining Amount");
+        PayInvoicePart(StoreCode, InvoiceNo, CustLedgerEntry."Remaining Amount");
+    end;
+
+    /// <summary>
+    /// Pays Amount of a posted invoice, leaving the rest of it open.
+    /// </summary>
+    procedure PayInvoicePart(StoreCode: Code[20]; InvoiceNo: Code[20]; Amount: Decimal)
+    var
+        CustLedgerEntry: Record "Cust. Ledger Entry";
         GenJnlLine: Record "Gen. Journal Line";
         GLSetup: Record "General Ledger Setup";
         ShopifyStore: Record "NPR Spfy Store";
@@ -206,7 +220,6 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
         CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::Invoice);
         CustLedgerEntry.SetRange("Document No.", InvoiceNo);
         CustLedgerEntry.FindFirst();
-        CustLedgerEntry.CalcFields("Remaining Amount");
         GenJnlLine.Init();
         // A payment carries no VAT.
         GenJnlLine."Copy VAT Setup to Jnl. Lines" := false;
@@ -223,7 +236,7 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
         GenJnlLine.Validate("Bal. Account No.", ShopifyStore."Return Refund G/L Account No.");
         GenJnlLine."Currency Code" := CustLedgerEntry."Currency Code";
         GenJnlLine."Currency Factor" := 1;
-        GenJnlLine.Validate(Amount, -CustLedgerEntry."Remaining Amount");
+        GenJnlLine.Validate(Amount, -Amount);
         GenJnlLine."Applies-to Doc. Type" := GenJnlLine."Applies-to Doc. Type"::Invoice;
         GenJnlLine."Applies-to Doc. No." := InvoiceNo;
         GenJnlLine."Source Code" := CustLedgerEntry."Source Code";
