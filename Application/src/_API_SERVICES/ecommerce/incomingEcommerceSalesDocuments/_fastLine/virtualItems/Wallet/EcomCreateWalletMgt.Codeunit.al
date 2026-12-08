@@ -478,6 +478,9 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         EcomSalesHeader2: Record "NPR Ecom Sales Header";
         EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
     begin
+        // Lock the header before the line, in the same order as the ticket and capture jobs, to avoid deadlocks.
+        EcomSalesHeader2.ReadIsolation := EcomSalesHeader2.ReadIsolation::UpdLock;
+        EcomSalesHeader2.Get(EcomSalesHeader."Entry No.");
         ParentLine.ReadIsolation := ParentLine.ReadIsolation::UpdLock;
         ParentLine.Get(ParentLine.RecordId());
         if ParentLine."Attr. Wallet Processing Status" = ParentLine."Attr. Wallet Processing Status"::Processed then
@@ -488,8 +491,6 @@ codeunit 6151072 "NPR EcomCreateWalletMgt"
         ParentLine."Attr. Wallet Processing Status" := ParentLine."Attr. Wallet Processing Status"::Error;
         ParentLine.Modify(true);
 
-        EcomSalesHeader2.ReadIsolation := EcomSalesHeader2.ReadIsolation::UpdLock;
-        EcomSalesHeader2.Get(EcomSalesHeader."Entry No.");
         EcomSalesHeader2."Attr. Wallet Processing Status" := EcomSalesHeader2."Attr. Wallet Processing Status"::Error;
         EcomSalesHeader2."Virtual Items Process Status" := EcomVirtualItemMgt.CalculateVirtualItemsDocStatus(EcomSalesHeader2);
         EcomSalesHeader2.Modify(true);

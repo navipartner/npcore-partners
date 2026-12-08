@@ -26,6 +26,9 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
                         Error(UnsupportedSubtypeLbl, EcomSalesLine.Subtype, EcomSalesLine.RecordId);
             end;
 
+        // The process codeunits leave UpdLock on this record. Reset it so the wallet step locks the header before the line, as the jobs do.
+        EcomSalesLine.ReadIsolation := IsolationLevel::Default;
+
         if EcomSalesLine."Is Attraction Wallet" then begin
             EcomSalesLine.Get(EcomSalesLine.RecordId());
             CreateWallets(EcomSalesLine, true, false);
@@ -47,6 +50,7 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     internal procedure CreateVouchers(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
     var
         EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesLine2: Record "NPR Ecom Sales Line";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
     begin
         if not EcomSalesHeader."Vouchers Exist" then
@@ -70,7 +74,8 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
             repeat
                 if EcomJobManagement.ApplicationChanged() then
                     exit;
-                CreateVoucher(EcomSalesLine, ShowError, UpdateRetryCount);
+                EcomSalesLine2 := EcomSalesLine;
+                CreateVoucher(EcomSalesLine2, ShowError, UpdateRetryCount);
             until EcomSalesLine.Next() = 0;
 
         EcomSalesHeader.Get(EcomSalesHeader.RecordId);
@@ -97,6 +102,7 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     var
         EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
         EcomSentry: Codeunit "NPR Ecom Sentry";
+        ProcessorErrorLbl: Label '%1', Locked = true;
     begin
         Clear(EcomCreateVchrProcess);
         EcomCreateVchrProcess.SetShowError(ShowError);
@@ -104,11 +110,14 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
         Success := EcomCreateVchrProcess.Run(EcomSalesLine);
         if not Success and not ShowError then
             EcomSentry.LogRunFailure(EcomSentry.VoucherProcessStage(), EcomSalesLine);
+        if not Success and ShowError then
+            Error(ProcessorErrorLbl, GetLastErrorText());
     end;
 
     internal procedure CreateMemberships(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
     var
         EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesLine2: Record "NPR Ecom Sales Line";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
     begin
         if not EcomSalesHeader."Memberships Exist" then
@@ -131,7 +140,8 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
             repeat
                 if EcomJobManagement.ApplicationChanged() then
                     exit;
-                HandleMembership(EcomSalesLine, ShowError, UpdateRetryCount);
+                EcomSalesLine2 := EcomSalesLine;
+                HandleMembership(EcomSalesLine2, ShowError, UpdateRetryCount);
             until EcomSalesLine.Next() = 0;
 
         EcomSalesHeader.Get(EcomSalesHeader.RecordId);
@@ -141,6 +151,7 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
     var
         EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
         EcomSentry: Codeunit "NPR Ecom Sentry";
+        ProcessorErrorLbl: Label '%1', Locked = true;
     begin
         Clear(EcomCreateMMShipProcess);
         EcomCreateMMShipProcess.SetShowError(ShowError);
@@ -148,11 +159,14 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
         Success := EcomCreateMMShipProcess.Run(EcomSalesLine);
         if not Success and not ShowError then
             EcomSentry.LogRunFailure(EcomSentry.MembershipProcessStage(), EcomSalesLine);
+        if not Success and ShowError then
+            Error(ProcessorErrorLbl, GetLastErrorText());
     end;
 
     internal procedure CreateCoupons(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ShowError: Boolean; UpdateRetryCount: Boolean)
     var
         EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesLine2: Record "NPR Ecom Sales Line";
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
     begin
         if not EcomSalesHeader."Coupons Exist" then
@@ -171,7 +185,8 @@ codeunit 6248551 "NPR Ecom Virtual Item Mgt"
             repeat
                 if EcomJobManagement.ApplicationChanged() then
                     exit;
-                CreateCoupons(EcomSalesLine, ShowError, UpdateRetryCount);
+                EcomSalesLine2 := EcomSalesLine;
+                CreateCoupons(EcomSalesLine2, ShowError, UpdateRetryCount);
             until EcomSalesLine.Next() = 0;
 
         EcomSalesHeader.Get(EcomSalesHeader.RecordId());

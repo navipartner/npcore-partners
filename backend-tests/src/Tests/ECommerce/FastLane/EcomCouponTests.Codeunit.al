@@ -323,6 +323,38 @@ codeunit 85243 "NPR Ecom Coupon Tests"
         _Assert.AreEqual('', EcomSalesLine."Virtual Item Process ErrMsg", 'Error text of a line saved Processed after a failed attempt');
         _Assert.AreEqual(EcomSalesHeader."Coupon Processing Status"::Processed, EcomSalesHeader."Coupon Processing Status", 'Document coupon status after a failed attempt on a line saved Processed');
     end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GivenLineWithoutDocument_WhenFailedAttemptIsHandledAtTheRetryLimit_ThenLineIsError()
+    var
+        CouponType: Record "NPR NpDc Coupon Type";
+        MissingHeader: Record "NPR Ecom Sales Header";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        CouponProcess: Codeunit "NPR EcomCreateCouponProcess";
+        IssueErrorTok: Label 'Coupon issue failed on a line without a document', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt on a line whose document does not exist runs without error and sets the line to Error.
+        // [GIVEN] max retry count 1 and a captured coupon line that points to a document entry number with no document
+        SetMaxVirtualItemRetryCount(1);
+        MissingHeader.Init();
+        MissingHeader."Entry No." := -1;
+        MissingHeader."Document Type" := MissingHeader."Document Type"::Order;
+        MissingHeader."External No." := 'NO-HEADER';
+        _Assert.IsFalse(EcomSalesHeader.Get(MissingHeader."Entry No."), 'Precondition: no document exists for the line');
+        CreateCapturedCouponLine(EcomSalesLine, MissingHeader, _LibEcom.CreateEcomCouponItem(CouponType), 1, 100);
+        Commit();
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        CouponProcess.HandleResponse(false, EcomSalesLine, true, IssueErrorTok);
+
+        // [THEN] the line is Error with retry count 1 and the issue error text
+        EcomSalesLine.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'Line status without a document');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count without a document');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text without a document');
+    end;
     #endregion
 
     #region Coupon issuance — EcomCreateCouponImpl.Process() creates EcomSalesCouponLink records
@@ -1186,6 +1218,49 @@ codeunit 85243 "NPR Ecom Coupon Tests"
         _Assert.AreEqual(1, GaveUpWarningsAfterSecondRun, 'S6.a: gave up warnings after the run of the second line');
         _Assert.AreEqual(1, WarningTagAsInteger(GaveUpText, 'e-com.retry_limit'), StrSubstNo(_WarningTagTok, 'S6.a', 'e-com.retry_limit', GaveUpText));
         _Assert.AreEqual(1, WarningTagAsInteger(GaveUpText, 'e-com.attempts'), StrSubstNo(_WarningTagTok, 'S6.a', 'e-com.attempts', GaveUpText));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GivenTwoCapturedLines_WhenCouponJobRunsTheDocument_ThenEachLineIsProcessedOnce()
+    var
+        CouponType: Record "NPR NpDc Coupon Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        FirstLine: Record "NPR Ecom Sales Line";
+        SecondLine: Record "NPR Ecom Sales Line";
+        EcomAppSetWatch: Codeunit "NPR Ecom App Set Watch";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        ItemNo: Code[20];
+    begin
+        // [SCENARIO] The coupon job loop processes each captured coupon line of a document once and completes the document.
+        // [GIVEN] a captured document with two captured coupon lines of quantity 1 on an item with a coupon type
+        EcomAppSetWatch.ResetForTest();
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        EcomSalesHeader."Coupons Exist" := true;
+        EcomSalesHeader."Capture Processing Status" := EcomSalesHeader."Capture Processing Status"::Processed;
+        EcomSalesHeader.Modify();
+        ItemNo := _LibEcom.CreateEcomCouponItem(CouponType);
+        CreateCapturedCouponLine(FirstLine, EcomSalesHeader, ItemNo, 1, 100);
+        CreateCapturedCouponLine(SecondLine, EcomSalesHeader, ItemNo, 1, 100);
+        Commit();
+
+        // [WHEN] the coupon job runs the document
+        SentryCapture.Start();
+        EcomVirtualItemMgt.CreateCoupons(EcomSalesHeader, false, true);
+        SentryCapture.Stop();
+
+        // [THEN] each line is Processed with retry count 1 and one coupon link, and the document coupon status is Processed
+        FirstLine.Find();
+        SecondLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(FirstLine."Virtual Item Process Status"::Processed, FirstLine."Virtual Item Process Status", 'Status of the first line');
+        _Assert.AreEqual(1, FirstLine."Virtual Item Proc Retry Count", 'Retry count of the first line');
+        _Assert.AreEqual(1, CountCouponLinks(EcomSalesHeader, FirstLine), 'Coupon links of the first line');
+        _Assert.AreEqual(SecondLine."Virtual Item Process Status"::Processed, SecondLine."Virtual Item Process Status", 'Status of the second line');
+        _Assert.AreEqual(1, SecondLine."Virtual Item Proc Retry Count", 'Retry count of the second line');
+        _Assert.AreEqual(1, CountCouponLinks(EcomSalesHeader, SecondLine), 'Coupon links of the second line');
+        _Assert.AreEqual(EcomSalesHeader."Coupon Processing Status"::Processed, EcomSalesHeader."Coupon Processing Status", 'Document coupon status');
     end;
 
     [Test]

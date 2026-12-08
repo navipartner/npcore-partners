@@ -12,6 +12,8 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
         OwnsTransaction: Boolean;
         ErrorCode: Text;
         ErrorCallStack: Text;
+        IssueErrorText: Text;
+        ProcessorErrorLbl: Label '%1', Locked = true;
     begin
 
         ClearLastError();
@@ -21,6 +23,7 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
         Clear(EcomCreateVchrTryProcess);
         _Success := EcomCreateVchrTryProcess.Run(Rec);
         if not _Success then begin
+            IssueErrorText := GetLastErrorText();
             ErrorCode := GetLastErrorCode();
             ErrorCallStack := GetLastErrorCallStack();
             EcomSentry.ReportStageBug(EcomSentry.VoucherProcessStage(), EcomSalesHeader);
@@ -33,12 +36,13 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
         EcomSentry.EndStage(OwnsTransaction, SentrySpan);
 
         if (not _Success) and _ShowError then
-            Error(GetLastErrorText);
+            Error(ProcessorErrorLbl, IssueErrorText);
     end;
 
 
     internal procedure HandleResponse(Success: Boolean; var EcomSalesLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean)
     var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
         UpdateErrStatus: Boolean;
     begin
@@ -47,8 +51,13 @@ codeunit 6248514 "NPR EcomCreateVchrProcess"
         _MaxRetryCount := IncEcomSalesDocSetup."Max Virtual Item Retry Count";
         _PrevDocStatusWasError := true;
 
+        // Lock the header before the line, in the same order as the ticket and capture jobs, to avoid deadlocks.
+        EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
+        if EcomSalesHeader.Get(EcomSalesLine."Document Entry No.") then;
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId);
+        if (not Success) and (EcomSalesLine."Virtual Item Process Status" = EcomSalesLine."Virtual Item Process Status"::Processed) then
+            exit;
 
         if UpdateRetryCount then
             EcomSalesLine."Virtual Item Proc Retry Count" += 1;

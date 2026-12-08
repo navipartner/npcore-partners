@@ -90,6 +90,7 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
 
     internal procedure HandleResponse(Success: Boolean; var EcomSalesLine: Record "NPR Ecom Sales Line"; UpdateRetryCount: Boolean; IssueErrorText: Text)
     var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
         UpdateErrStatus: Boolean;
     begin
@@ -97,6 +98,9 @@ codeunit 6151122 "NPR EcomCreateCouponProcess"
             IncEcomSalesDocSetup.Init();
         _MaxRetryCount := IncEcomSalesDocSetup."Max Virtual Item Retry Count";
         _PrevDocStatusWasError := true;
+        // Lock the header before the line, in the same order as the ticket and capture jobs, to avoid deadlocks.
+        EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
+        if EcomSalesHeader.Get(EcomSalesLine."Document Entry No.") then;
         EcomSalesLine.ReadIsolation := EcomSalesLine.ReadIsolation::UpdLock;
         EcomSalesLine.Get(EcomSalesLine.RecordId());
         if (not Success) and (EcomSalesLine."Virtual Item Process Status" = EcomSalesLine."Virtual Item Process Status"::Processed) then

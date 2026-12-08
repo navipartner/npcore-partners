@@ -897,6 +897,222 @@ codeunit 85166 "NPR EcomMembershipCreationTest"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_HandleResponse_FailureAtMaxRetry_LineAndHeaderError()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
+        IssueErrorTok: Label 'Membership issue failed at the retry limit', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt that reaches the retry limit sets the line and the document membership status to Error.
+        // [GIVEN] max retry count 1 and a captured create-membership line with retry count 0
+        Initialize();
+        SetMaxVirtualItemRetryCount(1);
+        _LibEcommerce.CreateEcomSalesHeader(EcomSalesHeader);
+        CreateCapturedCreateMembershipLine(EcomSalesLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateMMShipProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line is Error with retry count 1 and the issue error text, and the document membership status is Error
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'Line status at the retry limit');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count at the retry limit');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text at the retry limit');
+        _Assert.AreEqual(EcomSalesHeader."Membership Processing Status"::Error, EcomSalesHeader."Membership Processing Status", 'Document membership status at the retry limit');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_HandleResponse_FailureBelowMaxRetry_LineKeepsStatusAndHeaderUnchanged()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
+        HeaderStatusBefore: Enum "NPR EcomMembershipStatus";
+        IssueErrorTok: Label 'Membership issue failed below the retry limit', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt below the retry limit stores the error text and leaves the line and document status as they are.
+        // [GIVEN] max retry count 3 and a captured create-membership line with retry count 0
+        Initialize();
+        SetMaxVirtualItemRetryCount(3);
+        _LibEcommerce.CreateEcomSalesHeader(EcomSalesHeader);
+        CreateCapturedCreateMembershipLine(EcomSalesLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        HeaderStatusBefore := EcomSalesHeader."Membership Processing Status";
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateMMShipProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line keeps a blank status with retry count 1 and the issue error text, and the document membership status is unchanged
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::" ", EcomSalesLine."Virtual Item Process Status", 'Line status below the retry limit');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count below the retry limit');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text below the retry limit');
+        _Assert.AreEqual(HeaderStatusBefore, EcomSalesHeader."Membership Processing Status", 'Document membership status below the retry limit');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_CreateMemberships_TwoLines_EachLineProcessedOnce()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        FirstLine: Record "NPR Ecom Sales Line";
+        SecondLine: Record "NPR Ecom Sales Line";
+        EcomSalesMembershipLink: Record "NPR Ecom Sales Membership Link";
+        EcomAppSetWatch: Codeunit "NPR Ecom App Set Watch";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+    begin
+        // [SCENARIO] The membership job loop processes each captured membership line of a document once and completes the document.
+        // [GIVEN] a captured document with two captured create-membership lines of quantity 1
+        Initialize();
+        EcomAppSetWatch.ResetForTest();
+        _LibEcommerce.CreateEcomSalesHeader(EcomSalesHeader);
+        EcomSalesHeader."Memberships Exist" := true;
+        EcomSalesHeader."Capture Processing Status" := EcomSalesHeader."Capture Processing Status"::Processed;
+        EcomSalesHeader.Modify();
+        CreateCapturedCreateMembershipLine(FirstLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        CreateCapturedCreateMembershipLine(SecondLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        Commit();
+
+        // [WHEN] the membership job runs the document
+        SentryCapture.Start();
+        EcomVirtualItemMgt.CreateMemberships(EcomSalesHeader, false, true);
+        SentryCapture.Stop();
+
+        // [THEN] each line is Processed with retry count 1 and one membership link, and the document membership status is Processed
+        FirstLine.Find();
+        SecondLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(FirstLine."Virtual Item Process Status"::Processed, FirstLine."Virtual Item Process Status", 'Status of the first line');
+        _Assert.AreEqual(1, FirstLine."Virtual Item Proc Retry Count", 'Retry count of the first line');
+        EcomSalesMembershipLink.SetRange("Source Line System Id", FirstLine.SystemId);
+        _Assert.AreEqual(1, EcomSalesMembershipLink.Count(), 'Membership links of the first line');
+        _Assert.AreEqual(SecondLine."Virtual Item Process Status"::Processed, SecondLine."Virtual Item Process Status", 'Status of the second line');
+        _Assert.AreEqual(1, SecondLine."Virtual Item Proc Retry Count", 'Retry count of the second line');
+        EcomSalesMembershipLink.SetRange("Source Line System Id", SecondLine.SystemId);
+        _Assert.AreEqual(1, EcomSalesMembershipLink.Count(), 'Membership links of the second line');
+        _Assert.AreEqual(EcomSalesHeader."Membership Processing Status"::Processed, EcomSalesHeader."Membership Processing Status", 'Document membership status');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_HandleResponse_HeaderMissing_LineError()
+    var
+        MissingHeader: Record "NPR Ecom Sales Header";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
+        IssueErrorTok: Label 'Membership issue failed on a line without a document', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt on a line whose document does not exist runs without error and sets the line to Error.
+        // [GIVEN] max retry count 1 and a captured create-membership line that points to a document entry number with no document
+        Initialize();
+        SetMaxVirtualItemRetryCount(1);
+        MissingHeader.Init();
+        MissingHeader."Entry No." := -1;
+        MissingHeader."Document Type" := MissingHeader."Document Type"::Order;
+        MissingHeader."External No." := 'NO-HEADER';
+        _Assert.IsFalse(EcomSalesHeader.Get(MissingHeader."Entry No."), 'Precondition: no document exists for the line');
+        CreateCapturedCreateMembershipLine(EcomSalesLine, MissingHeader, 'T-ECOM-ITEM', 1, 100);
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateMMShipProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line is Error with retry count 1 and the issue error text
+        EcomSalesLine.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'Line status without a document');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count without a document');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text without a document');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_HandleResponse_FailureOnLineSavedProcessed_LineAndHeaderStayProcessed()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        StaleLine: Record "NPR Ecom Sales Line";
+        EcomCreateMMShipProcess: Codeunit "NPR EcomCreateMMShipProcess";
+        IssueErrorTok: Label 'Membership issue failed on a line another session saved Processed', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt handled with a stale copy of a line that another session already saved Processed leaves the line and the document as they are.
+        // [GIVEN] max retry count 1, a stale copy of a captured create-membership line taken while its status is blank
+        Initialize();
+        SetMaxVirtualItemRetryCount(1);
+        _LibEcommerce.CreateEcomSalesHeader(EcomSalesHeader);
+        CreateCapturedCreateMembershipLine(EcomSalesLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        StaleLine := EcomSalesLine;
+        // [GIVEN] the line then saved Processed with retry count 1 and no error text, on a document with membership status Processed
+        EcomSalesLine."Virtual Item Process Status" := EcomSalesLine."Virtual Item Process Status"::Processed;
+        EcomSalesLine."Virtual Item Proc Retry Count" := 1;
+        EcomSalesLine."Virtual Item Process ErrMsg" := '';
+        EcomSalesLine.Modify();
+        EcomSalesHeader.Find();
+        EcomSalesHeader."Membership Processing Status" := EcomSalesHeader."Membership Processing Status"::Processed;
+        EcomSalesHeader.Modify();
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled for the stale copy with the retry count counted
+        EcomCreateMMShipProcess.HandleResponse(false, StaleLine, true);
+
+        // [THEN] the line stays Processed with retry count 1 and no error text, and the document membership status stays Processed
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Processed, EcomSalesLine."Virtual Item Process Status", 'Line saved Processed should stay Processed after a failed attempt');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Retry count of a line saved Processed should stay 1 after a failed attempt');
+        _Assert.AreEqual('', EcomSalesLine."Virtual Item Process ErrMsg", 'Error text of a line saved Processed should stay empty after a failed attempt');
+        _Assert.AreEqual(EcomSalesHeader."Membership Processing Status"::Processed, EcomSalesHeader."Membership Processing Status", 'Document membership status should stay Processed after a failed attempt on a line saved Processed');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmYesHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Test_ProcessVirtualItemLine_NotCaptured_UserSeesIssueError()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        ShownErrorText: Text;
+    begin
+        // [SCENARIO] When a user runs "Process Virtual Item" for a membership line that is not captured, the user sees the issue error, and the line stores it with no retry count.
+        // [GIVEN] max retry count 3 and a create-membership line with quantity 1 that is not captured
+        Initialize();
+        SetMaxVirtualItemRetryCount(3);
+        _LibEcommerce.CreateEcomSalesHeader(EcomSalesHeader);
+        CreateCapturedCreateMembershipLine(EcomSalesLine, EcomSalesHeader, 'T-ECOM-ITEM', 1, 100);
+        EcomSalesLine.Captured := false;
+        EcomSalesLine.Modify();
+        Commit();
+
+        // [WHEN] a user runs "Process Virtual Item" for the line
+        SentryCapture.Start();
+        asserterror EcomVirtualItemMgt.ProcessVirtualItemLineWithConfirmation(EcomSalesLine);
+        ShownErrorText := GetLastErrorText();
+        SentryCapture.Stop();
+
+        // [THEN] the line stores the issue error, and the user sees that error, which names the captured field
+        EcomSalesLine.Find();
+        _Assert.AreNotEqual('', EcomSalesLine."Virtual Item Process ErrMsg", 'The line should store the issue error text');
+        _Assert.IsTrue(ShownErrorText.Contains(EcomSalesLine."Virtual Item Process ErrMsg"), 'The error shown to the user should contain the issue error stored on the line');
+        _Assert.IsTrue(ShownErrorText.Contains(EcomSalesLine.FieldCaption(Captured)), 'The error shown to the user should name the captured field');
+        // [THEN] the line keeps a blank status with retry count 0
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::" ", EcomSalesLine."Virtual Item Process Status", 'Line status should stay blank after a failed user run');
+        _Assert.AreEqual(0, EcomSalesLine."Virtual Item Proc Retry Count", 'Retry count should stay 0 after a failed user run');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure Test_AccountingCorrectness_PriceExclVAT()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
@@ -2426,6 +2642,15 @@ codeunit 85166 "NPR EcomMembershipCreationTest"
         if ExistingLine.FindLast() then
             exit(ExistingLine."Line No." + 10000);
         exit(10000);
+    end;
+
+    local procedure SetMaxVirtualItemRetryCount(MaxRetryCount: Integer)
+    var
+        IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
+    begin
+        _LibEcommerce.GetIncEcomSalesDocSetup(IncEcomSalesDocSetup);
+        IncEcomSalesDocSetup."Max Virtual Item Retry Count" := MaxRetryCount;
+        IncEcomSalesDocSetup.Modify();
     end;
 
     [Test]

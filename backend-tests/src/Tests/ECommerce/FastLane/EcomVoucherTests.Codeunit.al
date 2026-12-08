@@ -8,6 +8,7 @@ codeunit 85246 "NPR Ecom Voucher Tests"
         _LibEcom: Codeunit "NPR Library Ecommerce";
         _LibPOSMasterData: Codeunit "NPR Library - POS Master Data";
         _LibDocApi: Codeunit "NPR Library Ecom Doc Api";
+        _ProcessVirtualItemQst: Label 'Are you sure you want to process the virtual item?', Locked = true;
 
     #region Happy paths
     [Test]
@@ -314,6 +315,266 @@ codeunit 85246 "NPR Ecom Voucher Tests"
 
         EcomSalesVoucherLink.SetRange("Source Line System Id", EcomSalesLine.SystemId);
         _Assert.AreEqual(3, EcomSalesVoucherLink.Count(), 'Race recovery: link count must remain at 3 — no duplicates issued.');
+    end;
+    #endregion
+
+    #region HandleResponse and CreateVouchers status writes
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherHandleResponse_FailureAtMaxRetry_LineAndHeaderError()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
+        IssueErrorTok: Label 'Voucher issue failed at the retry limit', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt that reaches the retry limit sets the line and the document voucher status to Error.
+        // [GIVEN] max retry count 1 and a captured voucher line with retry count 0
+        SetMaxVirtualItemRetryCount(1);
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateVchrProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line is Error with retry count 1 and the issue error text, and the document voucher status is Error
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'Line status at the retry limit');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count at the retry limit');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text at the retry limit');
+        _Assert.AreEqual(EcomSalesHeader."Voucher Processing Status"::Error, EcomSalesHeader."Voucher Processing Status", 'Document voucher status at the retry limit');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherHandleResponse_FailureBelowMaxRetry_LineKeepsStatusAndHeaderUnchanged()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
+        HeaderStatusBefore: Enum "NPR EcomVoucherStatus";
+        IssueErrorTok: Label 'Voucher issue failed below the retry limit', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt below the retry limit stores the error text and leaves the line and document status as they are.
+        // [GIVEN] max retry count 3 and a captured voucher line with retry count 0
+        SetMaxVirtualItemRetryCount(3);
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        HeaderStatusBefore := EcomSalesHeader."Voucher Processing Status";
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateVchrProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line keeps a blank status with retry count 1 and the issue error text, and the document voucher status is unchanged
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::" ", EcomSalesLine."Virtual Item Process Status", 'Line status below the retry limit');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count below the retry limit');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text below the retry limit');
+        _Assert.AreEqual(HeaderStatusBefore, EcomSalesHeader."Voucher Processing Status", 'Document voucher status below the retry limit');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherHandleResponse_FailureOnLineSavedProcessed_LineAndHeaderStayProcessed()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        StaleLine: Record "NPR Ecom Sales Line";
+        EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
+        IssueErrorTok: Label 'Voucher issue failed on a line another session saved Processed', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt handled with a stale copy of a line that another session already saved Processed leaves the line and the document as they are.
+        // [GIVEN] max retry count 1, a stale copy of a captured voucher line taken while its status is blank
+        SetMaxVirtualItemRetryCount(1);
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        StaleLine := EcomSalesLine;
+        // [GIVEN] the line then saved Processed with retry count 1 and no error text, on a document with voucher status Processed
+        EcomSalesLine."Virtual Item Process Status" := EcomSalesLine."Virtual Item Process Status"::Processed;
+        EcomSalesLine."Virtual Item Proc Retry Count" := 1;
+        EcomSalesLine."Virtual Item Process ErrMsg" := '';
+        EcomSalesLine.Modify();
+        EcomSalesHeader.Find();
+        EcomSalesHeader."Voucher Processing Status" := EcomSalesHeader."Voucher Processing Status"::Processed;
+        EcomSalesHeader.Modify();
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled for the stale copy with the retry count counted
+        EcomCreateVchrProcess.HandleResponse(false, StaleLine, true);
+
+        // [THEN] the line stays Processed with retry count 1 and no error text, and the document voucher status stays Processed
+        EcomSalesLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Processed, EcomSalesLine."Virtual Item Process Status", 'Line saved Processed should stay Processed after a failed attempt');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Retry count of a line saved Processed should stay 1 after a failed attempt');
+        _Assert.AreEqual('', EcomSalesLine."Virtual Item Process ErrMsg", 'Error text of a line saved Processed should stay empty after a failed attempt');
+        _Assert.AreEqual(EcomSalesHeader."Voucher Processing Status"::Processed, EcomSalesHeader."Voucher Processing Status", 'Document voucher status should stay Processed after a failed attempt on a line saved Processed');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherCreateVouchers_TwoLines_EachLineProcessedOnce()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        FirstLine: Record "NPR Ecom Sales Line";
+        SecondLine: Record "NPR Ecom Sales Line";
+        EcomSalesVoucherLink: Record "NPR Ecom Sales Voucher Link";
+        EcomAppSetWatch: Codeunit "NPR Ecom App Set Watch";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+    begin
+        // [SCENARIO] The voucher job loop processes each captured voucher line of a document once and completes the document.
+        // [GIVEN] a captured document with two captured voucher lines of quantity 1
+        EcomAppSetWatch.ResetForTest();
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        EcomSalesHeader."Vouchers Exist" := true;
+        EcomSalesHeader."Capture Processing Status" := EcomSalesHeader."Capture Processing Status"::Processed;
+        EcomSalesHeader.Modify();
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(FirstLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        CreateCapturedVoucherLine(SecondLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        Commit();
+
+        // [WHEN] the voucher job runs the document
+        SentryCapture.Start();
+        EcomVirtualItemMgt.CreateVouchers(EcomSalesHeader, false, true);
+        SentryCapture.Stop();
+
+        // [THEN] each line is Processed with retry count 1 and one voucher link, and the document voucher status is Processed
+        FirstLine.Find();
+        SecondLine.Find();
+        EcomSalesHeader.Find();
+        _Assert.AreEqual(FirstLine."Virtual Item Process Status"::Processed, FirstLine."Virtual Item Process Status", 'Status of the first line');
+        _Assert.AreEqual(1, FirstLine."Virtual Item Proc Retry Count", 'Retry count of the first line');
+        EcomSalesVoucherLink.SetRange("Source Line System Id", FirstLine.SystemId);
+        _Assert.AreEqual(1, EcomSalesVoucherLink.Count(), 'Voucher links of the first line');
+        _Assert.AreEqual(SecondLine."Virtual Item Process Status"::Processed, SecondLine."Virtual Item Process Status", 'Status of the second line');
+        _Assert.AreEqual(1, SecondLine."Virtual Item Proc Retry Count", 'Retry count of the second line');
+        EcomSalesVoucherLink.SetRange("Source Line System Id", SecondLine.SystemId);
+        _Assert.AreEqual(1, EcomSalesVoucherLink.Count(), 'Voucher links of the second line');
+        _Assert.AreEqual(EcomSalesHeader."Voucher Processing Status"::Processed, EcomSalesHeader."Voucher Processing Status", 'Document voucher status');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherHandleResponse_HeaderMissing_LineError()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        MissingHeader: Record "NPR Ecom Sales Header";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomCreateVchrProcess: Codeunit "NPR EcomCreateVchrProcess";
+        IssueErrorTok: Label 'Voucher issue failed on a line without a document', Locked = true;
+    begin
+        // [SCENARIO] A failed attempt on a line whose document does not exist runs without error and sets the line to Error.
+        // [GIVEN] max retry count 1 and a captured voucher line that points to a document entry number with no document
+        SetMaxVirtualItemRetryCount(1);
+        MissingHeader.Init();
+        MissingHeader."Entry No." := -1;
+        MissingHeader."Document Type" := MissingHeader."Document Type"::Order;
+        MissingHeader."External No." := 'NO-HEADER';
+        _Assert.IsFalse(EcomSalesHeader.Get(MissingHeader."Entry No."), 'Precondition: no document exists for the line');
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, MissingHeader, VoucherType.Code, 1, 100);
+        Commit();
+        asserterror Error(IssueErrorTok);
+
+        // [WHEN] the failed attempt is handled with the retry count counted
+        EcomCreateVchrProcess.HandleResponse(false, EcomSalesLine, true);
+
+        // [THEN] the line is Error with retry count 1 and the issue error text
+        EcomSalesLine.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'Line status without a document');
+        _Assert.AreEqual(1, EcomSalesLine."Virtual Item Proc Retry Count", 'Line retry count without a document');
+        _Assert.AreEqual(IssueErrorTok, EcomSalesLine."Virtual Item Process ErrMsg", 'Line error text without a document');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmYesHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherProcessVirtualItemLine_Issued_CallerLineReadIsolationIsDefault()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesVoucherLink: Record "NPR Ecom Sales Voucher Link";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        Processed: Boolean;
+    begin
+        // [SCENARIO] Processing a voucher line with "Process Virtual Item" leaves the caller's line record on default read isolation
+        // [GIVEN] A captured voucher line with quantity 1 on a new document
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, EcomSalesHeader, VoucherType.Code, 1, 100);
+        _Assert.IsTrue(EcomSalesLine.ReadIsolation = IsolationLevel::Default, 'Precondition: default read isolation');
+        Commit();
+
+        // [WHEN] The line is processed through ProcessVirtualItemLineWithConfirmation
+        SentryCapture.Start();
+        Processed := EcomVirtualItemMgt.ProcessVirtualItemLineWithConfirmation(EcomSalesLine);
+        SentryCapture.Stop();
+
+        // [THEN] The caller's record is on default read isolation, the line is Processed and has one voucher link
+        _Assert.IsTrue(EcomSalesLine.ReadIsolation = IsolationLevel::Default, 'Read isolation of the caller line after processing');
+        _Assert.IsTrue(Processed, 'Processed');
+        EcomSalesLine.Find();
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Processed, EcomSalesLine."Virtual Item Process Status", 'Line status after processing');
+        EcomSalesVoucherLink.SetRange("Source Line System Id", EcomSalesLine.SystemId);
+        _Assert.AreEqual(1, EcomSalesVoucherLink.Count(), 'Voucher links of the line');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmYesHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure VoucherProcessVirtualItemLine_ZeroUnitPrice_UserSeesIssueError()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesVoucherLink: Record "NPR Ecom Sales Voucher Link";
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        ShownErrorText: Text;
+    begin
+        // [SCENARIO] When a user runs "Process Virtual Item" for a voucher line with unit price 0, the user sees the issue error, and the line stores it with no retry count.
+        // [GIVEN] max retry count 3 and a captured voucher line with quantity 1 and unit price 0
+        SetMaxVirtualItemRetryCount(3);
+        _LibEcom.CreateEcomSalesHeader(EcomSalesHeader);
+        _LibPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+        CreateCapturedVoucherLine(EcomSalesLine, EcomSalesHeader, VoucherType.Code, 1, 0);
+        Commit();
+
+        // [WHEN] a user runs "Process Virtual Item" for the line
+        SentryCapture.Start();
+        asserterror EcomVirtualItemMgt.ProcessVirtualItemLineWithConfirmation(EcomSalesLine);
+        ShownErrorText := GetLastErrorText();
+        SentryCapture.Stop();
+
+        // [THEN] the line stores the issue error, and the user sees that error, which names the unit price field
+        EcomSalesLine.Find();
+        _Assert.AreNotEqual('', EcomSalesLine."Virtual Item Process ErrMsg", 'The line should store the issue error text');
+        _Assert.IsTrue(ShownErrorText.Contains(EcomSalesLine."Virtual Item Process ErrMsg"), 'The error shown to the user should contain the issue error stored on the line');
+        _Assert.IsTrue(ShownErrorText.Contains(EcomSalesLine.FieldCaption("Unit Price")), 'The error shown to the user should name the unit price field');
+        // [THEN] the line keeps a blank status with retry count 0, and no voucher link exists
+        _Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::" ", EcomSalesLine."Virtual Item Process Status", 'Line status should stay blank after a failed user run');
+        _Assert.AreEqual(0, EcomSalesLine."Virtual Item Proc Retry Count", 'Retry count should stay 0 after a failed user run');
+        EcomSalesVoucherLink.SetRange("Source Line System Id", EcomSalesLine.SystemId);
+        _Assert.AreEqual(0, EcomSalesVoucherLink.Count(), 'No voucher link should exist for a line whose issue failed');
     end;
     #endregion
 
@@ -1126,6 +1387,15 @@ codeunit 85246 "NPR Ecom Voucher Tests"
         exit(10000);
     end;
 
+    local procedure SetMaxVirtualItemRetryCount(MaxRetryCount: Integer)
+    var
+        IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
+    begin
+        _LibEcom.GetIncEcomSalesDocSetup(IncEcomSalesDocSetup);
+        IncEcomSalesDocSetup."Max Virtual Item Retry Count" := MaxRetryCount;
+        IncEcomSalesDocSetup.Modify();
+    end;
+
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
     procedure FaceValueLCY_FCYDocument_FixedBothRate_HeaderRateMatchesTable_ConvertsViaTable()
@@ -1195,6 +1465,13 @@ codeunit 85246 "NPR Ecom Voucher Tests"
         EcomSalesLine.Init();
         EcomSalesLine."Unit Price" := UnitPrice;
         EcomSalesLine."VAT %" := VatPct;
+    end;
+
+    [ConfirmHandler]
+    procedure ConfirmYesHandler(Question: Text[1024]; var Reply: Boolean)
+    begin
+        _Assert.AreEqual(_ProcessVirtualItemQst, Question, 'Confirm question of "Process Virtual Item"');
+        Reply := true;
     end;
     #endregion
 }
