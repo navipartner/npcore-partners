@@ -115,7 +115,7 @@ codeunit 6151569 "NPR Spfy Event Log Details"
     var
         NoEcomDocLbl: Label 'Completed without an ecommerce document';
     begin
-        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
+        if SpfyEventLogEntry.IsRefundEngineEntry() then
             exit(ReturnPipelineSteps(SpfyEventLogEntry));
         if not EcomDocFound and (SpfyEventLogEntry."Processing Status" = SpfyEventLogEntry."Processing Status"::Processed) then begin
             AddStep(Steps, 'noEcomDoc', 'done', NoEcomDocLbl, '', '');
@@ -136,9 +136,9 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         ReturnOrderDoneLbl: Label 'Return Order created';
         ReturnOrderFailedLbl: Label 'Return Order was not created';
         ReturnOrderPendingLbl: Label 'Return Order not created';
-        WaitingLbl: Label 'Waiting before the return can be processed';
+        WaitingLbl: Label 'Waiting before it can be credited';
         NothingToCreditLbl: Label 'Nothing to credit';
-        AlreadyCreditedLbl: Label 'The return was already credited';
+        AlreadyCreditedLbl: Label 'Already credited';
         ReturnOrderCreated: Boolean;
     begin
         ReturnOrderCreated := SpfyEventLogEntry."Return Order No." <> '';

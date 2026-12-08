@@ -6,10 +6,19 @@ codeunit 6184585 "NPR Spfy Refund Import"
         _SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         _Builder: Codeunit "NPR Spfy Refund Doc. Builder";
         _SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        _LeftoverDraftMsg: Label '%1 %2 was made for it earlier and is left unposted. Delete it, so that it is not posted by hand.', Comment = '%1 = Sales Header document type (Return Order), %2 = document no.';
 
     internal procedure SetGraphQLClient(GraphQLClient: Interface "NPR Spfy IGraphQL Client")
     begin
         _SpfyRefundAPI.SetGraphQLClient(GraphQLClient);
+    end;
+
+    /// <summary>
+    /// See the builder's SetOrderImportFinished.
+    /// </summary>
+    internal procedure SetOrderImportFinished(Finished: Boolean)
+    begin
+        _Builder.SetOrderImportFinished(Finished);
     end;
 
     /// <summary>
@@ -27,6 +36,7 @@ codeunit 6184585 "NPR Spfy Refund Import"
         OutcomeMessage: Text;
         AppliedAmount: Decimal;
         UsedLocationFallback: Boolean;
+        NothingToCredit: Boolean;
         // Locked: the Sentry filter matches the English text.
         StoreMissingErr: Label 'Shopify refund import for store %1 and Shopify id %2 references a Shopify store that does not exist. This is a programming bug.', Locked = true;
     begin
@@ -36,7 +46,7 @@ codeunit 6184585 "NPR Spfy Refund Import"
         TempImportBuffer."Location Fallback Used" := false;
         TempImportBuffer."Detail Derived" := false;
 
-        if FindPostedCreditMemo(TempImportBuffer) then
+        if CloseIfDone(TempImportBuffer, SalesHeader) then
             exit;
 
         if not ShopifyStore.Get(TempImportBuffer."Shopify Store Code") then
@@ -56,7 +66,22 @@ codeunit 6184585 "NPR Spfy Refund Import"
         if _SpfyRefundMgt.FindDraftForReturn(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", SalesHeader) then begin
             // A draft the other engine built must pass the same checks as ours before posting.
             FetchDetail(TempImportBuffer, TempReturnBuffer, TempLineBuffer, TempOtherLineBuffer, TempRefundTxnBuffer);
+            NothingToCredit := _Builder.OrderCreatedByPOS(TempReturnBuffer, OutcomeMessage);
+            if not NothingToCredit then
+                NothingToCredit := _Builder.RefundBelongsToReturn(TempReturnBuffer, OutcomeMessage);
+            if NothingToCredit then begin
+                OutcomeMessage += ' ' + StrSubstNo(_LeftoverDraftMsg, SalesHeader."Document Type", SalesHeader."No.");
+                DeriveFromDetail(TempImportBuffer, TempReturnBuffer, TempLineBuffer);
+                SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Nothing to Credit", OutcomeMessage);
+                exit;
+            end;
+            if _Builder.RefundMayJoinOpenReturn(TempReturnBuffer, OutcomeMessage) then begin
+                SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::Waiting, OutcomeMessage);
+                exit;
+            end;
             _Builder.CheckSourceIsImportable(TempReturnBuffer);
+            if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Return then
+                _Builder.CheckRefundsNotCreditedOnTheirOwn(TempImportBuffer."Shopify Store Code", _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempRefundTxnBuffer);
             if _Builder.RefundStillPending(TempReturnBuffer, OutcomeMessage) then begin
                 SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::Waiting, OutcomeMessage);
                 exit;
@@ -107,6 +132,25 @@ codeunit 6184585 "NPR Spfy Refund Import"
     end;
 
     /// <summary>
+    /// Decides the outcome when the return or refund is already done: a posted credit memo first, then one closed by hand on either path, which must not be credited again. A draft left for a closed one is named, not posted. Makes no Shopify request; the caller reads the result from the buffer's Outcome.
+    /// </summary>
+    internal procedure CloseIfDone(var TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary; var SalesHeader: Record "Sales Header"): Boolean
+    var
+        ClosedNote: Text;
+    begin
+        if FindPostedCreditMemo(TempImportBuffer) then
+            exit(true);
+
+        if _SpfyRefundMgt.ClosedByHand(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", BufferCaption(TempImportBuffer), ClosedNote) then begin
+            if FindLeftoverDraft(TempImportBuffer, SalesHeader) then
+                ClosedNote += ' ' + StrSubstNo(_LeftoverDraftMsg, SalesHeader."Document Type", SalesHeader."No.");
+            SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Nothing to Credit", ClosedNote);
+            exit(true);
+        end;
+        exit(false);
+    end;
+
+    /// <summary>
     /// Posts a draft the caller has committed: receive and invoice, after its own commit so a posting failure keeps the draft.
     /// </summary>
     internal procedure PostDraft(var SalesHeader: Record "Sales Header")
@@ -129,17 +173,28 @@ codeunit 6184585 "NPR Spfy Refund Import"
         ReturnReceiptHeader: Record "Return Receipt Header";
         PostedDocNo: Code[20];
         IsCreditMemo: Boolean;
-        SettleByHandHint: Label 'Settle the refund by hand.';
+        SettleByHandHint: Label 'Settle the refund by hand and %1.', Comment = '%1 = how to close it by hand on the active import';
     begin
         if not _SpfyRefundMgt.FindPostedDocumentForReturn(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", PostedDocNo, IsCreditMemo) then
             exit(false);
         if not IsCreditMemo then begin
             ReturnReceiptHeader.Get(PostedDocNo);
-            _SpfyRefundMgt.ErrorReceivedNotInvoiced(BufferCaption(TempImportBuffer), ReturnReceiptHeader, SettleByHandHint);
+            _SpfyRefundMgt.ErrorReceivedNotInvoiced(BufferCaption(TempImportBuffer), ReturnReceiptHeader, StrSubstNo(SettleByHandHint, _SpfyRefundMgt.CloseByHandAction()));
         end;
         TempImportBuffer."Posted Doc. No." := PostedDocNo;
         SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Already Posted", '');
         exit(true);
+    end;
+
+    /// <summary>
+    /// The draft the row or entry names, else one stamped with the return or refund.
+    /// </summary>
+    local procedure FindLeftoverDraft(TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary; var SalesHeader: Record "Sales Header"): Boolean
+    begin
+        if TempImportBuffer."Sales Header Doc. No." <> '' then
+            if SalesHeader.Get(SalesHeader."Document Type"::"Return Order", TempImportBuffer."Sales Header Doc. No.") then
+                exit(true);
+        exit(_SpfyRefundMgt.FindDraftForReturn(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", SalesHeader));
     end;
 
     /// <summary>

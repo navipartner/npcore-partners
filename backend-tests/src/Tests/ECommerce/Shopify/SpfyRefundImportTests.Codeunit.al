@@ -279,6 +279,39 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
     end;
 
     [Test]
+    procedure Import_ReturnWhoseRefundHasItsOwnDraft_FailsNamingTheDraft()
+    var
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        RefundDraft: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return whose refund already has a Return Order of its own, built when the refund was imported before Shopify linked it to the return, fails asking for manual handling and names that Return Order, instead of crediting the money a second time.
+        // [GIVEN] A store and order 92844, invoiced in Business Central
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92844', '2844', 2);
+
+        // [GIVEN] An unposted Return Order stamped with refund 28449
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2844', StoreCode, "NPR Spfy ID Type"::"Refund ID", '28449', RefundDraft);
+
+        // [GIVEN] Return 2844 of that order, whose refund in Shopify is 28449, and a buffer naming the return
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2844', '92844', '#92844', Sku, '2844', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2844', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()).Replace('"gid://shopify/Refund/1"', '"gid://shopify/Refund/28449"'));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2844', '92844');
+
+        // [WHEN] The import runs
+        asserterror RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The error names the refund's own Return Order
+        _Assert.ExpectedError('RO-RI2844');
+    end;
+
+    [Test]
     procedure Import_OwnDraftGiven_ReusesItWithoutRebuilding()
     var
         ShopifyStore: Record "NPR Spfy Store";

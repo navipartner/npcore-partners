@@ -50,6 +50,7 @@ codeunit 6184802 "NPR Spfy App Upgrade"
         RetypeReturnStampsStep();
         // After the re-typing: a held entry must find the stamps of its return when it is processed.
         HoldReturnOrderEntriesStep();
+        MoveRefundsStartingFromForwardStep();
     end;
 
     internal procedure UpdateShopifySetup()
@@ -1022,6 +1023,46 @@ codeunit 6184802 "NPR Spfy App Upgrade"
                 LogEntry."Not Before Date-Time" := 0DT;
                 LogEntry.Modify();
             until LogEntry.Next() = 0;
+    end;
+
+    local procedure MoveRefundsStartingFromForwardStep()
+    begin
+        _UpgradeStep := 'MoveRefundsStartingFromForward';
+        if HasUpgradeTag() then
+            exit;
+        LogStart();
+
+        MoveRefundsStartingFromForwardIfEcom(CurrentDateTime());
+
+        SetUpgradeTag();
+        LogFinish();
+    end;
+
+    /// <summary>
+    /// Only the Ecommerce path left refunds made without a return unimported since they were first stamped, so only then does the start date move.
+    /// </summary>
+    internal procedure MoveRefundsStartingFromForwardIfEcom(StartingFrom: DateTime)
+    var
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+    begin
+        if not ShopifyEcommOrderExp.IsFeatureEnabled() then
+            exit;
+        MoveRefundsStartingFromForward(StartingFrom);
+    end;
+
+    /// <summary>
+    /// Refunds made before the Ecommerce path imported them may have been credited by hand, so a store's refund start date never stays earlier than the upgrade time and a later date is kept.
+    /// </summary>
+    internal procedure MoveRefundsStartingFromForward(StartingFrom: DateTime)
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+    begin
+        ShopifyStore.SetFilter("Get Refunds Starting From", '<%1', StartingFrom);
+        if ShopifyStore.FindSet(true) then
+            repeat
+                ShopifyStore."Get Refunds Starting From" := StartingFrom;
+                ShopifyStore.Modify();
+            until ShopifyStore.Next() = 0;
     end;
 
     local procedure RetypeReturnStampsStep()

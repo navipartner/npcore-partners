@@ -65,6 +65,28 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
         exit(StrSubstNo(RefundDetailTok, RefundId, OrderId, OrderName, CreatedAt, Format(TaxesIncluded, 0, 9), RefundLinesJson, ShippingLinesJson, AdjustmentsJson, TransactionsJson, _ReturnLib.Lcy()));
     end;
 
+    /// <summary>
+    /// The refund detail with its order's returns, each built by OrderReturnJson and separated by commas.
+    /// </summary>
+    procedure WithOrderReturns(RefundDetailJson: Text; OrderReturnsJson: Text): Text
+    begin
+        exit(RefundDetailJson.Replace('"order":{"id":', '"order":{"returns":{"pageInfo":{"hasNextPage":false},"edges":[' + OrderReturnsJson + ']},"id":'));
+    end;
+
+    /// <summary>
+    /// One return of the order in a refund detail, in the status given, listing the refund id given or no refund when it is blank.
+    /// </summary>
+    procedure OrderReturnJson(ReturnId: Text; ReturnName: Text; Status: Text; ListedRefundId: Text): Text
+    var
+        OrderReturnTok: Label '{"node":{"id":"gid://shopify/Return/%1","name":"%2","status":"%3","refunds":{"pageInfo":{"hasNextPage":false},"edges":[%4]}}}', Locked = true;
+        ListedRefundTok: Label '{"node":{"id":"gid://shopify/Refund/%1"}}', Locked = true;
+        ListedRefunds: Text;
+    begin
+        if ListedRefundId <> '' then
+            ListedRefunds := StrSubstNo(ListedRefundTok, ListedRefundId);
+        exit(StrSubstNo(OrderReturnTok, ReturnId, ReturnName, Status, ListedRefunds));
+    end;
+
     procedure RefundLineJson(LineItemId: Text; Sku: Text; Qty: Integer; RestockType: Text; LocationId: Text; Subtotal: Decimal; Tax: Decimal; VatRate: Decimal): Text
     begin
         exit(RefundLineJsonOrdered(LineItemId, Sku, Qty, Qty, RestockType, LocationId, Subtotal, Tax, VatRate));
@@ -120,6 +142,11 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
     procedure BelongingToReturn(RefundDetailJson: Text; ReturnId: Text): Text
     begin
         exit(RefundDetailJson.Replace('"return":null', '"return":{"id":"gid://shopify/Return/' + ReturnId + '"}'));
+    end;
+
+    procedure BelongingToReturn(RefundDetailJson: Text; ReturnId: Text; ReturnName: Text): Text
+    begin
+        exit(RefundDetailJson.Replace('"return":null', '"return":{"id":"gid://shopify/Return/' + ReturnId + '","name":"' + ReturnName + '"}'));
     end;
 
     procedure OfCancelledOrder(RefundDetailJson: Text): Text

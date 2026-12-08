@@ -116,6 +116,48 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
         exit(false);
     end;
 
+    /// <summary>
+    /// Whether the user closed the return or refund by hand on either import path: Dismissed in the legacy queue, or Credited by Hand in the event log. Neither path may credit it then; the note says where it was closed.
+    /// </summary>
+    internal procedure ClosedByHand(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; DocumentCaption: Text; var ClosedByHandNote: Text): Boolean
+    var
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        DismissedMsg: Label 'This %1 was dismissed in the %2, so it is not imported.', Comment = '%1 = Shopify document caption, e.g. refund 5714 of order #1146, %2 = Shopify Legacy Return Queue table caption';
+        CreditedByHandMsg: Label 'This %1 was marked as credited by hand in the %2, so it is not imported.', Comment = '%1 = Shopify document caption, e.g. refund 5714 of order #1146, %2 = Shopify Event Log table caption';
+    begin
+        ClosedByHandNote := '';
+        if ShopifyId = '' then
+            exit(false);
+
+        QueueRow.SetCurrentKey("Shopify Store Code", "Source Doc. Type", "Source Doc. ID");
+        QueueRow.SetRange("Shopify Store Code", ShopifyStoreCode);
+        QueueRow.SetRange("Source Doc. Type", SourceDocType);
+        QueueRow.SetRange("Source Doc. ID", ShopifyId);
+        QueueRow.SetRange(Status, QueueRow.Status::Dismissed);
+        QueueRow.ReadIsolation := IsolationLevel::ReadCommitted;
+        if not QueueRow.IsEmpty() then begin
+            ClosedByHandNote := StrSubstNo(DismissedMsg, DocumentCaption, QueueRow.TableCaption());
+            exit(true);
+        end;
+
+        LogEntry.SetCurrentKey(Type, "Store Code", "Shopify ID");
+        LogEntry.SetRange(Type, LogEntry.Type::"Incoming Sales Order");
+        LogEntry.SetRange("Store Code", ShopifyStoreCode);
+        LogEntry.SetRange("Shopify ID", ShopifyId);
+        if SourceDocType = SourceDocType::Refund then
+            LogEntry.SetRange("Document Type", LogEntry."Document Type"::Refund)
+        else
+            LogEntry.SetRange("Document Type", LogEntry."Document Type"::"Return Order");
+        LogEntry.SetRange("Review Status", LogEntry."Review Status"::"Credited by Hand");
+        LogEntry.ReadIsolation := IsolationLevel::ReadCommitted;
+        if not LogEntry.IsEmpty() then begin
+            ClosedByHandNote := StrSubstNo(CreditedByHandMsg, DocumentCaption, LogEntry.TableCaption());
+            exit(true);
+        end;
+        exit(false);
+    end;
+
     internal procedure IsGiftCardRefundTxn(var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary): Boolean
     begin
         exit((TempRefundTxnBuffer."Gift Card Id" <> '') or IsGiftCardGateway(TempRefundTxnBuffer.Gateway));
@@ -189,5 +231,76 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
         SalesHeader: Record "Sales Header";
     begin
         exit(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", ReturnReceiptHeader."Return Order No."));
+    end;
+
+    /// <summary>
+    /// Refunds are imported from the later of the store's two start dates. A tie keeps the returns date.
+    /// </summary>
+    internal procedure RefundsStartingFrom(ShopifyStore: Record "NPR Spfy Store"): DateTime
+    var
+        StartingFromCaption: Text;
+    begin
+        exit(RefundsStartingFrom(ShopifyStore, StartingFromCaption));
+    end;
+
+    /// <summary>
+    /// As above, with the caption of the field the date came from.
+    /// </summary>
+    internal procedure RefundsStartingFrom(ShopifyStore: Record "NPR Spfy Store"; var StartingFromCaption: Text): DateTime
+    begin
+        if ShopifyStore."Get Refunds Starting From" > ShopifyStore."Get Returns Starting From" then begin
+            StartingFromCaption := ShopifyStore.FieldCaption("Get Refunds Starting From");
+            exit(ShopifyStore."Get Refunds Starting From");
+        end;
+        StartingFromCaption := ShopifyStore.FieldCaption("Get Returns Starting From");
+        exit(ShopifyStore."Get Returns Starting From");
+    end;
+
+    /// <summary>
+    /// A refund belongs to a return when its return node is an object.
+    /// </summary>
+    internal procedure RefundHasReturn(RefundNode: JsonToken): Boolean
+    var
+        ReturnToken: JsonToken;
+    begin
+        if not RefundNode.SelectToken('return', ReturnToken) then
+            exit(false);
+        exit(ReturnToken.IsObject());
+    end;
+
+    /// <summary>
+    /// How a user closes a return or refund handled by hand on the import that is active: the legacy queue row is dismissed, the Ecommerce event log entry is marked as credited by hand.
+    /// </summary>
+    internal procedure CloseByHandAction(): Text
+    var
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+        DismissQueueRowLbl: Label 'dismiss the queue row', Comment = 'Ends a sentence such as "Handle it manually and ..."';
+        MarkCreditedByHandLbl: Label 'run Mark as Credited by Hand on its Shopify Event Log entry', Comment = 'Ends a sentence such as "Handle it manually and ..."';
+    begin
+        if ShopifyEcommOrderExp.IsFeatureEnabled() then
+            exit(MarkCreditedByHandLbl);
+        exit(DismissQueueRowLbl);
+    end;
+
+    /// <summary>
+    /// How a user imports a return again on the import that is active.
+    /// </summary>
+    internal procedure ImportAgainAction(): Text
+    var
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+        DiscardDraftAndRetryLbl: Label 'Discard Draft and Retry queues it again', Comment = 'Ends a sentence such as "Once the return is closed, ..."';
+        ProcessDocumentLbl: Label 'Process Document on its Shopify Event Log entry imports it', Comment = 'Ends a sentence such as "Once the return is closed, ..."';
+    begin
+        if ShopifyEcommOrderExp.IsFeatureEnabled() then
+            exit(ProcessDocumentLbl);
+        exit(DiscardDraftAndRetryLbl);
+    end;
+
+    /// <summary>
+    /// The refunds the order list reads per order; as many back means more may exist.
+    /// </summary>
+    internal procedure RefundListSize(): Integer
+    begin
+        exit(50);
     end;
 }

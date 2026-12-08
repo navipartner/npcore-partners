@@ -7,10 +7,10 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     trigger OnRun()
     var
         CompletionNote: Text;
-        ReturnOrderEntryErr: Label 'A Return Order log entry reached the order importer, but returns are imported by the refund engine. This is a programming bug.', Locked = true;
+        ReturnOrderEntryErr: Label 'A %1 log entry reached the order importer, but returns and refunds are imported by the refund engine. This is a programming bug.', Locked = true;
     begin
-        if Rec."Document Type" = Rec."Document Type"::"Return Order" then
-            Error(ReturnOrderEntryErr);
+        if Rec.IsRefundEngineEntry() then
+            Error(ReturnOrderEntryErr, Format(Rec."Document Type"));
         Rec.ReadIsolation := IsolationLevel::UpdLock;
         Rec.Get(Rec."Entry No.");
         if Rec."Processing Status" in [Rec."Processing Status"::Processed, Rec."Processing Status"::"Nothing to Credit"] then
@@ -252,12 +252,16 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     end;
 
     local procedure GetEcomSalesDocument(var EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"): Boolean
+    var
+        EcomDocType: Enum "NPR Ecom Sales Doc Type";
     begin
         Clear(EcomSalesHeader);
+        if not _SpfyEcomSalesDocPrcssr.GetEcommerceDocType(LogEntry."Document Type", EcomDocType) then
+            exit(false);
         EcomSalesHeader.ReadIsolation := IsolationLevel::ReadCommitted;
         EcomSalesHeader.SetCurrentKey("External No.", "Document Type");
         EcomSalesHeader.SetRange("External No.", LogEntry."Shopify ID");
-        EcomSalesHeader.SetRange("Document Type", _SpfyEcomSalesDocPrcssr.MapSpfyDocumentTypeToEcommerce(LogEntry."Document Type"));
+        EcomSalesHeader.SetRange("Document Type", EcomDocType);
         exit(EcomSalesHeader.FindFirst());
     end;
 

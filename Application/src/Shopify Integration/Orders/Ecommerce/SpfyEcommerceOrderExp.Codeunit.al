@@ -154,14 +154,15 @@ codeunit 6248572 "NPR Spfy Ecommerce Order Exp" implements "NPR Feature Manageme
         ContrinueDisableCarefullyMsg: Label 'There are Orders in the %1 that were processed with errors. Disabling %2 feature may cause those orders in the %1 to remain unprocessed. Do you want to continue?', Comment = '%1= tablecaption;%2 = Feature description';
         ContrinueEnableCarefullyMsg: Label 'There are Orders in the %1 that were processed with errors. Enabling %2 feature may cause those orders in the %1 to remain unprocessed. Do you want to continue?', Comment = '%1= tablecaption;%2 = Feature description';
         PendingEventLogEntriesErr: Label 'Disabling the %1 feature is not possible because there are unprocessed event log entries in Ready status that must be handled first.', Comment = '%1 = Feature description';
+        PendingReturnEntriesErr: Label 'Disabling the %1 feature is not possible because returns or refunds in the %2 are waiting to be imported. Process them first.', Comment = '%1 = Feature description, %2 = Shopify Event Log table caption';
         PendingImportEntriesErr: Label 'Enabling the %1 feature is not possible because there are unprocessed import types that must be handled first.', Comment = '%1=Feature description';
-        ContinueEnableWithFailedLegacyReturnsMsg: Label 'There are returns or refunds in the %1 that failed or were dismissed. Enabling the %2 feature may leave the failed ones unprocessed and import dismissed returns again through e-commerce documents, since a return handled by hand carries no document the e-commerce import recognises. Do you want to continue?', Comment = '%1 = Shopify Legacy Return Queue table caption, %2 = feature description';
+        ContinueEnableWithFailedLegacyReturnsMsg: Label 'There are returns or refunds in the %1 that failed. Enabling the %2 feature may leave them unprocessed. Do you want to continue?', Comment = '%1 = Shopify Legacy Return Queue table caption, %2 = feature description';
     begin
         If Feature.Enabled then begin
             RefuseWhileLegacyReturnsPending(Feature, false);
             LegacyReturnQueue.SetCurrentKey(Status);
             LegacyReturnQueue.ReadIsolation := IsolationLevel::ReadUncommitted;
-            LegacyReturnQueue.SetFilter(Status, '%1|%2', LegacyReturnQueue.Status::Error, LegacyReturnQueue.Status::Dismissed);
+            LegacyReturnQueue.SetRange(Status, LegacyReturnQueue.Status::Error);
             if not LegacyReturnQueue.IsEmpty() then
                 UserContinued := GetUserResponse(StrSubstNo(ContinueEnableWithFailedLegacyReturnsMsg, LegacyReturnQueue.TableCaption(), Feature.Description));
             If not ShopifySetup.Get() then
@@ -187,6 +188,11 @@ codeunit 6248572 "NPR Spfy Ecommerce Order Exp" implements "NPR Feature Manageme
             SpfyEventLogEntry.SetRange("Processing Status", SpfyEventLogEntry."Processing Status"::Ready);
             IF not SpfyEventLogEntry.IsEmpty() then
                 RaiseError(StrSubstNo(PendingEventLogEntriesErr, Feature.Description));
+            // A waiting return or refund has no job to import it once the Ecommerce jobs are off, and the legacy poll looks back only a limited number of days.
+            SpfyEventLogEntry.SetRange("Processing Status", SpfyEventLogEntry."Processing Status"::Postponed);
+            SpfyEventLogEntry.SetFilter("Document Type", '%1|%2', SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Document Type"::Refund);
+            if not SpfyEventLogEntry.IsEmpty() then
+                RaiseError(StrSubstNo(PendingReturnEntriesErr, Feature.Description, SpfyEventLogEntry.TableCaption()));
             if UserContinued then
                 EmitUserDecisionToTelemetry(Feature.Description);
         end;

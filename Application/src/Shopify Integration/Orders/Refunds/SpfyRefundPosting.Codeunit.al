@@ -426,7 +426,8 @@ codeunit 6151171 "NPR Spfy Refund Posting"
     var
         ArchVoucher: Record "NPR NpRv Arch. Voucher";
         NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
-        VoucherDeactivatedErr: Label '%1 %2, which Shopify %3 refunds to, was archived and then deactivated at Shopify, so it cannot be restored for the refund. Handle it manually and dismiss the queue row.', Comment = '%1 = Voucher table caption, %2 = voucher no., %3 = Shopify document caption';
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        VoucherDeactivatedErr: Label '%1 %2, which Shopify %3 refunds to, was archived and then deactivated at Shopify, so it cannot be restored for the refund. Handle it manually and %4.', Comment = '%1 = Voucher table caption, %2 = voucher no., %3 = Shopify document caption, %4 = how to close it by hand on the active import';
     begin
         ArchVoucher.SetRange("Arch. No.", Settlement."Voucher No.");
         if not ArchVoucher.FindFirst() then
@@ -434,7 +435,7 @@ codeunit 6151171 "NPR Spfy Refund Posting"
                 exit(false);
         // Deactivation at Shopify is permanent, so a card deactivated after archiving cannot carry the refund.
         if ArchVoucher."Disabled at Shopify" then
-            Error(VoucherDeactivatedErr, Voucher.TableCaption(), Settlement."Voucher No.", Settlement."Display Name");
+            Error(VoucherDeactivatedErr, Voucher.TableCaption(), Settlement."Voucher No.", Settlement."Display Name", SpfyRefundMgt.CloseByHandAction());
         NpRvVoucherMgt.UnarchiveVoucher(ArchVoucher."No.", false);
         exit(Voucher.Get(Settlement."Voucher No."));
     end;

@@ -22,11 +22,9 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         SalespersonPurchaser: Record "Salesperson/Purchaser";
         SpfyStore: Record "NPR Spfy Store";
         NpEcStore: Record "NPR NpEc Store";
-        SpfyIntegrationSetup: Record "NPR Spfy Integration Setup";
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         LibrarySales: Codeunit "Library - Sales";
         LibraryInventory: Codeunit "Library - Inventory";
-        StoreCodeTok: Label 'SPFYLRSTORE', Locked = true;
         EcStoreCodeTok: Label 'SPFYLREC', Locked = true;
         LocationCodeTok: Label 'SPFYLRLOC', Locked = true;
         ShopifyLocationIdTok: Label '71001', Locked = true;
@@ -34,7 +32,7 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
     begin
         DisableShopifyEcommerceOrderExperience();
 
-        StoreCode := CopyStr(StoreCodeTok, 1, MaxStrLen(StoreCode));
+        SetupReturnStore(StoreCode);
         LocationCode := CopyStr(LocationCodeTok, 1, MaxStrLen(LocationCode));
 
         // Once per run: library number series restart at the same number.
@@ -45,17 +43,6 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         end;
         LibrarySales.SetStockoutWarning(false);
         LibrarySales.SetCreditWarningsToNoWarnings();
-
-        if not SpfyIntegrationSetup.Get() then begin
-            SpfyIntegrationSetup.Init();
-            SpfyIntegrationSetup.Insert();
-        end;
-        SpfyIntegrationSetup."Enable Integration" := true;
-        if SpfyIntegrationSetup."Shopify Api Version" = '' then
-            SpfyIntegrationSetup."Shopify Api Version" := '2026-04';
-        if SpfyIntegrationSetup."Max Doc Process Retry Count" = 0 then
-            SpfyIntegrationSetup."Max Doc Process Retry Count" := 3;
-        SpfyIntegrationSetup.Modify();
 
         if not SalespersonPurchaser.Get(SalespersonTok) then begin
             SalespersonPurchaser.Init();
@@ -78,19 +65,7 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         end;
         LibraryInventory.UpdateInventoryPostingSetup(Location);
 
-        if not SpfyStore.Get(StoreCode) then begin
-            SpfyStore.Init();
-            SpfyStore.Code := StoreCode;
-            SpfyStore.Insert();
-        end;
-        SpfyStore.Enabled := true;
-        SpfyStore."Shopify Url" := 'https://npr-test.myshopify.com';
-        SpfyStore."Sales Return Order Integration" := true;
-        SpfyStore."Get Returns Starting From" := CreateDateTime(20260101D, 0T);
-        SpfyStore."Get Refunds Starting From" := 0DT;
-        SpfyStore."Return Poll Lookback (Days)" := 30;
-        SpfyStore."Post Returns Automatically" := true;
-        SpfyStore."Currency Blank for LCY" := true;
+        SpfyStore.Get(StoreCode);
         SpfyStore."Return Refund G/L Account No." := CreateSalesGLAccountNo(Item);
         SpfyStore."Ret. Gift Card Refund G/L Acc." := CreateSalesGLAccountNo(Item);
         SpfyStore."Ret. Shipping Refund G/L Acc." := CreateSalesGLAccountNo(Item);
@@ -114,6 +89,46 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         NpEcStore.Modify();
 
         CreateLocationLink(StoreCode, LocationCode, CopyStr(ShopifyLocationIdTok, 1, 30));
+        SpfyIntegrationMgt.SetRereadSetup();
+    end;
+
+    /// <summary>
+    /// The integration setup and a store that imports returns, without the customer, item and accounts a credit needs: enough for a test that ends before a document is built.
+    /// </summary>
+    procedure SetupReturnStore(var StoreCode: Code[20])
+    var
+        SpfyStore: Record "NPR Spfy Store";
+        SpfyIntegrationSetup: Record "NPR Spfy Integration Setup";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        StoreCodeTok: Label 'SPFYLRSTORE', Locked = true;
+    begin
+        StoreCode := CopyStr(StoreCodeTok, 1, MaxStrLen(StoreCode));
+
+        if not SpfyIntegrationSetup.Get() then begin
+            SpfyIntegrationSetup.Init();
+            SpfyIntegrationSetup.Insert();
+        end;
+        SpfyIntegrationSetup."Enable Integration" := true;
+        if SpfyIntegrationSetup."Shopify Api Version" = '' then
+            SpfyIntegrationSetup."Shopify Api Version" := '2026-04';
+        if SpfyIntegrationSetup."Max Doc Process Retry Count" = 0 then
+            SpfyIntegrationSetup."Max Doc Process Retry Count" := 3;
+        SpfyIntegrationSetup.Modify();
+
+        if not SpfyStore.Get(StoreCode) then begin
+            SpfyStore.Init();
+            SpfyStore.Code := StoreCode;
+            SpfyStore.Insert();
+        end;
+        SpfyStore.Enabled := true;
+        SpfyStore."Shopify Url" := 'https://npr-test.myshopify.com';
+        SpfyStore."Sales Return Order Integration" := true;
+        SpfyStore."Get Returns Starting From" := CreateDateTime(20260101D, 0T);
+        SpfyStore."Get Refunds Starting From" := 0DT;
+        SpfyStore."Return Poll Lookback (Days)" := 30;
+        SpfyStore."Post Returns Automatically" := true;
+        SpfyStore."Currency Blank for LCY" := true;
+        SpfyStore.Modify();
         SpfyIntegrationMgt.SetRereadSetup();
     end;
 

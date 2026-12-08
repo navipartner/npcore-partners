@@ -12,5 +12,9 @@ enum 6059931 "NPR SpfyEventLogDocType"
     {
         Caption = 'Return Order';
     }
+    value(2; Refund)
+    {
+        Caption = 'Refund';
+    }
 }
 #endif

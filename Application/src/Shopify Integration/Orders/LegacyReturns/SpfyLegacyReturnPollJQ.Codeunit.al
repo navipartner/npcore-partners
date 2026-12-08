@@ -53,7 +53,7 @@ codeunit 6151173 "NPR Spfy Legacy Return Poll JQ"
                         if TryListClosedReturns(ShopifyStore, TempQueueRow, TruncatedOrders) then begin
                             InsertNewRows(TempQueueRow);
                             if TruncatedOrders <> '' then
-                                AppendFailure(FailedStores, ShopifyStore.Code, StrSubstNo(RefundsTruncatedErr, TruncatedOrders, RefundListSize()));
+                                AppendFailure(FailedStores, ShopifyStore.Code, StrSubstNo(RefundsTruncatedErr, TruncatedOrders, SpfyRefundMgt.RefundListSize()));
                         end else begin
                             AppendFailure(FailedStores, ShopifyStore.Code, GetLastErrorText());
                             if SpfyRefundMgt.ReportProgrammingBugToSentry(ShopifyStore.Code, '', StrSubstNo(PollFailedTransactionLbl, ShopifyStore.Code), 'bc.shopify.legacyreturn.poll.error') then;
@@ -181,35 +181,25 @@ codeunit 6151173 "NPR Spfy Legacy Return Poll JQ"
 
     local procedure AddRefundsWithoutReturn(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; OrderName: Text; RefundsArr: JsonArray; var TempQueueRow: Record "NPR Spfy NC Return Queue" temporary; var TruncatedOrders: Text)
     var
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         RefundToken: JsonToken;
         CreatedAt: DateTime;
         StartingFrom: DateTime;
     begin
         // Refunds made before refunds were imported were credited by hand; the upgrade sets their own start date.
-        StartingFrom := ShopifyStore."Get Returns Starting From";
-        if ShopifyStore."Get Refunds Starting From" > StartingFrom then
-            StartingFrom := ShopifyStore."Get Refunds Starting From";
+        StartingFrom := SpfyRefundMgt.RefundsStartingFrom(ShopifyStore);
         foreach RefundToken in RefundsArr do
             // A refund that belongs to a return is left to the return path, not queued as a refund.
-            if not RefundHasReturn(RefundToken) then begin
+            if not SpfyRefundMgt.RefundHasReturn(RefundToken) then begin
                 CreatedAt := _JsonHelper.GetJDT(RefundToken, 'createdAt', false);
                 if (CreatedAt = 0DT) or (CreatedAt >= StartingFrom) then
                     AddRefundQueueRow(ShopifyStore.Code, OrderGID, OrderName, RefundToken, TempQueueRow);
             end;
-        if RefundsArr.Count() >= RefundListSize() then begin
+        if RefundsArr.Count() >= SpfyRefundMgt.RefundListSize() then begin
             if TruncatedOrders <> '' then
                 TruncatedOrders += ', ';
             TruncatedOrders += OrderName;
         end;
-    end;
-
-    local procedure RefundHasReturn(RefundToken: JsonToken): Boolean
-    var
-        ReturnToken: JsonToken;
-    begin
-        if not RefundToken.SelectToken('return', ReturnToken) then
-            exit(false);
-        exit(ReturnToken.IsObject());
     end;
 
     local procedure AddRefundQueueRow(ShopifyStoreCode: Code[20]; OrderGID: Text; OrderName: Text; RefundToken: JsonToken; var TempQueueRow: Record "NPR Spfy NC Return Queue" temporary)
@@ -227,14 +217,6 @@ codeunit 6151173 "NPR Spfy Legacy Return Poll JQ"
         Candidate."Order Id" := _OrderMgt.GetNumericId(OrderGID);
         Candidate.Status := Candidate.Status::New;
         AddToBuffer(Candidate, TempQueueRow);
-    end;
-
-    /// <summary>
-    /// The refunds the list query reads per order; as many back means more may exist.
-    /// </summary>
-    local procedure RefundListSize(): Integer
-    begin
-        exit(50);
     end;
 
     internal procedure InsertNewRows(var TempQueueRow: Record "NPR Spfy NC Return Queue" temporary)

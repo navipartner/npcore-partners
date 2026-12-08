@@ -807,6 +807,37 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     end;
 
     [Test]
+    procedure Import_ReturnOfPosOrder_NothingToCredit()
+    var
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfySendBCTransaction: Codeunit "NPR Spfy Send BC Transaction";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        StoreCode: Code[20];
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] A queued return of an order the POS created in Shopify finishes as Nothing to Credit with a note, and no Return Order is built next to the POS return.
+        // [GIVEN] A store and a queued return 3802 of POS order 93803, refunded 100 by card
+        _Lib.SetupReturnStore(StoreCode);
+        _Lib.InsertQueueRow(StoreCode, '3802', '93803', QueueRow);
+        MockClient.AddResponse('GetReturn', _Lib.ReturnDetailResponse('3802', '93803', '#93803', 'SPFYPOSSKU', '3812', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('3822', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy()).Replace('"sourceName":"web"', '"sourceName":"' + SpfySendBCTransaction.NpRetailPOS_SourceName() + '"'));
+
+        // [WHEN] The import runs
+        Succeeded := _Lib.RunImport(QueueRow, MockClient);
+
+        // [THEN] The row is Nothing to Credit with the POS note
+        _Assert.IsTrue(Succeeded, 'The import must finish: ' + GetLastErrorText());
+        QueueRow.Find();
+        _Assert.AreEqual(QueueRow.Status::"Nothing to Credit", QueueRow.Status, 'The return of a POS order must not be credited.');
+        _Assert.IsTrue(StrPos(QueueRow."Outcome Note", 'created in Shopify by the POS') > 0, 'The note must say the POS credits it: ' + QueueRow."Outcome Note");
+
+        // [THEN] No Return Order carries the return id
+        _Assert.AreEqual('', QueueRow."Sales Header Doc. No.", 'No draft may be named.');
+        _Assert.IsFalse(SpfyRefundMgt.FindDraftForReturn(StoreCode, QueueRow."Source Doc. Type"::Return, '3802', SalesHeader), 'No Return Order may be built for the return of a POS order.');
+    end;
+
+    [Test]
     procedure Import_SameGiftCardTwice_CreditsThatCardBackOnce()
     var
         ShopifyStore: Record "NPR Spfy Store";
@@ -7329,8 +7360,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
     end;
 
     [Test]
-    [HandlerFunctions('DeclineConfirm')]
-    procedure FeatureFlagOn_WithDismissedLegacyReturns_AsksAndStopsWhenDeclined()
+    procedure FeatureFlagOn_WithDismissedLegacyReturns_PassesWithoutAQuestion()
     var
         Feature: Record "NPR Feature";
         LegacyReturnQueue: Record "NPR Spfy NC Return Queue";
@@ -7341,7 +7371,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CustomerNo: Code[20];
         LocationCode: Code[10];
     begin
-        // [SCENARIO] A dismissed legacy return does not refuse the Ecommerce feature switch but asks the user to confirm, since the e-commerce import may import a return handled by hand again, and stops when the user declines.
+        // [SCENARIO] A dismissed legacy return neither refuses the Ecommerce feature switch nor asks about it, since the shared refund engine never credits a dismissed return again on either path.
         // [GIVEN] No unprocessed or failed legacy return rows left over from other tests, since the pre-flight check scans the whole table
         LegacyReturnQueue.SetFilter(Status, '%1|%2|%3|%4|%5|%6', LegacyReturnQueue.Status::New, LegacyReturnQueue.Status::Processing, LegacyReturnQueue.Status::Error, LegacyReturnQueue.Status::"Draft Created", LegacyReturnQueue.Status::Dismissed, LegacyReturnQueue.Status::Waiting);
         LegacyReturnQueue.DeleteAll();
@@ -7355,14 +7385,11 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         QueueRow.Modify();
         Commit();
 
-        // [WHEN] The pre-flight check for enabling runs and the user declines the question
-        Clear(_CapturedMessage);
+        // [WHEN] The pre-flight check for enabling runs, with no confirm handler, so any question would fail the test
         Feature.Enabled := true;
-        asserterror ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
+        ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
 
-        // [THEN] The question named the queue and the dismissed returns, and the row is still Dismissed
-        _Assert.IsTrue(StrPos(_CapturedMessage, QueueRow.TableCaption()) > 0, 'The question must name the legacy return queue: ' + _CapturedMessage);
-        _Assert.IsTrue(StrPos(_CapturedMessage, 'dismissed') > 0, 'The question must say dismissed returns are at stake: ' + _CapturedMessage);
+        // [THEN] The check passed and the row is still Dismissed
         QueueRow.Find();
         _Assert.AreEqual(QueueRow.Status::Dismissed, QueueRow.Status, 'The feature check must leave a dismissed row alone.');
 
@@ -8121,7 +8148,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
 
     [Test]
     [HandlerFunctions('AcceptConfirm')]
-    procedure FeatureFlagOn_WithDismissedLegacyReturns_ContinuesWhenAccepted()
+    procedure FeatureFlagOn_WithFailedLegacyReturns_ContinuesWhenAccepted()
     var
         Feature: Record "NPR Feature";
         LegacyReturnQueue: Record "NPR Spfy NC Return Queue";
@@ -8132,17 +8159,17 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         CustomerNo: Code[20];
         LocationCode: Code[10];
     begin
-        // [SCENARIO] A dismissed legacy return only asks: when the user accepts the question, enabling the Ecommerce feature goes ahead and the row stays Dismissed.
+        // [SCENARIO] A failed legacy return only asks: when the user accepts the question about failed rows, enabling the Ecommerce feature goes ahead and the row stays at Error.
         // [GIVEN] No unprocessed, failed or dismissed legacy return rows left over from other tests
         LegacyReturnQueue.SetFilter(Status, '%1|%2|%3|%4|%5|%6', LegacyReturnQueue.Status::New, LegacyReturnQueue.Status::Processing, LegacyReturnQueue.Status::Error, LegacyReturnQueue.Status::"Draft Created", LegacyReturnQueue.Status::Dismissed, LegacyReturnQueue.Status::Waiting);
         LegacyReturnQueue.DeleteAll();
 
-        // [GIVEN] A legacy-path store with the feature off and one row at Dismissed
+        // [GIVEN] A legacy-path store with the feature off and one row at Error
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         ShopifyEcommOrderExp.SetFeatureEnabled(false);
         Feature.Get(ShopifyEcommOrderExp.GetFeatureId());
         _Lib.InsertQueueRow(StoreCode, '1088', '9188', QueueRow);
-        QueueRow.Status := QueueRow.Status::Dismissed;
+        QueueRow.Status := QueueRow.Status::Error;
         QueueRow.Modify();
 
         // [WHEN] The pre-flight check for enabling runs and the user accepts the question
@@ -8150,10 +8177,12 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Feature.Enabled := true;
         ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
 
-        // [THEN] The question was asked and the check passed with the row still Dismissed
-        _Assert.IsTrue(StrPos(_CapturedMessage, 'dismissed') > 0, 'The question about dismissed returns must have been asked: ' + _CapturedMessage);
+        // [THEN] The question about failed rows named the queue, and the check passed with the row still at Error
+        _Assert.IsTrue(StrPos(_CapturedMessage, 'failed') > 0, 'The question about failed returns must have been asked: ' + _CapturedMessage);
+        _Assert.IsTrue(StrPos(_CapturedMessage, QueueRow.TableCaption()) > 0, 'The question must name the legacy return queue: ' + _CapturedMessage);
+        _Assert.IsTrue(StrPos(_CapturedMessage, 'dismissed') = 0, 'The question must no longer warn about dismissed returns: ' + _CapturedMessage);
         QueueRow.Find();
-        _Assert.AreEqual(QueueRow.Status::Dismissed, QueueRow.Status, 'The feature check must leave a dismissed row alone.');
+        _Assert.AreEqual(QueueRow.Status::Error, QueueRow.Status, 'The feature check must leave a failed row alone.');
     end;
 
     [Test]

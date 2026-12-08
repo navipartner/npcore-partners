@@ -21,7 +21,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         // An entry with a review status is never processed: Process on a held entry releases it before it gets here, and an entry credited by hand is never released.
         if LogEntry."Review Status" <> LogEntry."Review Status"::" " then
             exit(true);
-        if LogEntry."Document Type" = LogEntry."Document Type"::"Return Order" then begin
+        if LogEntry.IsRefundEngineEntry() then begin
             Clear(SpfyEcomReturnImport);
             if _GraphQLClientSet then
                 SpfyEcomReturnImport.SetGraphQLClient(_GraphQLClient);
@@ -32,7 +32,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         end;
         if not Success then begin
             LogEntry.Get(SpfyEventLogEntry."Entry No.");
-            if LogEntry."Document Type" = LogEntry."Document Type"::"Return Order" then begin
+            if LogEntry.IsRefundEngineEntry() then begin
                 // A return writes its waits as outcomes, so a rolled-back run may leave an earlier wait behind: the failure is a failure, and that wait's note no longer applies.
                 LogEntry.Postponed := false;
                 LogEntry."Outcome Note" := '';
@@ -92,12 +92,15 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     internal procedure EcommerceDocAlreadyProcessed(LogEntry: Record "NPR Spfy Event Log Entry"; var EcomSalesHeader: Record "NPR Ecom Sales Header"; RaiseError: Boolean): Boolean
     var
         AlreadyExistsErr: Label 'Ecommerce document with Shopify ID %1 already exists as %2 No. %3', Comment = '%1=Shopify ID, %2=Document Type, %3=Document No.';
+        EcomDocType: Enum "NPR Ecom Sales Doc Type";
     begin
         Clear(EcomSalesHeader);
+        if not GetEcommerceDocType(LogEntry."Document Type", EcomDocType) then
+            exit(false);
         EcomSalesHeader.SetCurrentKey("External No.", "Document Type");
         EcomSalesHeader.ReadIsolation := IsolationLevel::ReadUncommitted;
         EcomSalesHeader.SetRange("External No.", LogEntry."Shopify ID");
-        EcomSalesHeader.SetRange("Document Type", MapSpfyDocumentTypeToEcommerce(LogEntry."Document Type"));
+        EcomSalesHeader.SetRange("Document Type", EcomDocType);
         if not EcomSalesHeader.FindFirst() then
             exit(false);
         if RaiseError then
@@ -226,7 +229,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
             exit(false);
         if not (SpfyEventLogEntry."Document Status" in [SpfyEventLogEntry."Document Status"::Open, SpfyEventLogEntry."Document Status"::Closed]) then
             exit(false);
-        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then begin
+        if SpfyEventLogEntry.IsRefundEngineEntry() then begin
             if ReturnDocumentExists(SpfyEventLogEntry) then
                 exit(false);
         end else begin
@@ -252,18 +255,17 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     end;
 
     /// <summary>
-    /// A return is imported by the refund engine, not as an Ecommerce document, so its own posted document or draft says whether it is done.
+    /// A return or refund is imported by the refund engine, not as an Ecommerce document, so its own posted document or draft says whether it is done.
     /// </summary>
     local procedure ReturnDocumentExists(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Boolean
     var
         SalesHeader: Record "Sales Header";
         SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
-        SourceDocType: Enum "NPR Spfy Legacy Return Source";
         PostedDocNo: Code[20];
     begin
-        if SpfyRefundMgt.FindPostedDocumentForReturn(SpfyEventLogEntry."Store Code", SourceDocType::Return, SpfyEventLogEntry."Shopify ID", PostedDocNo) then
+        if SpfyRefundMgt.FindPostedDocumentForReturn(SpfyEventLogEntry."Store Code", SpfyEventLogEntry.RefundSourceDocType(), SpfyEventLogEntry."Shopify ID", PostedDocNo) then
             exit(true);
-        exit(SpfyRefundMgt.FindDraftForReturn(SpfyEventLogEntry."Store Code", SourceDocType::Return, SpfyEventLogEntry."Shopify ID", SalesHeader));
+        exit(SpfyRefundMgt.FindDraftForReturn(SpfyEventLogEntry."Store Code", SpfyEventLogEntry.RefundSourceDocType(), SpfyEventLogEntry."Shopify ID", SalesHeader));
     end;
 
     [TryFunction]
@@ -307,16 +309,20 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         exit(GetCreatedEcommerceDoc(SpfyEventLogEntry, EcomSalesHeader));
     end;
 
-    internal procedure MapSpfyDocumentTypeToEcommerce(LogDocType: enum "NPR SpfyEventLogDocType") IncDocType: enum "NPR Ecom Sales Doc Type"
+    /// <summary>
+    /// The Ecommerce document type of a log entry type. False for a type that never has an Ecommerce document (Refund).
+    /// </summary>
+    internal procedure GetEcommerceDocType(LogDocType: enum "NPR SpfyEventLogDocType"; var IncDocType: enum "NPR Ecom Sales Doc Type"): Boolean
     begin
-        case true of
-            LogDocType = LogDocType::Order:
-                exit(IncDocType::Order);
-            LogDocType = LogDocType::"Return Order":
-                exit(IncDocType::"Return Order");
+        case LogDocType of
+            LogDocType::Order:
+                IncDocType := IncDocType::Order;
+            LogDocType::"Return Order":
+                IncDocType := IncDocType::"Return Order";
             else
-                Error(UnSupportedErr);
+                exit(false);
         end;
+        exit(true);
     end;
 
     internal procedure MapEcommerceDocumentTypeToSpfy(IncDocType: enum "NPR Ecom Sales Doc Type") LogDocType: enum "NPR SpfyEventLogDocType"
@@ -337,6 +343,8 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
             LogDocType = LogDocType::Order:
                 exit(DocType::Order);
             LogDocType = LogDocType::"Return Order":
+                exit(DocType::"Return Order");
+            LogDocType = LogDocType::Refund:
                 exit(DocType::"Return Order");
             else
                 Error(UnSupportedErr);
@@ -885,11 +893,15 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     end;
 
     internal procedure GetCreatedEcommerceDoc(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var EcomSalesHeader: Record "NPR Ecom Sales Header"): Boolean
+    var
+        EcomDocType: Enum "NPR Ecom Sales Doc Type";
     begin
         EcomSalesHeader.Reset();
+        if not GetEcommerceDocType(SpfyEventLogEntry."Document Type", EcomDocType) then
+            exit(false);
         EcomSalesHeader.SetCurrentKey("External No.", "Document Type");
         EcomSalesHeader.SetRange("External No.", SpfyEventLogEntry."Shopify ID");
-        EcomSalesHeader.SetRange("Document Type", MapSpfyDocumentTypeToEcommerce(SpfyEventLogEntry."Document Type"));
+        EcomSalesHeader.SetRange("Document Type", EcomDocType);
         exit(EcomSalesHeader.FindFirst());
     end;
 

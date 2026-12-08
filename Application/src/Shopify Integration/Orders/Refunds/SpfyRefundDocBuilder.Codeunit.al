@@ -9,6 +9,15 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         _SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         _DiscrepancyAccountMissingErr: Label 'Shopify refunded %1 beyond the lines of %2, but %3 is blank on the %4. Set it so the amount can be posted.', Comment = '%1 = amount paid beyond the lines, %2 = Shopify document caption, %3 = Refund Discrepancy G/L Acc. caption, %4 = Shopify Store table caption';
         _ShipmentNotFoundErr: Label 'No posted %1 of this store carries Shopify line item %2 of %3 for the quantity refunded, so the item charge cannot be assigned. Handle it manually.', Comment = '%1 = Sales Shipment Line table caption, %2 = Shopify order line item id, %3 = Shopify document caption';
+        _OrderImportFinished: Boolean;
+
+    /// <summary>
+    /// Says the order import has run its last step for the order, so a Sales Order it left with nothing to post is never invoiced. Only the Ecommerce import knows this; the legacy import never sets it.
+    /// </summary>
+    internal procedure SetOrderImportFinished(Finished: Boolean)
+    begin
+        _OrderImportFinished := Finished;
+    end;
 
     /// <summary>
     /// Builds a stamped Sales Return Order from parsed Shopify detail, or says why it waits or has nothing to credit; never reads or writes a queue row.
@@ -35,7 +44,15 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         UsedLocationFallback := false;
         OutcomeMessage := '';
         DisplayName := _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
+        if OrderCreatedByPOS(TempReturnBuffer, OutcomeMessage) then
+            exit(Outcome::"Nothing to Credit");
+        if RefundBelongsToReturn(TempReturnBuffer, OutcomeMessage) then
+            exit(Outcome::"Nothing to Credit");
+        if RefundMayJoinOpenReturn(TempReturnBuffer, OutcomeMessage) then
+            exit(Outcome::Waiting);
         CheckSourceIsImportable(TempReturnBuffer);
+        if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Return then
+            CheckRefundsNotCreditedOnTheirOwn(ShopifyStore.Code, DisplayName, TempRefundTxnBuffer);
         if RefundStillPending(TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::Waiting);
         if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Return then
@@ -110,16 +127,16 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         VoucherRefundAmountLCY: Decimal;
         MultipleGiftCards: Boolean;
         VoucherAmbiguous: Boolean;
-        GiftCardsAmbiguousErr: Label 'Shopify %1 puts money back on gift cards that Business Central cannot tell apart, so it cannot credit the right vouchers. Credit the vouchers by hand and dismiss the queue row.', Comment = '%1 = Shopify document caption';
+        GiftCardsAmbiguousErr: Label 'Shopify %1 puts money back on gift cards that Business Central cannot tell apart, so it cannot credit the right vouchers. Credit the vouchers by hand and %2.', Comment = '%1 = Shopify document caption, %2 = how to close it by hand on the active import';
     begin
         SummariseGiftCardRefund(TempRefundTxnBuffer, GiftCardId, GiftCardRefundAmount, VoucherRefundAmount, VoucherRefundAmountLCY, MultipleGiftCards);
         // A card left without its share keeps Shopify's balance above BC's, and the balance sync would later take the difference back off the card.
         if MultipleGiftCards then
-            Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+            Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), _SpfyRefundMgt.CloseByHandAction());
         if VoucherRefundAmount > 0 then begin
             VoucherNo := ResolveVoucherNo(ShopifyStoreCode, TempReturnBuffer."Order Id", GiftCardId, VoucherAmbiguous);
             if VoucherAmbiguous then
-                Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+                Error(GiftCardsAmbiguousErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), _SpfyRefundMgt.CloseByHandAction());
         end;
         if not Settlement.Get(ShopifyStoreCode, TempReturnBuffer."Source Type", TempReturnBuffer."Return Id") then begin
             Settlement.Init();
@@ -190,21 +207,90 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     end;
 
     /// <summary>
-    /// Refusals before anything is built or adopted: a return that is not closed or carries an exchange, a refund that belongs to a return.
+    /// The POS credits the returns and refunds of an order it created in Shopify, so the engine builds or adopts nothing for them. A missing source name counts as eligible, as at discovery.
+    /// </summary>
+    internal procedure OrderCreatedByPOS(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var OutcomeMessage: Text): Boolean
+    var
+        CreatedByPOSMsg: Label 'The order was created in Shopify by the POS, so its returns and refunds are credited by the POS in Business Central and are not imported.';
+    begin
+        if _OrderMgt.EligibleSourceName(TempReturnBuffer."Source Name") then
+            exit(false);
+        OutcomeMessage := CreatedByPOSMsg;
+        exit(true);
+    end;
+
+    /// <summary>
+    /// A refund that belongs to a return is credited with that return, so on its own it has nothing to credit. Shopify can list a refund before it links it to its return, which is how one gets logged or queued on its own.
+    /// </summary>
+    internal procedure RefundBelongsToReturn(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var OutcomeMessage: Text): Boolean
+    var
+        RefundOfAReturnMsg: Label 'Shopify %1 belongs to return %2 and is credited with it, so it has nothing to credit on its own.', Comment = '%1 = Shopify document caption, %2 = Shopify return name';
+    begin
+        if TempReturnBuffer."Source Type" <> TempReturnBuffer."Source Type"::Refund then
+            exit(false);
+        if not TempReturnBuffer."Belongs to Return" then
+            exit(false);
+        OutcomeMessage := StrSubstNo(RefundOfAReturnMsg, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempReturnBuffer."Owning Return Name");
+        exit(true);
+    end;
+
+    /// <summary>
+    /// Shopify creates a return's refund while the return is still open, and can list the refund before it links it. A refund with no return, on an order with a return that is not closed yet, therefore waits until that return is closed: then it is either linked and credited with the return, or credited on its own.
+    /// </summary>
+    internal procedure RefundMayJoinOpenReturn(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var WaitingMessage: Text): Boolean
+    var
+        WaitingForOpenReturnMsg: Label 'Waiting until Shopify return %1 of order %2 is closed: Shopify may still link %3 to it. It is then credited with the return, or on its own if the return closes without it.', Comment = '%1 = Shopify return name, %2 = Shopify order name, %3 = Shopify document caption';
+    begin
+        if TempReturnBuffer."Source Type" <> TempReturnBuffer."Source Type"::Refund then
+            exit(false);
+        if TempReturnBuffer."Open Return Name" = '' then
+            exit(false);
+        WaitingMessage := StrSubstNo(WaitingForOpenReturnMsg, TempReturnBuffer."Open Return Name", TempReturnBuffer."Order Name", _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+        exit(true);
+    end;
+
+    /// <summary>
+    /// A refund imported on its own before Shopify linked it to its return has its own credit memo or draft, and crediting the return as well would credit that money twice.
+    /// </summary>
+    internal procedure CheckRefundsNotCreditedOnTheirOwn(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        CheckedRefundIds: List of [Text];
+        PostedDocNo: Code[20];
+        IsCreditMemo: Boolean;
+        CreditedOnItsOwnErr: Label 'Shopify %1 includes refund %2, which Business Central already credited on its own with %3 %4. Crediting the return as well would credit that money twice, so handle this return manually.', Comment = '%1 = Shopify document caption, %2 = Shopify refund id, %3 = document table caption or type, %4 = document no.';
+    begin
+        TempRefundTxnBuffer.Reset();
+        if TempRefundTxnBuffer.FindSet() then
+            repeat
+                if (TempRefundTxnBuffer."Refund Id" <> '') and not CheckedRefundIds.Contains(TempRefundTxnBuffer."Refund Id") then begin
+                    CheckedRefundIds.Add(TempRefundTxnBuffer."Refund Id");
+                    if _SpfyRefundMgt.FindPostedDocumentForReturn(ShopifyStoreCode, "NPR Spfy Legacy Return Source"::Refund, TempRefundTxnBuffer."Refund Id", PostedDocNo, IsCreditMemo) then
+                        if IsCreditMemo then
+                            Error(CreditedOnItsOwnErr, DisplayName, TempRefundTxnBuffer."Refund Id", SalesCrMemoHeader.TableCaption(), PostedDocNo)
+                        else
+                            Error(CreditedOnItsOwnErr, DisplayName, TempRefundTxnBuffer."Refund Id", ReturnReceiptHeader.TableCaption(), PostedDocNo);
+                    if _SpfyRefundMgt.FindDraftForReturn(ShopifyStoreCode, "NPR Spfy Legacy Return Source"::Refund, TempRefundTxnBuffer."Refund Id", SalesHeader) then
+                        Error(CreditedOnItsOwnErr, DisplayName, TempRefundTxnBuffer."Refund Id", SalesHeader."Document Type", SalesHeader."No.");
+                end;
+            until TempRefundTxnBuffer.Next() = 0;
+        TempRefundTxnBuffer.Reset();
+    end;
+
+    /// <summary>
+    /// Refusals before anything is built or adopted: a return that is not closed or carries an exchange. A refund that belongs to a return is not refused; RefundBelongsToReturn closes it.
     /// </summary>
     internal procedure CheckSourceIsImportable(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary)
     var
         ExchangeNotSupportedErr: Label 'Shopify return %1 contains an exchange line. Exchanges are not imported; handle this return manually.', Comment = '%1 = Shopify return name';
-        ReturnNotClosedErr: Label 'Shopify return %1 is %2, not closed, so it is not imported yet. The row is retried; once the return is closed, Discard Draft and Retry queues it again.', Comment = '%1 = Shopify return name, %2 = Shopify return status';
-        RefundOfAReturnErr: Label 'Shopify %1 belongs to a return, so it is imported with that return and not on its own. Dismiss this row.', Comment = '%1 = Shopify document caption';
+        ReturnNotClosedErr: Label 'Shopify return %1 is %2, not closed, so it is not imported yet. It is retried; once the return is closed, %3.', Comment = '%1 = Shopify return name, %2 = Shopify return status, %3 = how to import it again on the active import';
     begin
-        if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Refund then begin
-            if TempReturnBuffer."Belongs to Return" then
-                Error(RefundOfAReturnErr, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"));
+        if TempReturnBuffer."Source Type" = TempReturnBuffer."Source Type"::Refund then
             exit;
-        end;
         if TempReturnBuffer.Status <> 'CLOSED' then
-            Error(ReturnNotClosedErr, TempReturnBuffer."Return Name", TempReturnBuffer.Status);
+            Error(ReturnNotClosedErr, TempReturnBuffer."Return Name", TempReturnBuffer.Status, _SpfyRefundMgt.ImportAgainAction());
         if TempReturnBuffer."Has Exchange Line" then
             Error(ExchangeNotSupportedErr, TempReturnBuffer."Return Name");
     end;
@@ -261,24 +347,25 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
 
     /// <summary>
     /// An order BC never invoiced: not imported yet when BC has no Sales Order for it, or never to be invoiced when Shopify cancelled it, or when its Sales Order has nothing left to post and Shopify shipped nothing, so BC received nothing for it.
-    /// A fulfilled order is shipped and invoiced by the order import whatever was refunded since, so its refund waits for the invoice even while the Sales Order shows nothing to post.
+    /// A fulfilled order is shipped and invoiced by the legacy order import whatever was refunded since, so its refund waits for the invoice even while the Sales Order shows nothing to post.
+    /// The Ecommerce import invoices only what is left, so once it has finished with the order a Sales Order with nothing to post is never invoiced.
     /// </summary>
     local procedure OrderNeverInvoiced(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var Outcome: Enum "NPR Spfy Refund Build Outcome"; var OutcomeMessage: Text): Boolean
     var
         TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
         SalesHeader: Record "Sales Header";
-        WaitingForOrderImportMsg: Label 'Waiting until Business Central has invoiced Shopify order %1, which has no %2 or %3 here yet; %4 is imported then. If the order is never imported here, dismiss it.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Invoice Header table caption, %4 = Shopify document caption';
+        WaitingForOrderImportMsg: Label 'Waiting until Business Central has invoiced Shopify order %1, which has no %2 or %3 here yet; %4 is imported then. If the order is never imported here, %5.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Invoice Header table caption, %4 = Shopify document caption, %5 = how to close it by hand on the active import';
         NothingLeftNeverInvoicedMsg: Label 'Business Central never invoiced Shopify order %1, and its %2 %3 has nothing left to ship or invoice, so Business Central never received money for it and %4 has nothing to credit.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no., %4 = Shopify document caption';
-        WaitingForFulfilledOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1: Shopify has shipped it, but its %2 %3 has nothing to ship or invoice yet. Shopify %4 is imported once the order is invoiced. If %3 cannot be posted, correct it; if the order is never invoiced here, dismiss this row.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no., %4 = Shopify document caption';
+        WaitingForFulfilledOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1: Shopify has shipped it, but its %2 %3 has nothing to ship or invoice yet. Shopify %4 is imported once the order is invoiced. If %3 cannot be posted, correct it; if the order is never invoiced here, %5.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no., %4 = Shopify document caption, %5 = how to close it by hand on the active import';
         CancelledNeverInvoicedMsg: Label 'Shopify order %1 was cancelled before Business Central invoiced any of it, so Business Central never received money for it and %2 has nothing to credit.', Comment = '%1 = Shopify order name, %2 = Shopify document caption';
     begin
         if CollectOrderInvoices(ShopifyStoreCode, TempReturnBuffer."Order Id", TempSalesInvoiceHeader) then
             exit(false);
         // OrderStillOpen ran first, so a Sales Order found here has nothing left to post.
         if FindSalesOrder(ShopifyStoreCode, TempReturnBuffer."Order Id", false, SalesHeader) then begin
-            if TempReturnBuffer."Order Fulfilled" and not TempReturnBuffer."Order Cancelled" then begin
+            if TempReturnBuffer."Order Fulfilled" and not TempReturnBuffer."Order Cancelled" and not _OrderImportFinished then begin
                 Outcome := Outcome::Waiting;
-                OutcomeMessage := StrSubstNo(WaitingForFulfilledOrderMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), SalesHeader."No.", DisplayName);
+                OutcomeMessage := StrSubstNo(WaitingForFulfilledOrderMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), SalesHeader."No.", DisplayName, _SpfyRefundMgt.CloseByHandAction());
             end else begin
                 Outcome := Outcome::"Nothing to Credit";
                 OutcomeMessage := StrSubstNo(NothingLeftNeverInvoicedMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), SalesHeader."No.", DisplayName);
@@ -289,7 +376,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
                 OutcomeMessage := StrSubstNo(CancelledNeverInvoicedMsg, TempReturnBuffer."Order Name", DisplayName);
             end else begin
                 Outcome := Outcome::Waiting;
-                OutcomeMessage := StrSubstNo(WaitingForOrderImportMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), TempSalesInvoiceHeader.TableCaption(), DisplayName);
+                OutcomeMessage := StrSubstNo(WaitingForOrderImportMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), TempSalesInvoiceHeader.TableCaption(), DisplayName, _SpfyRefundMgt.CloseByHandAction());
             end;
         exit(true);
     end;
@@ -522,7 +609,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         ShipmentInvoiced: Dictionary of [Text, Decimal];
         LineItemId: Text;
         StampedQuantity: Decimal;
-        InvoicedOutsideOrderErr: Label 'Shopify order %1 was invoiced in Business Central partly outside its Sales Order, for example from posted shipments, so %2 cannot be measured against its invoices. Handle it manually and dismiss the queue row.', Comment = '%1 = Shopify order name, %2 = Shopify document caption';
+        InvoicedOutsideOrderErr: Label 'Shopify order %1 was invoiced in Business Central partly outside its Sales Order, for example from posted shipments, so %2 cannot be measured against its invoices. Handle it manually and %3.', Comment = '%1 = Shopify order name, %2 = Shopify document caption, %3 = how to close it by hand on the active import';
     begin
         CollectShipmentInvoiced(ShopifyStoreCode, TempReturnBuffer."Order Id", ShipmentInvoiced);
         if ShipmentInvoiced.Count() = 0 then
@@ -533,7 +620,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             if Invoiced.ContainsKey(LineItemId) then
                 StampedQuantity := Invoiced.Get(LineItemId);
             if ShipmentInvoiced.Get(LineItemId) > StampedQuantity then
-                Error(InvoicedOutsideOrderErr, TempReturnBuffer."Order Name", DisplayName);
+                Error(InvoicedOutsideOrderErr, TempReturnBuffer."Order Name", DisplayName, _SpfyRefundMgt.CloseByHandAction());
         end;
     end;
 

@@ -24,10 +24,10 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         OrderGID: Text[100];
         Replayed: Boolean;
         WrongJSONFormatErr: Label 'Unable to serialize Shopify JSON response.';
-        ReturnOrderEntryErr: Label 'A Return Order log entry reached the order details fetch, but returns are imported by the refund engine. This is a programming bug.', Locked = true;
+        ReturnOrderEntryErr: Label 'A %1 log entry reached the order details fetch, but returns and refunds are imported by the refund engine. This is a programming bug.', Locked = true;
     begin
-        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
-            Error(ReturnOrderEntryErr);
+        if SpfyEventLogEntry.IsRefundEngineEntry() then
+            Error(ReturnOrderEntryErr, Format(SpfyEventLogEntry."Document Type"));
 
         OrderGID := 'gid://shopify/Order/' + SpfyEventLogEntry."Shopify ID";
 
@@ -604,14 +604,15 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
     end;
 
     /// <summary>
-    /// The return list plus each order's refunds, for the legacy engine, which also imports refunds made without a return.
+    /// The return list plus each order's refunds, for both engines, which also import refunds made without a return.
     /// </summary>
     [TryFunction]
     internal procedure GetReturnAndRefundList(var HasNext: Boolean; var ShopifyResponse: JsonToken; ShopifyStore: Record "NPR Spfy Store"; var OrdersArr: JsonArray; var Cursor: Text; QueryFilters: Text)
     var
-        ReturnAndRefundListRequest: Label 'query ($queryFilters: String!, $afterCursor: String) { orders(first: 100, after: $afterCursor, query: $queryFilters, sortKey:UPDATED_AT) { edges { node { id name sourceName updatedAt returns(first: 10, query: "status:CLOSED") { edges { node { id name status createdAt closedAt } } pageInfo { endCursor hasNextPage } } refunds(first: 50) { id createdAt return { id } } } } pageInfo { endCursor hasNextPage } } }', Locked = true;
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        ReturnAndRefundListRequest: Label 'query ($queryFilters: String!, $afterCursor: String) { orders(first: 100, after: $afterCursor, query: $queryFilters, sortKey:UPDATED_AT) { edges { node { id name sourceName updatedAt returns(first: 10, query: "status:CLOSED") { edges { node { id name status createdAt closedAt } } pageInfo { endCursor hasNextPage } } refunds(first: %1) { id createdAt return { id } } } } pageInfo { endCursor hasNextPage } } }', Locked = true;
     begin
-        GetOrderListPage(ReturnAndRefundListRequest, HasNext, ShopifyResponse, ShopifyStore, OrdersArr, Cursor, QueryFilters);
+        GetOrderListPage(StrSubstNo(ReturnAndRefundListRequest, SpfyRefundMgt.RefundListSize()), HasNext, ShopifyResponse, ShopifyStore, OrdersArr, Cursor, QueryFilters);
     end;
 
     local procedure GetOrderListPage(RequestText: Text; var HasNext: Boolean; var ShopifyResponse: JsonToken; ShopifyStore: Record "NPR Spfy Store"; var OrdersArr: JsonArray; var Cursor: Text; QueryFilters: Text)

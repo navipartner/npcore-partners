@@ -253,6 +253,7 @@ codeunit 6248621 "NPR Spfy Event Log Mgt."
     /// not only a re-download: each un-parked entry is retried up to the maximum retry count again. That is the
     /// intended shape of the gesture - an operator rewinding the marker is asking for the store to be re-read - but it
     /// is worth showing them how many entries it touched, which is why the count is returned rather than discarded.
+    /// Refund entries ride on the returns marker, so for Return Order the reach includes the Refund entries too.
     /// An entry with a review status (held for review, or credited by hand) is neither touched nor counted.
     /// </summary>
     internal procedure DiscardStoredOrderData(StoreCode: Code[20]; DocType: Enum "NPR SpfyEventLogDocType"): Integer
@@ -262,7 +263,10 @@ codeunit 6248621 "NPR Spfy Event Log Mgt."
         SpfyEventLogEntry.SetCurrentKey(Type, "Store Code", "Document Type", "Processing Status");
         SpfyEventLogEntry.SetRange(Type, SpfyEventLogEntry.Type::"Incoming Sales Order");
         SpfyEventLogEntry.SetRange("Store Code", StoreCode);
-        SpfyEventLogEntry.SetRange("Document Type", DocType);
+        if DocType = DocType::"Return Order" then
+            SpfyEventLogEntry.SetFilter("Document Type", '%1|%2', SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Document Type"::Refund)
+        else
+            SpfyEventLogEntry.SetRange("Document Type", DocType);
         SpfyEventLogEntry.SetRange("Processing Status", SpfyEventLogEntry."Processing Status"::Error);
         SpfyEventLogEntry.SetRange("Review Status", SpfyEventLogEntry."Review Status"::" ");
         exit(DiscardStoredOrderData(SpfyEventLogEntry));

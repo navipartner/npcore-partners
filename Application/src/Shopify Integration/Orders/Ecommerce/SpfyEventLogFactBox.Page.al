@@ -115,7 +115,7 @@ page 6185129 "NPR Spfy Event Log FactBox"
         NotFoundMsg: Label 'Ecommerce document %1 was not found.', Comment = '%1 = External No.';
         ReturnOrderNotFoundMsg: Label '%1 %2 was not found.', Comment = '%1 = Return Order document type caption, %2 = Return Order No.';
     begin
-        if Rec."Document Type" = Rec."Document Type"::"Return Order" then begin
+        if Rec.IsRefundEngineEntry() then begin
             if (Rec."Return Order No." <> '') and SalesHeader.Get(SalesHeader."Document Type"::"Return Order", Rec."Return Order No.") then begin
                 Page.Run(Page::"Sales Return Order", SalesHeader);
                 exit;
@@ -140,11 +140,10 @@ page 6185129 "NPR Spfy Event Log FactBox"
         SalesCrMemoHeader: Record "Sales Cr.Memo Header";
         ReturnReceiptHeader: Record "Return Receipt Header";
         SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
-        SourceDocType: Enum "NPR Spfy Legacy Return Source";
         PostedDocNo: Code[20];
         IsCreditMemo: Boolean;
     begin
-        if not SpfyRefundMgt.FindPostedDocumentForReturn(Rec."Store Code", SourceDocType::Return, Rec."Shopify ID", PostedDocNo, IsCreditMemo) then
+        if not SpfyRefundMgt.FindPostedDocumentForReturn(Rec."Store Code", Rec.RefundSourceDocType(), Rec."Shopify ID", PostedDocNo, IsCreditMemo) then
             exit(false);
         if IsCreditMemo then begin
             if not SalesCrMemoHeader.Get(PostedDocNo) then

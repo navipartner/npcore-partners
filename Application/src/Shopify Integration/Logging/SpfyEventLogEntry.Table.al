@@ -275,6 +275,31 @@ table 6150989 "NPR Spfy Event Log Entry"
         EventBillingClient.RegisterEvent(Rec.SystemId, Enum::"NPR Billing Event Type"::ECOM_SHOPIFY_ORDERS_COUNT, 1, MetadataJson.AsToken());
     end;
 #endif
+    /// <summary>
+    /// Whether the shared refund engine processes this entry: a return or a refund, as opposed to an order.
+    /// </summary>
+    internal procedure IsRefundEngineEntry(): Boolean
+    begin
+        exit(("Document Type" = "Document Type"::"Return Order") or ("Document Type" = "Document Type"::Refund));
+    end;
+
+    /// <summary>
+    /// The source type the refund engine stamps and finds this entry's documents by.
+    /// </summary>
+    internal procedure RefundSourceDocType() SourceDocType: Enum "NPR Spfy Legacy Return Source"
+    var
+        NotARefundEngineEntryErr: Label 'A %1 log entry has no refund engine source type. This is a programming bug.', Locked = true;
+    begin
+        case "Document Type" of
+            "Document Type"::"Return Order":
+                exit(SourceDocType::Return);
+            "Document Type"::Refund:
+                exit(SourceDocType::Refund);
+            else
+                Error(NotARefundEngineEntryErr, Format("Document Type"));
+        end;
+    end;
+
     internal procedure ShowRelatedEntities()
     var
         SalesHeader: Record "Sales Header";
@@ -283,13 +308,14 @@ table 6150989 "NPR Spfy Event Log Entry"
         OrderMgt: Codeunit "NPR Spfy Order Mgt.";
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         SpfyEcomSalesDocPrcssr: Codeunit "NPR Spfy Event Log DocProcessr";
+        IncomingDocFound: Boolean;
 #endif
         NoRelatedDocsFoundErr: Label 'No related documents found for the line.';
     begin
         case Type of
             Type::"Incoming Sales Order":
                 begin
-                    if "Document Type" = "Document Type"::"Return Order" then
+                    if IsRefundEngineEntry() then
                         AddReturnDocuments(TempSpfyRelatedDocument)
                     else begin
                         if OrderMgt.FindSalesOrder("Store Code", "Shopify ID", SalesHeader) then
@@ -305,7 +331,8 @@ table 6150989 "NPR Spfy Event Log Entry"
                                 until TempSalesInvHeader.Next() = 0;
                     end;
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
-                    if SpfyEcomSalesDocPrcssr.FindIncomingEcommerceDocument(Rec) then begin
+                    IncomingDocFound := SpfyEcomSalesDocPrcssr.FindIncomingEcommerceDocument(Rec);
+                    if IncomingDocFound then begin
                         case true of
                             Rec."Document Type" = "Document Type"::Order:
                                 TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Incoming Ecommerce Order";
@@ -337,9 +364,10 @@ table 6150989 "NPR Spfy Event Log Entry"
         PostedDocNo: Code[20];
         IsCreditMemo: Boolean;
     begin
-        if SpfyRefundMgt.FindDraftForReturn("Store Code", SourceDocType::Return, "Shopify ID", SalesHeader) then
+        SourceDocType := RefundSourceDocType();
+        if SpfyRefundMgt.FindDraftForReturn("Store Code", SourceDocType, "Shopify ID", SalesHeader) then
             TempSpfyRelatedDocument.AddSalesHeader(SalesHeader);
-        if not SpfyRefundMgt.FindPostedDocumentForReturn("Store Code", SourceDocType::Return, "Shopify ID", PostedDocNo, IsCreditMemo) then
+        if not SpfyRefundMgt.FindPostedDocumentForReturn("Store Code", SourceDocType, "Shopify ID", PostedDocNo, IsCreditMemo) then
             exit;
         if IsCreditMemo then
             TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Posted Sales Credit Memo"

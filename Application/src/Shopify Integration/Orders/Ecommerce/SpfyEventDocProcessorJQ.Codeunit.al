@@ -56,7 +56,7 @@ codeunit 6248591 "NPR Spfy Event Doc ProcessorJQ"
         SpfyEventLogEntry.SetFilter("Processing Status", '%1|%2|%3', SpfyEventLogEntry."Processing Status"::Ready, SpfyEventLogEntry."Processing Status"::Error, SpfyEventLogEntry."Processing Status"::Postponed);
         SetStillRetriedFilter(SpfyEventLogEntry);
         SpfyEventLogEntry.SetFilter("Not Before Date-Time", '<=%1', CurrentDateTime());
-        SpfyEventLogEntry.SetFilter("Document Type", '%1|%2', SpfyEventLogEntry."Document Type"::Order, SpfyEventLogEntry."Document Type"::"Return Order");
+        SpfyEventLogEntry.SetFilter("Document Type", '%1|%2|%3', SpfyEventLogEntry."Document Type"::Order, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Document Type"::Refund);
         SpfyEventLogEntry.SetFilter("Bucket Id", BucketFilter);
         SpfyEventLogEntry.SetRange("Review Status", SpfyEventLogEntry."Review Status"::" ");
     end;

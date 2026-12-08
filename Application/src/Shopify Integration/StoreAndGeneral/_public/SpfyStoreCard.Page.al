@@ -515,7 +515,7 @@ page 6184704 "NPR Spfy Store Card"
                 }
                 field("Get Returns Starting From"; Rec."Get Returns Starting From")
                 {
-                    ToolTip = 'Specifies from when completed returns are imported. Returns closed before then are skipped and left to manual handling. With the Shopify Ecommerce Order Experience on, orders updated since then are scanned for returns.';
+                    ToolTip = 'Specifies from when completed returns are imported. Returns closed before then are skipped and left to manual handling. With the Shopify Ecommerce Order Experience on, orders updated since then are scanned for returns and refunds.';
                     ApplicationArea = NPRShopify;
                     ShowMandatory = true;
                 }
@@ -523,7 +523,7 @@ page 6184704 "NPR Spfy Store Card"
                 {
                     Caption = 'Last Returns Imported At';
                     Visible = _EcomFeatureEnabled;
-                    ToolTip = 'Specifies the date and time returns were last imported from the Shopify store. On the next run, the system scans Shopify orders updated after this point and imports their closed returns. Setting it to an earlier time makes the import job re-scan that period, and the stored Shopify order data of the store''s failed return log entries is discarded so that they download the return again.';
+                    ToolTip = 'Specifies the date and time returns were last imported from the Shopify store. On the next run, the system scans Shopify orders updated after this point and imports their closed returns and the refunds made without a return. Setting it to an earlier time makes the import job re-scan that period, and the stored Shopify order data of the store''s failed return and refund log entries is discarded so that they download the return or refund again.';
                     ApplicationArea = NPRShopify;
                     Importance = Additional;
 
@@ -550,7 +550,7 @@ page 6184704 "NPR Spfy Store Card"
                     field("Ret. Shipping Refund G/L Acc."; Rec."Ret. Shipping Refund G/L Acc.") { ToolTip = 'Specifies the account for a refunded shipping cost. A return or refund that refunds shipping is refused while it is blank.'; ApplicationArea = NPRShopify; }
                     field("Return Fee G/L Account No."; Rec."Return Fee G/L Account No.") { ToolTip = 'Specifies the account for fees Shopify withheld from the refund. Its VAT posting setup decides whether the fee carries VAT.'; ApplicationArea = NPRShopify; }
                     field("Refund Discrepancy G/L Acc."; Rec."Refund Discrepancy G/L Acc.") { ToolTip = 'Specifies the account for money refunded beyond the lines, such as a goodwill amount or a discount given after the sale. Goodwill takes this account''s VAT; a discount takes the VAT of its line.'; ApplicationArea = NPRShopify; }
-                    field("Get Refunds Starting From"; Rec."Get Refunds Starting From") { Visible = not _EcomFeatureEnabled; ToolTip = 'Specifies from when refunds made without a return are imported. Older refunds, and refunds before Get Returns Starting From, are skipped as credited by hand. Blank uses Get Returns Starting From.'; ApplicationArea = NPRShopify; }
+                    field("Get Refunds Starting From"; Rec."Get Refunds Starting From") { ToolTip = 'Specifies from when refunds made without a return are imported, on the legacy and on the Ecommerce import. Older refunds, and refunds before Get Returns Starting From, are skipped as credited by hand. Blank uses Get Returns Starting From.'; ApplicationArea = NPRShopify; }
                     field("Refund Item Charge No."; Rec."Refund Item Charge No.") { ToolTip = 'Specifies the item charge that credits a line Shopify refunded without the goods coming back. The charge is assigned to the original shipment, so the sale is reduced and no stock is created.'; ApplicationArea = NPRShopify; }
                     field("Return Generic Item No."; Rec."Return Generic Item No.") { ToolTip = 'Specifies the non-inventory item used for returned products whose SKU starts with the generic prefix and never exists in Business Central.'; ApplicationArea = NPRShopify; }
                     field("Return Generic SKU Prefix"; Rec."Return Generic SKU Prefix") { ToolTip = 'Specifies the SKU prefix that marks per-order products to import on the generic item.'; ApplicationArea = NPRShopify; }

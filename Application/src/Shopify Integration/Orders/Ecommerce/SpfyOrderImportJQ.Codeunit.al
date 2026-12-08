@@ -217,7 +217,7 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         repeat
             if EcomJobManagement.ApplicationChanged() then
                 exit;
-            if not SpfyAPIOrderHelper.GetReturnList(HasNext, ShopifyResponse, ShopifyStore, OrdersArr, Cursor, QueryFilters) then begin
+            if not SpfyAPIOrderHelper.GetReturnAndRefundList(HasNext, ShopifyResponse, ShopifyStore, OrdersArr, Cursor, QueryFilters) then begin
                 LogError(GetLastErrorText(), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
                 exit;
             end;
@@ -233,6 +233,8 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
         OrderTkn: JsonToken;
         OrderNode: JsonToken;
         ReturnsNode: JsonToken;
+        RefundsNode: JsonToken;
+        OrderGID: Text;
         ReturnProcessed: Boolean;
     begin
         foreach OrderTkn in OrdersArr do begin
@@ -242,11 +244,103 @@ codeunit 6248579 "NPR Spfy Order Import JQ"
 
             OrderTkn.SelectToken('node', OrderNode);
             UpdateSessionMax(ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order", JsonHelper.GetJDT(OrderNode, 'updatedAt', true));
-            if OrderNode.SelectToken('returns', ReturnsNode) then
-                if ProcessOrderReturns(ShopifyStore, JsonHelper.GetJText(OrderNode, 'id', true), ReturnsNode) then
-                    ReturnProcessed := true;
+            // Orders the POS sync created are never imported here, and their returns and refunds mirror POS sales BC already holds.
+            if OrderMgt.EligibleSourceName(JsonHelper.GetJText(OrderNode, 'sourceName', false)) then begin
+                OrderGID := JsonHelper.GetJText(OrderNode, 'id', true);
+                if OrderNode.SelectToken('returns', ReturnsNode) then
+                    if ProcessOrderReturns(ShopifyStore, OrderGID, ReturnsNode) then
+                        ReturnProcessed := true;
+                if OrderNode.SelectToken('refunds', RefundsNode) then
+                    if RefundsNode.IsArray() then
+                        if ProcessOrderRefunds(ShopifyStore, OrderGID, JsonHelper.GetJText(OrderNode, 'name', false), RefundsNode.AsArray()) then
+                            ReturnProcessed := true;
+            end;
         end;
         exit(ReturnProcessed);
+    end;
+
+    local procedure ProcessOrderRefunds(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; OrderName: Text; RefundsArr: JsonArray) RefundProcessed: Boolean
+    var
+        SpfyEcomSalesDocPrcssr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        RefundNode: JsonToken;
+        RefundPageFullTxt: Label 'Order %1 has %2 refunds, the most the order list reads, so more may exist and were not read.', Comment = '%1 = order name, %2 = refund count', Locked = true;
+    begin
+        foreach RefundNode in RefundsArr do begin
+            if EcomJobManagement.ApplicationChanged() then
+                exit;
+            // A refund that belongs to a return is left to the return path.
+            if not SpfyRefundMgt.RefundHasReturn(RefundNode) then
+                if ProcessRefund(ShopifyStore, OrderGID, OrderName, RefundNode) then begin
+                    RefundProcessed := true;
+                    _OrdersLoggedInCycle += 1;
+                end;
+        end;
+        // A full page of this unpaged list may hide refunds a re-read of it cannot reach, so the marker moves on. Telemetry only: no error is raised,
+        // and a Sentry report would use up the store's hourly slot for real return import failures.
+        if RefundsArr.Count() >= SpfyRefundMgt.RefundListSize() then
+            SpfyEcomSalesDocPrcssr.LogTelemetry(StrSubstNo(RefundPageFullTxt, OrderName, RefundsArr.Count()), 'NPR_ShopifyAPI_RefundListFull');
+    end;
+
+    internal procedure ProcessRefund(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; OrderName: Text; RefundNode: JsonToken): Boolean
+    var
+        LogNode: JsonObject;
+        RefundGID: Text;
+        CreatedAt: Text;
+    begin
+        ClearLastError();
+        RefundGID := JsonHelper.GetJText(RefundNode, 'id', false);
+        if not ValidateRefund(ShopifyStore, RefundNode, RefundGID, OrderName) then
+            exit(false);
+        // A refund has no name of its own and is dated by its creation, so the log entry takes the order's name and createdAt as closedAt.
+        CreatedAt := JsonHelper.GetJText(RefundNode, 'createdAt', false);
+        LogNode.Add('id', RefundGID);
+        LogNode.Add('name', OrderName);
+        LogNode.Add('createdAt', CreatedAt);
+        LogNode.Add('closedAt', CreatedAt);
+        if InsertShopifyLog(LogNode.AsToken(), "NPR SpfyAPIDocumentStatus"::Closed, "NPR SpfyEventLogDocType"::Refund, ShopifyStore, OrderMgt.GetNumericId(OrderGID)) then
+            exit(true);
+        LogError(GetRefundErrorText(RefundGID, OrderName), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
+        exit(false);
+    end;
+
+    local procedure ValidateRefund(ShopifyStore: Record "NPR Spfy Store"; RefundNode: JsonToken; RefundGID: Text; OrderName: Text): Boolean
+    var
+        SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        RefundId: Text[30];
+        CreatedAt: DateTime;
+        StartingFrom: DateTime;
+    begin
+        if not TryGetRefundId(RefundGID, RefundId) then begin
+            LogError(GetRefundErrorText(RefundGID, OrderName), ShopifyStore.Code, "NPR SpfyEventLogDocType"::"Return Order");
+            exit(false);
+        end;
+        // Refunds made before refunds were imported were credited by hand; the later of the two start dates applies, as on the legacy path.
+        StartingFrom := SpfyRefundMgt.RefundsStartingFrom(ShopifyStore);
+        CreatedAt := JsonHelper.GetJDT(RefundNode, 'createdAt', false);
+        if (CreatedAt <> 0DT) and (CreatedAt < StartingFrom) then
+            exit(false);
+        if SpfyAPIEventLogMgt.LogEntryExist(RefundId, "NPR SpfyAPIDocumentStatus"::Closed, ShopifyStore.Code, "NPR SpfyEventLogDocType"::Refund) then
+            exit(false);
+        exit(true);
+    end;
+
+    [TryFunction]
+    local procedure TryGetRefundId(RefundGID: Text; var RefundId: Text[30])
+    var
+        MissingIdErr: Label 'The refund has no id. This is a programming bug.', Locked = true;
+    begin
+        if RefundGID = '' then
+            Error(MissingIdErr);
+        RefundId := OrderMgt.GetNumericId(RefundGID);
+    end;
+
+    local procedure GetRefundErrorText(RefundGID: Text; OrderName: Text) ErrMsg: Text
+    var
+        RefundFailedTxt: Label 'Import Refund %1 of order %2 failed with error: %3', Comment = '%1=Refund GID; %2=Order name; %3=GetLastErrorText()', Locked = true;
+    begin
+        ErrMsg := StrSubstNo(RefundFailedTxt, RefundGID, OrderName, GetLastErrorText());
     end;
 
     local procedure ProcessOrderReturns(ShopifyStore: Record "NPR Spfy Store"; OrderGID: Text; ReturnsNode: JsonToken) ReturnProcessed: Boolean

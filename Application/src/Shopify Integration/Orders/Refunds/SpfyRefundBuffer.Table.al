@@ -25,6 +25,8 @@ table 6059917 "NPR Spfy Refund Buffer"
         field(140; "Posting DateTime"; DateTime) { Caption = 'Posting DateTime'; DataClassification = SystemMetadata; }
         field(150; "Source Created At"; DateTime) { Caption = 'Source Created At'; DataClassification = SystemMetadata; }
         field(160; "Belongs to Return"; Boolean) { Caption = 'Belongs to Return'; DataClassification = SystemMetadata; }
+        field(200; "Owning Return Name"; Text[50]) { Caption = 'Owning Return Name'; DataClassification = SystemMetadata; }
+        field(4; "Open Return Name"; Text[50]) { Caption = 'Open Return Name'; DataClassification = SystemMetadata; }
         field(170; "Other Refunds Incomplete"; Boolean) { Caption = 'Other Refunds Incomplete'; DataClassification = SystemMetadata; }
         field(180; "Order Cancelled"; Boolean) { Caption = 'Order Cancelled'; DataClassification = SystemMetadata; }
         field(190; "Pending Refund Txns"; Integer) { Caption = 'Pending Refund Transactions'; DataClassification = SystemMetadata; }

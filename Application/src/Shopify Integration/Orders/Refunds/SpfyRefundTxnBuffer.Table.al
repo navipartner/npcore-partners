@@ -19,6 +19,7 @@ table 6059954 "NPR Spfy Refund Txn Buffer"
         field(100; "Processed At"; DateTime) { Caption = 'Processed At'; DataClassification = SystemMetadata; }
         field(110; "Created At"; DateTime) { Caption = 'Created At'; DataClassification = SystemMetadata; }
         field(120; "Credit Card Company"; Text[100]) { Caption = 'Credit Card Company'; DataClassification = SystemMetadata; }
+        field(1; "Refund Id"; Text[30]) { Caption = 'Refund Id'; DataClassification = SystemMetadata; }
     }
     keys { key(PK; "Return Id", "Line No.") { Clustered = true; } }
 }

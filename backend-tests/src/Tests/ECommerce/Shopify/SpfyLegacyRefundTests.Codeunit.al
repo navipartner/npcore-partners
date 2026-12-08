@@ -744,9 +744,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         Response: JsonToken;
     begin
-        // [SCENARIO] A refund that belongs to a return is flagged, so the import can refuse it and leave it to the return.
+        // [SCENARIO] A refund that belongs to a return is flagged with the return's name, so the import can leave it to the return and say which one.
         // [GIVEN] A refund detail whose return is set
-        Response.ReadFrom(_Lib.BelongingToReturn(_Lib.RefundDetailResponse('2301916', '2301016', '#2301016', '2026-09-22T08:00:00Z', true, '', '', _ReturnLib.OrderAdjustmentJson(-10, 0, 'REFUND_DISCREPANCY'), _ReturnLib.RefundTxnJson('2301816', 'bogus', 10, _ReturnLib.Lcy(), '')), '2301999'));
+        Response.ReadFrom(_Lib.BelongingToReturn(_Lib.RefundDetailResponse('2301916', '2301016', '#2301016', '2026-09-22T08:00:00Z', true, '', '', _ReturnLib.OrderAdjustmentJson(-10, 0, 'REFUND_DISCREPANCY'), _ReturnLib.RefundTxnJson('2301816', 'bogus', 10, _ReturnLib.Lcy(), '')), '2301999', '#2301016-R1'));
 
         // [WHEN] The detail is parsed
         SpfyRefundAPI.ParseRefundDetail('SPFYLRSTORE', '2301916', Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
@@ -754,6 +754,8 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [THEN] The header says it belongs to a return
         _Assert.IsTrue(TempReturnBuffer.Get('2301916'), 'The refund header is parsed.');
         _Assert.IsTrue(TempReturnBuffer."Belongs to Return", 'A refund of a return must be flagged.');
+        // [THEN] The header names the return
+        _Assert.AreEqual('#2301016-R1', TempReturnBuffer."Owning Return Name", 'The return the refund belongs to must be named.');
     end;
 
     [Test]
@@ -982,7 +984,7 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
     end;
 
     [Test]
-    procedure Import_RefundBelongingToAReturn_IsRefused()
+    procedure Import_RefundBelongingToAReturn_NothingToCredit()
     var
         QueueRow: Record "NPR Spfy NC Return Queue";
         MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
@@ -993,7 +995,7 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         ShipmentNo: Code[20];
         Succeeded: Boolean;
     begin
-        // [SCENARIO] A refund that turns out to belong to a return is left to the return: the refund row is refused and nothing is built.
+        // [SCENARIO] A refund that turns out to belong to a return is left to the return: its own row ends Nothing to Credit with a note naming the return, and nothing is built.
         // [GIVEN] A legacy-path store and an order invoiced before the refund
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '2301021', '2301721', 1, 100, ShipmentNo);
@@ -1006,9 +1008,13 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [WHEN] The import runs
         Succeeded := _ReturnLib.RunImport(QueueRow, MockClient);
 
-        // [THEN] It is refused and no Return Order exists
-        _Assert.IsFalse(Succeeded, 'A refund of a return must be refused on its own row.');
-        _Assert.IsTrue(StrPos(GetLastErrorText(), 'belongs to a return') > 0, 'The error must say the refund belongs to a return: ' + GetLastErrorText());
+        // [THEN] The row is Nothing to Credit, naming the return (by id, as the detail carries no name)
+        _Assert.IsTrue(Succeeded, 'A refund of a return must close its own row without an error: ' + GetLastErrorText());
+        QueueRow.FindSourceDoc(StoreCode, QueueRow."Source Doc. Type"::Refund, '2301921');
+        _Assert.AreEqual(QueueRow.Status::"Nothing to Credit", QueueRow.Status, 'The return credits the refund, so its own row has nothing to credit.');
+        _Assert.IsTrue(StrPos(QueueRow."Outcome Note", 'belongs to return 2301998') > 0, 'The note must name the return: ' + QueueRow."Outcome Note");
+
+        // [THEN] No Return Order exists
         _Lib.AssertNoReturnOrder(CustomerNo);
     end;
 
@@ -2188,6 +2194,98 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
 
         // [THEN] It refuses, naming the queue
         _Assert.IsTrue(StrPos(_CapturedMessage, QueueRow.TableCaption()) > 0, 'The message must name the legacy return queue.');
+    end;
+
+    [Test]
+    [HandlerFunctions('CaptureMessage')]
+    procedure FeatureFlagOff_IsRefusedWhileARefundEntryIsPostponed()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Feature: Record "NPR Feature";
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+    begin
+        // [SCENARIO] Switching the Ecommerce feature off is refused while a Refund entry is Postponed, because no job would import it afterwards.
+        // [GIVEN] No Ready or Error entries left over from other tests, and a Postponed Refund entry
+        InsertPostponedEntry(LogEntry, '2330521', LogEntry."Document Type"::Refund);
+        Feature.Get(ShopifyEcommOrderExp.GetFeatureId());
+        Clear(_CapturedMessage);
+
+        // [WHEN] The pre-flight check for disabling runs
+        Feature.Enabled := false;
+        asserterror ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
+
+        // [THEN] It refuses, naming the event log and the waiting returns or refunds
+        _Assert.IsTrue(StrPos(_CapturedMessage, LogEntry.TableCaption()) > 0, 'The message must name the event log: ' + _CapturedMessage);
+        _Assert.IsTrue(StrPos(_CapturedMessage, 'waiting to be imported') > 0, 'The message must say returns or refunds are waiting: ' + _CapturedMessage);
+    end;
+
+    [Test]
+    [HandlerFunctions('CaptureMessage')]
+    procedure FeatureFlagOff_IsRefusedWhileAReturnOrderEntryIsPostponed()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Feature: Record "NPR Feature";
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+    begin
+        // [SCENARIO] Switching the Ecommerce feature off is refused while a Return Order entry is Postponed.
+        // [GIVEN] No Ready or Error entries left over from other tests, and a Postponed Return Order entry
+        InsertPostponedEntry(LogEntry, '2330522', LogEntry."Document Type"::"Return Order");
+        Feature.Get(ShopifyEcommOrderExp.GetFeatureId());
+        Clear(_CapturedMessage);
+
+        // [WHEN] The pre-flight check for disabling runs
+        Feature.Enabled := false;
+        asserterror ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
+
+        // [THEN] It refuses, naming the event log and the waiting returns or refunds
+        _Assert.IsTrue(StrPos(_CapturedMessage, LogEntry.TableCaption()) > 0, 'The message must name the event log: ' + _CapturedMessage);
+        _Assert.IsTrue(StrPos(_CapturedMessage, 'waiting to be imported') > 0, 'The message must say returns or refunds are waiting: ' + _CapturedMessage);
+    end;
+
+    [Test]
+    procedure FeatureFlagOff_IsAllowedWhileAnOrderEntryIsPostponed()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Feature: Record "NPR Feature";
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+    begin
+        // [SCENARIO] A Postponed Order entry does not stop the Ecommerce feature from being switched off, as before.
+        // [GIVEN] No Ready or Error entries left over from other tests, and a Postponed Order entry
+        InsertPostponedEntry(LogEntry, '2330523', LogEntry."Document Type"::Order);
+        Feature.Get(ShopifyEcommOrderExp.GetFeatureId());
+
+        // [WHEN] The pre-flight check for disabling runs, with no handlers, so any message or question would fail the test
+        Feature.Enabled := false;
+        ShopifyEcommOrderExp.CheckForUnprocessedEntries(Feature);
+
+        // [THEN] The check passed and the entry is still Postponed
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Postponed, LogEntry."Processing Status", 'The check must change nothing.');
+    end;
+
+    /// <summary>
+    /// Clears the Ready, Error and Postponed entries that other tests left, since the pre-flight check scans the whole table, then logs one Postponed entry of the given document type.
+    /// </summary>
+    local procedure InsertPostponedEntry(var LogEntry: Record "NPR Spfy Event Log Entry"; ShopifyId: Text[30]; DocType: Enum "NPR SpfyEventLogDocType")
+    var
+        ImportLib: Codeunit "NPR Library Spfy Import";
+        ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        LogEntry.Reset();
+        LogEntry.SetFilter("Processing Status", '%1|%2|%3', LogEntry."Processing Status"::Ready, LogEntry."Processing Status"::Error, LogEntry."Processing Status"::Postponed);
+        LogEntry.SetRange("Review Status", LogEntry."Review Status"::" ");
+        LogEntry.DeleteAll();
+        LogEntry.Reset();
+
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        ShopifyEcommOrderExp.SetFeatureEnabled(false);
+        ImportLib.InsertOrderLogEntry(LogEntry, StoreCode, ShopifyId, DocType, LogEntry."Document Status"::Closed, CurrentDateTime());
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Postponed;
+        LogEntry.Modify();
     end;
 
     [Test]
@@ -4685,6 +4783,54 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         _Assert.AreEqual(QueueRow.Status::"Nothing to Credit", QueueRow.Status, 'A refund of an order cancelled before any invoice has nothing to credit.');
         _Assert.IsTrue(StrPos(QueueRow."Outcome Note", '#2302701') > 0, 'The note must name the order: ' + QueueRow."Outcome Note");
         _Lib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure Import_RefundCreditedByHandOnTheEcommercePath_HasNothingToCredit()
+    var
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        ImportLib: Codeunit "NPR Library Spfy Import";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+        PostedDocNo: Code[20];
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] A queued refund that the user marked as credited by hand on the Ecommerce event log ends Nothing to Credit with a note naming the event log, and nothing is built or posted, so the customer is not credited twice after switching back to the legacy path.
+        // [GIVEN] A legacy-path store and order 2320821 of one unit at 100, invoiced and paid
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _Lib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '2320821', '2320831', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Refund entry of refund 2320921 of that order, marked as credited by hand on the Ecommerce path
+        ImportLib.InsertOrderLogEntry(LogEntry, StoreCode, '2320921', LogEntry."Document Type"::Refund, LogEntry."Document Status"::Closed, CurrentDateTime());
+        LogEntry."Processing Status" := LogEntry."Processing Status"::"Nothing to Credit";
+        LogEntry."Review Status" := LogEntry."Review Status"::"Credited by Hand";
+        LogEntry.Modify();
+
+        // [GIVEN] A queued row of the refund, with Shopify answering a card refund of 100 that restocks the unit
+        _Lib.InsertRefundQueueRow(StoreCode, '2320921', '2320821', '#2320821', QueueRow);
+        MockClient.AddResponse('GetRefund', _Lib.RefundDetailResponse('2320921', '2320821', '#2320821', _Lib.RefundTimeAfterNow(), true, _Lib.RefundLineJson('2320831', Sku, 1, 'RETURN', '71001', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('2320941', 'shopify_payments', 100, _ReturnLib.Lcy(), '')));
+        MockClient.AddResponse('GetOrderRefunds', _Lib.OrderRefundsResponse('2320821', _Lib.RefundListItemJson('2320921', '2026-09-20T10:00:00Z', '')));
+
+        // [WHEN] The import runs
+        Succeeded := _ReturnLib.RunImport(QueueRow, MockClient);
+
+        // [THEN] The row ends Nothing to Credit with a note naming the refund and the event log
+        _Assert.IsTrue(Succeeded, 'Nothing to credit is not an error: ' + GetLastErrorText());
+        QueueRow.FindSourceDoc(StoreCode, QueueRow."Source Doc. Type"::Refund, '2320921');
+        _Assert.AreEqual(QueueRow.Status::"Nothing to Credit", QueueRow.Status, 'A refund credited by hand on the Ecommerce path must not be credited: ' + QueueRow."Outcome Note");
+        _Assert.IsTrue(StrPos(QueueRow."Outcome Note", 'refund 2320921 of order #2320821 was marked as credited by hand') > 0, 'The note must name the refund and say it was credited by hand: ' + QueueRow."Outcome Note");
+        _Assert.IsTrue(StrPos(QueueRow."Outcome Note", LogEntry.TableCaption()) > 0, 'The note must name the event log: ' + QueueRow."Outcome Note");
+
+        // [THEN] No Return Order and no posted document carry the refund id
+        _Assert.IsFalse(SpfyRefundMgt.FindDraftForReturn(StoreCode, QueueRow."Source Doc. Type"::Refund, '2320921', SalesHeader), 'No Return Order may be built for a refund credited by hand.');
+        _Assert.IsFalse(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, QueueRow."Source Doc. Type"::Refund, '2320921', PostedDocNo), 'Nothing may be posted for a refund credited by hand.');
     end;
 
     [Test]
