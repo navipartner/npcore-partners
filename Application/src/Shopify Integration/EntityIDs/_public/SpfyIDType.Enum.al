@@ -20,7 +20,10 @@ enum 6014657 "NPR Spfy ID Type"
     {
         Caption = 'Default Address ID';
     }
-    // 4 is kept for a Return ID, so return, refund and discount ids can sit together.
+    value(4; "Return ID")
+    {
+        Caption = 'Return ID';
+    }
     value(5; "Refund ID")
     {
         Caption = 'Refund ID';

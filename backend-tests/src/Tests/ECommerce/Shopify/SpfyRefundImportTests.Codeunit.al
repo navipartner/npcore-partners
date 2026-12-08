@@ -49,7 +49,7 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
 
         // [THEN] The Return Order the buffer names carries the return id and the store code
         _Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", TempImportBuffer."Sales Header Doc. No."), 'The buffer must name the Return Order.');
-        _Assert.AreEqual('2801', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'Entry ID must be the return id.');
+        _Assert.AreEqual('2801', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'Return ID must be the return id.');
         _Assert.AreEqual(StoreCode, SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code"), 'Store Code must be stamped.');
 
         // [THEN] Its payment lines pay out the refund
@@ -245,6 +245,523 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
 
         // [THEN] The outcome is blank
         _Assert.AreEqual(TempImportBuffer.Outcome::" ", TempImportBuffer.Outcome, 'A failed import must not leave a stale outcome.');
+    end;
+
+    [Test]
+    procedure Import_Return_StampsReturnId()
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The Return Order built for a Shopify return carries the return id under its own Return ID type, not as the Entry ID an order's id uses.
+        // [GIVEN] A store with automatic posting switched off
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        ShopifyStore."Post Returns Automatically" := false;
+        ShopifyStore.Modify();
+
+        // [GIVEN] A return of 2 units refunded 500 by card, answered by the mock, and a buffer naming it
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2806', '92806', '#92806', Sku, '601', 2, 400, 100, 13, '71001', _ReturnLib.RefundTxnJson('1', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2806', '92806');
+
+        // [WHEN] The import runs
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The Return Order carries the return id as its Return ID and no Entry ID
+        _Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", TempImportBuffer."Sales Header Doc. No."), 'The buffer must name the Return Order.');
+        _Assert.AreEqual('2806', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'Return ID must be the return id.');
+        _Assert.AreEqual(0, CountStamps(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'A return must not carry an Entry ID.');
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_RetypesLegacyAndEcomReturns()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade re-types the Entry ID stamps of Shopify returns to Return ID and keeps their store: a Return Order and a return receipt whose return has a settlement row, and a credit memo posted from a Return Order whose return has an Ecommerce return document.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A Return Order stamped Entry ID 2811, with a settlement row for return 2811
+        RemoveReturnEvidence(StoreCode, '2811');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2811', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2811', SalesHeader);
+        InsertReturnSettlement(StoreCode, '2811', 'RO-RI2811');
+
+        // [GIVEN] A credit memo posted from Return Order RO-RI2812, stamped Entry ID 2812, with an Ecommerce return document 2812
+        RemoveReturnEvidence(StoreCode, '2812');
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-RI2812', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2812');
+        SetCrMemoReturnOrderNo('SCM-RI2812', 'RO-RI2812');
+        InsertEcomReturnHeader('2812');
+
+        // [GIVEN] A return receipt stamped Entry ID 2813, with a settlement row for return 2813
+        RemoveReturnEvidence(StoreCode, '2813');
+        _ReturnLib.InsertPostedReceiptStamped('RR-RI2813', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2813', 'RO-RI2813');
+        InsertReturnSettlement(StoreCode, '2813', 'RO-RI2813');
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The Return Order carries Return ID 2811, no Entry ID and its store
+        AssertRetyped(SalesHeader.RecordId(), '2811', StoreCode);
+        // [THEN] The credit memo carries Return ID 2812, no Entry ID and its store
+        SalesCrMemoHeader.Get('SCM-RI2812');
+        AssertRetyped(SalesCrMemoHeader.RecordId(), '2812', StoreCode);
+        // [THEN] The return receipt carries Return ID 2813, no Entry ID and its store
+        ReturnReceiptHeader.Get('RR-RI2813');
+        AssertRetyped(ReturnReceiptHeader.RecordId(), '2813', StoreCode);
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_LeavesOrderStampsAlone()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade keeps the Entry ID of a document it cannot tell is a Shopify return: a credit memo not posted from a Return Order, even when a return has the same id, and a Return Order whose id no settlement row or Ecommerce return document names.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A credit memo with no Return Order No., stamped Entry ID 2814, while a settlement row names a return 2814
+        RemoveReturnEvidence(StoreCode, '2814');
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-RI2814', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2814');
+        SetCrMemoReturnOrderNo('SCM-RI2814', '');
+        InsertReturnSettlement(StoreCode, '2814', 'RO-RI2814');
+
+        // [GIVEN] A Return Order stamped Entry ID 2815, with neither a settlement row nor an Ecommerce return document for 2815
+        RemoveReturnEvidence(StoreCode, '2815');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2815', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2815', SalesHeader);
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The credit memo keeps its Entry ID and gets no Return ID
+        SalesCrMemoHeader.Get('SCM-RI2814');
+        _Assert.AreEqual('2814', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'A credit memo not posted from a Return Order must keep its Entry ID.');
+        _Assert.AreEqual('', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'A credit memo not posted from a Return Order must not get a Return ID.');
+        // [THEN] The Return Order keeps its Entry ID and gets no Return ID
+        _Assert.AreEqual('2815', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'A Return Order not known as a Shopify return must keep its Entry ID.');
+        _Assert.AreEqual('', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'A Return Order not known as a Shopify return must not get a Return ID.');
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_AcceptsLegacyReturnQueueRowAsEvidence()
+    var
+        SalesHeader: Record "Sales Header";
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade re-types the Entry ID stamp of a Return Order whose only evidence is a legacy return queue row for that id and store, with no settlement row and no Ecommerce return document.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A Return Order stamped Entry ID 2818, and a queue row of source Return for 2818 as its only evidence
+        RemoveReturnEvidence(StoreCode, '2818');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2818', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2818', SalesHeader);
+        _ReturnLib.InsertQueueRow(StoreCode, '2818', '92818', QueueRow);
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The Return Order carries Return ID 2818, no Entry ID and its store
+        AssertRetyped(SalesHeader.RecordId(), '2818', StoreCode);
+
+        // Cleanup
+        RemoveReturnEvidence(StoreCode, '2818');
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_AcceptsReturnEventLogEntryAsEvidence()
+    var
+        SalesHeader: Record "Sales Header";
+        ReturnEntry: Record "NPR Spfy Event Log Entry";
+        ImportLib: Codeunit "NPR Library Spfy Import";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade re-types the Entry ID stamp of a Return Order the Ecommerce path built whose Ecommerce document was deleted since, because its Return Order event log entry is still there.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A Return Order stamped Entry ID 2823, and a Processed Return Order event log entry of return 2823 as its only evidence
+        RemoveReturnEvidence(StoreCode, '2823');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2823', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2823', SalesHeader);
+        ImportLib.InsertOrderLogEntry(ReturnEntry, StoreCode, '2823', ReturnEntry."Document Type"::"Return Order", ReturnEntry."Document Status"::Closed, CurrentDateTime());
+        ReturnEntry."Processing Status" := ReturnEntry."Processing Status"::Processed;
+        ReturnEntry.Modify();
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The Return Order carries Return ID 2823, no Entry ID and its store
+        AssertRetyped(SalesHeader.RecordId(), '2823', StoreCode);
+
+        // Cleanup
+        RemoveReturnEvidence(StoreCode, '2823');
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_DropsEntryIdRepeatingTheReturnId()
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade keeps the single Return ID of a Return Order that already carries one and drops its Entry ID when that repeats the same id.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A Return Order carrying Return ID 2819 and a duplicate Entry ID 2819, with a settlement row for return 2819
+        RemoveReturnEvidence(StoreCode, '2819');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2819', StoreCode, "NPR Spfy ID Type"::"Return ID", '2819', SalesHeader);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", '2819', false);
+        InsertReturnSettlement(StoreCode, '2819', 'RO-RI2819');
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The Return Order carries Return ID 2819, no Entry ID and its store
+        AssertRetyped(SalesHeader.RecordId(), '2819', StoreCode);
+        // [THEN] Exactly one Return ID stamp remains
+        _Assert.AreEqual(1, CountStamps(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'The Return Order must carry exactly one Return ID stamp.');
+    end;
+
+    [Test]
+    procedure Upgrade_RetypeReturnStamps_KeepsEntryIdDifferingFromTheReturnId()
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade leaves both stamps of a Return Order whose existing Return ID differs from its Entry ID: it neither overwrites the Return ID nor deletes the Entry ID.
+        // [GIVEN] A store
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A Return Order carrying Return ID 2820 and Entry ID 2821, with a settlement row for return 2821
+        RemoveReturnEvidence(StoreCode, '2820');
+        RemoveReturnEvidence(StoreCode, '2821');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2820', StoreCode, "NPR Spfy ID Type"::"Return ID", '2820', SalesHeader);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", '2821', false);
+        InsertReturnSettlement(StoreCode, '2821', 'RO-RI2820');
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The Return ID is still 2820
+        _Assert.AreEqual('2820', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'The existing Return ID must not be overwritten.');
+        // [THEN] The Entry ID is still 2821
+        _Assert.AreEqual('2821', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'An Entry ID that differs from the Return ID must stay.');
+    end;
+
+    [Test]
+    procedure PublicGetAssignedShopifyID_EntryIdOfReturnDocument_GivesItsReturnId()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ReturnOrderEntryId: Text[30];
+        ReceiptEntryId: Text[30];
+        CrMemoEntryId: Text[30];
+    begin
+        // [SCENARIO] An extension that reads a return document's Shopify id as Entry ID through the public codeunit gets the return id, as it did before returns had their own type, while no Entry ID is stored on the documents.
+        // [GIVEN] A Return Order, a return receipt and a credit memo stamped with return 2840 as Return ID only
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2840', StoreCode, "NPR Spfy ID Type"::"Return ID", '2840', SalesHeader);
+        _ReturnLib.InsertPostedReceiptStamped('SRR-RI2840', StoreCode, "NPR Spfy ID Type"::"Return ID", '2840', 'RO-RI2840');
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-RI2840', StoreCode, "NPR Spfy ID Type"::"Return ID", '2840');
+        ReturnReceiptHeader.Get('SRR-RI2840');
+        SalesCrMemoHeader.Get('SCM-RI2840');
+
+        // [WHEN] Their Entry ID is read through the public codeunit
+        ReturnOrderEntryId := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+        ReceiptEntryId := SpfyAssignedIDMgt.GetAssignedShopifyID(ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+        CrMemoEntryId := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+
+        // [THEN] Each gives the return id
+        _Assert.AreEqual('2840', ReturnOrderEntryId, 'The Return Order must give its return id as Entry ID.');
+        _Assert.AreEqual('2840', ReceiptEntryId, 'The return receipt must give its return id as Entry ID.');
+        _Assert.AreEqual('2840', CrMemoEntryId, 'The credit memo must give its return id as Entry ID.');
+
+        // [THEN] No Entry ID is stored on the documents
+        _Assert.AreEqual(0, CountStamps(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'The Return Order must store no Entry ID.');
+    end;
+
+    [Test]
+    procedure PublicGetAssignedShopifyID_ReturnOrderWithItsOwnEntryId_KeepsIt()
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        EntryId: Text[30];
+    begin
+        // [SCENARIO] A Return Order that carries an Entry ID of its own besides a Return ID gives that Entry ID through the public codeunit, not the return id.
+        // [GIVEN] A Return Order stamped with Return ID 2841 and Entry ID 92841
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2841', StoreCode, "NPR Spfy ID Type"::"Return ID", '2841', SalesHeader);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", '92841', false);
+
+        // [WHEN] Its Entry ID is read through the public codeunit
+        EntryId := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+
+        // [THEN] It is its own Entry ID
+        _Assert.AreEqual('92841', EntryId, 'A stored Entry ID must win over the fallback.');
+    end;
+
+    [Test]
+    procedure PublicFilterWhereUsedInTable_ByEntryId_FindsReturnOrderByItsReturnId()
+    var
+        SalesHeader: Record "Sales Header";
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] An extension that looks a Return Order up by Entry ID in the Sales Header table through the public codeunit finds it by its Return ID, as before returns had their own type.
+        // [GIVEN] A Return Order stamped with return 2842 as Return ID only
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2842', StoreCode, "NPR Spfy ID Type"::"Return ID", '2842', SalesHeader);
+
+        // [WHEN] Entry ID 2842 is looked up in the Sales Header table through the public codeunit
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Entry ID", '2842', ShopifyAssignedID);
+
+        // [THEN] The Return Order is found
+        _Assert.IsTrue(ShopifyAssignedID.FindFirst(), 'The Return Order must be found by Entry ID.');
+        _Assert.AreEqual(Format(SalesHeader.RecordId()), Format(ShopifyAssignedID."BC Record ID"), 'The lookup must find the Return Order.');
+    end;
+
+    [Test]
+    procedure PublicFilterWhereUsed_ByEntryId_FindsReturnDocumentsByTheirReturnId()
+    var
+        SalesHeader: Record "Sales Header";
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        AppShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        SpfyAssignedIDMgtImpl: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A lookup by Entry ID in every table through the public codeunit finds the return documents stamped with that id as Return ID, while the app's own lookup finds none.
+        // [GIVEN] A Return Order and a credit memo stamped with return 2843 as Return ID only
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2843', StoreCode, "NPR Spfy ID Type"::"Return ID", '2843', SalesHeader);
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-RI2843', StoreCode, "NPR Spfy ID Type"::"Return ID", '2843');
+
+        // [WHEN] Entry ID 2843 is looked up in every table, through the public codeunit and through the app's own one
+        SpfyAssignedIDMgt.FilterWhereUsed("NPR Spfy ID Type"::"Entry ID", '2843', false, ShopifyAssignedID);
+        SpfyAssignedIDMgtImpl.FilterWhereUsed("NPR Spfy ID Type"::"Entry ID", '2843', false, AppShopifyAssignedID);
+
+        // [THEN] The public lookup finds both documents
+        _Assert.AreEqual(2, ShopifyAssignedID.Count(), 'Both return documents must be found by Entry ID.');
+        // [THEN] The app's own lookup finds neither
+        _Assert.IsTrue(AppShopifyAssignedID.IsEmpty(), 'The app must not find a return document by Entry ID.');
+    end;
+
+    [Test]
+    procedure Import_LegacyEntryIdReturnDraft_IsRecognisedAfterUpgrade()
+    var
+        SalesHeader: Record "Sales Header";
+        FoundDraft: Record "Sales Header";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Return Order an earlier build stamped with the return id as its Entry ID is still found as the return's draft once the upgrade has re-typed it.
+        // [GIVEN] A store and a Return Order stamped Entry ID 2816, with the settlement row the builder writes for return 2816
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        RemoveReturnEvidence(StoreCode, '2816');
+        _ReturnLib.InsertReturnOrderStamped('RO-RI2816', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2816', SalesHeader);
+        InsertReturnSettlement(StoreCode, '2816', 'RO-RI2816');
+
+        // [WHEN] The upgrade re-types the return stamps
+        SpfyAppUpgrade.RetypeReturnStamps();
+
+        // [THEN] The draft is found by the return id
+        _Assert.IsTrue(SpfyRefundMgt.FindDraftForReturn(StoreCode, SourceDocType::Return, '2816', FoundDraft), 'The re-typed draft must be found as the return''s.');
+        _Assert.AreEqual(SalesHeader."No.", FoundDraft."No.", 'The draft found must be the re-typed Return Order.');
+    end;
+
+    [Test]
+    procedure Posting_ReturnWithoutSettlement_SchedulesNoFulfillmentForTheReturnId()
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        SalesHeader: Record "Sales Header";
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        NcTask: Record "NPR Nc Task";
+        SpfyTask: Record "NPR Spfy Task";
+        SalesPost: Codeunit "Sales-Post";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] Posting a Shopify return's Return Order that no settlement row covers schedules no order fulfillment for its return receipt, since its return id is no order id.
+        // [GIVEN] A store that sends order fulfillments, and a Return Order built for return 2817 whose queue row and settlement row are gone
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        ShopifyStore."Send Order Fulfillments" := true;
+        ShopifyStore.Modify();
+        _ReturnLib.InsertQueueRow(StoreCode, '2817', '92817', QueueRow);
+        _ReturnLib.BuildUnlinkedDraft(QueueRow, _ReturnLib.ReturnDetailResponse('2817', '92817', '#92817', Sku, '2817', 2, 400, 100, 25, '71001', _ReturnLib.RefundTxnJson('2817', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()), SalesHeader);
+        QueueRow.Delete(false);
+        _ReturnLib.DeleteSettlement(StoreCode, '2817');
+        SalesHeader.Find();
+        SalesHeader.Receive := true;
+        SalesHeader.Invoice := true;
+        Commit();
+
+        // [WHEN] The Return Order is posted
+        Succeeded := SalesPost.Run(SalesHeader);
+
+        // Cleanup: switch fulfillments off again before asserting, since the posting committed.
+        ShopifyStore.Find();
+        ShopifyStore."Send Order Fulfillments" := false;
+        ShopifyStore.Modify();
+        Commit();
+
+        // [THEN] The posting succeeded and a return receipt exists
+        _Assert.IsTrue(Succeeded, 'The posting must succeed: ' + GetLastErrorText());
+        ReturnReceiptHeader.SetRange("Return Order No.", SalesHeader."No.");
+        _Assert.IsTrue(ReturnReceiptHeader.FindFirst(), 'Posting must create a return receipt.');
+
+        // [THEN] Neither task list holds a fulfillment task for the receipt
+        NcTask.SetRange("Table No.", Database::"Return Receipt Header");
+        NcTask.SetRange("Record ID", ReturnReceiptHeader.RecordId());
+        SpfyTask.SetRange("Table No.", Database::"Return Receipt Header");
+        SpfyTask.SetRange("Record ID", ReturnReceiptHeader.RecordId());
+        _Assert.IsTrue(NcTask.IsEmpty() and SpfyTask.IsEmpty(), 'A return id must not be sent as the order of a fulfillment.');
+    end;
+
+    local procedure AssertRetyped(DocumentRecordId: RecordId; ReturnId: Text[30]; StoreCode: Code[20])
+    var
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        ReturnIdMsg: Label '%1 must carry the return id as its Return ID.', Locked = true;
+        NoEntryIdMsg: Label '%1 must carry no Entry ID.', Locked = true;
+        StoreKeptMsg: Label '%1 must keep its store.', Locked = true;
+    begin
+        _Assert.AreEqual(ReturnId, SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentRecordId, "NPR Spfy ID Type"::"Return ID"), StrSubstNo(ReturnIdMsg, DocumentRecordId));
+        _Assert.AreEqual(0, CountStamps(DocumentRecordId, "NPR Spfy ID Type"::"Entry ID"), StrSubstNo(NoEntryIdMsg, DocumentRecordId));
+        _Assert.AreEqual(StoreCode, SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentRecordId, "NPR Spfy ID Type"::"Store Code"), StrSubstNo(StoreKeptMsg, DocumentRecordId));
+    end;
+
+    local procedure CountStamps(DocumentRecordId: RecordId; IdType: Enum "NPR Spfy ID Type"): Integer
+    var
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+    begin
+        ShopifyAssignedID.SetRange("Table No.", DocumentRecordId.TableNo());
+        ShopifyAssignedID.SetRange("BC Record ID", DocumentRecordId);
+        ShopifyAssignedID.SetRange("Shopify ID Type", IdType);
+        exit(ShopifyAssignedID.Count());
+    end;
+
+    local procedure InsertReturnSettlement(StoreCode: Code[20]; ReturnId: Text[30]; ReturnOrderNo: Code[20])
+    var
+        Settlement: Record "NPR Spfy Refund Settlement";
+    begin
+        Settlement.Init();
+        Settlement."Shopify Store Code" := StoreCode;
+        Settlement."Source Doc. Type" := Settlement."Source Doc. Type"::Return;
+        Settlement."Shopify Id" := ReturnId;
+        Settlement."Return Order No." := ReturnOrderNo;
+        Settlement.Insert();
+    end;
+
+    local procedure InsertEcomReturnHeader(ExternalNo: Code[20])
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+    begin
+        EcomSalesHeader.Init();
+        EcomSalesHeader."Entry No." := 0;
+        EcomSalesHeader."External No." := ExternalNo;
+        EcomSalesHeader."Document Type" := EcomSalesHeader."Document Type"::"Return Order";
+        EcomSalesHeader.Insert();
+    end;
+
+    local procedure SetCrMemoReturnOrderNo(CrMemoNo: Code[20]; ReturnOrderNo: Code[20])
+    var
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+    begin
+        SalesCrMemoHeader.Get(CrMemoNo);
+        SalesCrMemoHeader."Return Order No." := ReturnOrderNo;
+        SalesCrMemoHeader.Modify();
+    end;
+
+    /// <summary>
+    /// Removes what an earlier run may have left that names the id as a return's: the store's settlement and queue rows, and Ecommerce return documents.
+    /// </summary>
+    local procedure RemoveReturnEvidence(StoreCode: Code[20]; ReturnId: Text[30])
+    var
+        Settlement: Record "NPR Spfy Refund Settlement";
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        ReturnEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+    begin
+        Settlement.SetRange("Shopify Store Code", StoreCode);
+        Settlement.SetRange("Shopify Id", ReturnId);
+        Settlement.DeleteAll();
+        QueueRow.SetRange("Shopify Store Code", StoreCode);
+        QueueRow.SetRange("Source Doc. ID", ReturnId);
+        QueueRow.DeleteAll();
+        ReturnEntry.SetRange("Store Code", StoreCode);
+        ReturnEntry.SetRange("Document Type", ReturnEntry."Document Type"::"Return Order");
+        ReturnEntry.SetRange("Shopify ID", ReturnId);
+        ReturnEntry.DeleteAll();
+        EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::"Return Order");
+        EcomSalesHeader.SetRange("External No.", ReturnId);
+        EcomSalesHeader.DeleteAll();
     end;
 
     local procedure InitBuffer(var TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary; StoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; OrderId: Text[30])

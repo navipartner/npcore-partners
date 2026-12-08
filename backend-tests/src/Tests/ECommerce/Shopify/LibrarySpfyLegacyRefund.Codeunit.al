@@ -547,7 +547,7 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
         LibrarySales.CreateSalesLine(SalesLine, SalesHeader, SalesLine.Type::Item, Sku, 1);
         SalesLine.Validate("Unit Price", UnitPrice);
         SalesLine.Modify(true);
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", ShopifyId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID", ShopifyId, false);
         SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
     end;
 

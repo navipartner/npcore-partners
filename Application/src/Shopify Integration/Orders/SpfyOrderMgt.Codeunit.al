@@ -2216,10 +2216,12 @@ codeunit 6184814 "NPR Spfy Order Mgt."
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
     begin
-        if not (SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID") = '') then begin
-            SalesHeader.Validate("Sell-to E-Mail", Contact."E-Mail");
-            IsHandled := true;
-        end;
+        // A Shopify order is stamped with its Entry ID, a Shopify return with its Return ID.
+        if SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID") = '' then
+            if SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID") = '' then
+                exit;
+        SalesHeader.Validate("Sell-to E-Mail", Contact."E-Mail");
+        IsHandled := true;
     end;
 #endif
 }

@@ -257,17 +257,21 @@ table 6150989 "NPR Spfy Event Log Entry"
         case Type of
             Type::"Incoming Sales Order":
                 begin
-                    if OrderMgt.FindSalesOrder("Store Code", "Shopify ID", SalesHeader) then
-                        TempSpfyRelatedDocument.AddSalesHeader(SalesHeader);
+                    if "Document Type" = "Document Type"::"Return Order" then
+                        AddReturnDocuments(TempSpfyRelatedDocument)
+                    else begin
+                        if OrderMgt.FindSalesOrder("Store Code", "Shopify ID", SalesHeader) then
+                            TempSpfyRelatedDocument.AddSalesHeader(SalesHeader);
 
-                    if OrderMgt.FindSalesInvoices("Store Code", "Shopify ID", TempSalesInvHeader) then
-                        if TempSalesInvHeader.FindSet() then
-                            repeat
-                                TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Posted Sales Invoice";
-                                TempSpfyRelatedDocument."Document No." := TempSalesInvHeader."No.";
-                                if not TempSpfyRelatedDocument.Find() then
-                                    TempSpfyRelatedDocument.Insert();
-                            until TempSalesInvHeader.Next() = 0;
+                        if OrderMgt.FindSalesInvoices("Store Code", "Shopify ID", TempSalesInvHeader) then
+                            if TempSalesInvHeader.FindSet() then
+                                repeat
+                                    TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Posted Sales Invoice";
+                                    TempSpfyRelatedDocument."Document No." := TempSalesInvHeader."No.";
+                                    if not TempSpfyRelatedDocument.Find() then
+                                        TempSpfyRelatedDocument.Insert();
+                                until TempSalesInvHeader.Next() = 0;
+                    end;
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
                     if SpfyEcomSalesDocPrcssr.FindIncomingEcommerceDocument(Rec) then begin
                         case true of
@@ -288,6 +292,30 @@ table 6150989 "NPR Spfy Event Log Entry"
                     Page.RunModal(0, TempSpfyRelatedDocument);
                 end;
         end;
+    end;
+
+    /// <summary>
+    /// A return's documents carry its return id, so they are found as the refund engine finds them: the draft, then the posted credit memo or, before invoicing, the return receipt.
+    /// </summary>
+    local procedure AddReturnDocuments(var TempSpfyRelatedDocument: Record "NPR Spfy Related Document" temporary)
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+        PostedDocNo: Code[20];
+        IsCreditMemo: Boolean;
+    begin
+        if SpfyRefundMgt.FindDraftForReturn("Store Code", SourceDocType::Return, "Shopify ID", SalesHeader) then
+            TempSpfyRelatedDocument.AddSalesHeader(SalesHeader);
+        if not SpfyRefundMgt.FindPostedDocumentForReturn("Store Code", SourceDocType::Return, "Shopify ID", PostedDocNo, IsCreditMemo) then
+            exit;
+        if IsCreditMemo then
+            TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Posted Sales Credit Memo"
+        else
+            TempSpfyRelatedDocument."Document Type" := TempSpfyRelatedDocument."Document Type"::"Posted Return Receipt";
+        TempSpfyRelatedDocument."Document No." := PostedDocNo;
+        if not TempSpfyRelatedDocument.Find() then
+            TempSpfyRelatedDocument.Insert();
     end;
 }
 #endif

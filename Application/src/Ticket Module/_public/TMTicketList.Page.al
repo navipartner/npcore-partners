@@ -862,7 +862,7 @@
     var
         SalesInvHeader: Record "Sales Invoice Header";
         SpfyAssignedID: Record "NPR Spfy Assigned ID";
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
     begin
         SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Invoice Header", "NPR Spfy ID Type"::"Entry ID", ShopifyOrderId, SpfyAssignedID);
         SpfyAssignedID.SetLoadFields("BC Record ID");
@@ -879,7 +879,7 @@
     var
         SalesHeader: Record "Sales Header";
         SpfyAssignedID: Record "NPR Spfy Assigned ID";
-        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
     begin
         SalesHeader.SetFilter("Document Type", '%1|%2', SalesHeader."Document Type"::Order, SalesHeader."Document Type"::Invoice);
         SalesHeader.SetRange("NPR External Order No.", ExternalOrderNo);

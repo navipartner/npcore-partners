@@ -426,8 +426,21 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         if NpEcStore."Global Dimension 2 Code" <> '' then
             SalesHeader.Validate("Shortcut Dimension 2 Code", NpEcStore."Global Dimension 2 Code");
 
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", EcomSalesHeader."External No.", false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), SalesDocIdType(SpfyEventLogEntry), EcomSalesHeader."External No.", false);
         SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", SpfyEventLogEntry."Store Code", false);
+    end;
+
+    /// <summary>
+    /// The ID type the entry's sales documents are stamped with: an order's id is the Entry ID, a return's has a type of its own, since a return id can equal an order id.
+    /// </summary>
+    local procedure SalesDocIdType(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Enum "NPR Spfy ID Type"
+    var
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+    begin
+        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
+            exit(SpfyRefundMgt.SourceDocIdType(SourceDocType::Return));
+        exit("NPR Spfy ID Type"::"Entry ID");
     end;
 
     internal procedure RefreshShopifySalesHeaderShipmentAndLocationFields(var SalesHeader: Record "Sales Header"; EcomSalesHeader: Record "NPR Ecom Sales Header"; ShipmentMapping: Record "NPR Magento Shipment Mapping")
@@ -710,7 +723,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         RecRef: RecordRef;
         DocumentStoreCode: Code[20];
     begin
-        SpfyAssignedIDMgt.FilterWhereUsedInTable(TableNo, "NPR Spfy ID Type"::"Entry ID", SpfyEventLogEntry."Shopify ID", ShopifyAssignedID);
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(TableNo, SalesDocIdType(SpfyEventLogEntry), SpfyEventLogEntry."Shopify ID", ShopifyAssignedID);
         if not ShopifyAssignedID.FindSet() then
             exit(false);
         repeat
@@ -737,13 +750,12 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     internal procedure CheckIfSalesDocumentCreatedOutsideEcommerceFlow(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
     var
         SalesHeader: Record "Sales Header";
-        SpfyOrderMgt: Codeunit "NPR Spfy Order Mgt.";
         CreatedDocumentErrorLbl: Label 'This Shopify document was not created by the Ecommerce flow, so the flow will not change it. Post or cancel %1 %2 manually - once it is posted, processing this log entry again completes it.', Comment = '%1 = Sales document type, %2 = Sales document number';
         CreatedDocumentNoRefErrorLbl: Label 'This Shopify document was not created by the Ecommerce flow, so the flow will not change it. Please handle the sales document manually - once it is posted, processing this log entry again completes it.';
     begin
         if not AnySalesDocumentExists(SpfyEventLogEntry) then
             exit;
-        if SpfyOrderMgt.FindSalesOrder(SpfyEventLogEntry."Store Code", SpfyEventLogEntry."Shopify ID", SalesHeader) then
+        if FindUnpostedSalesDocument(SpfyEventLogEntry, SalesHeader) then
             Error(CreatedDocumentErrorLbl, SalesHeader."Document Type", SalesHeader."No.");
         Error(CreatedDocumentNoRefErrorLbl);
     end;
@@ -755,7 +767,6 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     internal procedure CheckNoSalesDocumentOutsideEcommerceFlow(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
     var
         SalesHeader: Record "Sales Header";
-        SpfyOrderMgt: Codeunit "NPR Spfy Order Mgt.";
         UnpostedExists: Boolean;
         PostedExists: Boolean;
         CanceledUnpostedErr: Label 'The order was canceled in Shopify, but %1 %2 was not created by the Ecommerce flow, so the flow will not delete it. Delete it manually if it is no longer needed - processing this log entry again then completes it.', Comment = '%1 = Sales document type, %2 = Sales document number';
@@ -770,12 +781,23 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         // A cancelled entry never completes on a posted document, so it must not promise that.
         GetSalesDocumentState(SpfyEventLogEntry, UnpostedExists, PostedExists);
         if UnpostedExists then begin
-            if SpfyOrderMgt.FindSalesOrder(SpfyEventLogEntry."Store Code", SpfyEventLogEntry."Shopify ID", SalesHeader) then
+            if FindUnpostedSalesDocument(SpfyEventLogEntry, SalesHeader) then
                 Error(CanceledUnpostedErr, SalesHeader."Document Type", SalesHeader."No.");
             Error(CanceledUnpostedNoRefErr);
         end;
         if PostedExists then
             Error(CanceledPostedErr);
+    end;
+
+    local procedure FindUnpostedSalesDocument(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var SalesHeader: Record "Sales Header"): Boolean
+    var
+        SpfyOrderMgt: Codeunit "NPR Spfy Order Mgt.";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+    begin
+        if SpfyEventLogEntry."Document Type" = SpfyEventLogEntry."Document Type"::"Return Order" then
+            exit(SpfyRefundMgt.FindDraftForReturn(SpfyEventLogEntry."Store Code", SourceDocType::Return, SpfyEventLogEntry."Shopify ID", SalesHeader));
+        exit(SpfyOrderMgt.FindSalesOrder(SpfyEventLogEntry."Store Code", SpfyEventLogEntry."Shopify ID", SalesHeader));
     end;
 
     internal procedure EcommerceDocCreated(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Boolean

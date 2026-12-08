@@ -288,6 +288,7 @@ codeunit 6184803 "NPR Spfy Assigned ID Mgt Impl."
             exit;
 
         RemoveAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+        RemoveAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Return ID");
         RemoveAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Refund ID");
         RemoveAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Store Code");
     end;
@@ -338,6 +339,7 @@ codeunit 6184803 "NPR Spfy Assigned ID Mgt Impl."
     local procedure ReturnRcptHdrCopyAssignedShopifyID(SalesHeader: Record "Sales Header"; var ReturnReceiptHeader: Record "Return Receipt Header")
     begin
         CopyAssignedShopifyID(SalesHeader.RecordId(), ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+        CopyAssignedShopifyID(SalesHeader.RecordId(), ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Return ID");
         CopyAssignedShopifyID(SalesHeader.RecordId(), ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Refund ID");
         CopyAssignedShopifyID(SalesHeader.RecordId(), ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Store Code");
     end;
@@ -361,6 +363,7 @@ codeunit 6184803 "NPR Spfy Assigned ID Mgt Impl."
     local procedure SalesCrMemoHdrCopyAssignedShopifyID(SalesHeader: Record "Sales Header"; var SalesCrMemoHeader: Record "Sales Cr.Memo Header")
     begin
         CopyAssignedShopifyID(SalesHeader.RecordId(), SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+        CopyAssignedShopifyID(SalesHeader.RecordId(), SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Return ID");
         CopyAssignedShopifyID(SalesHeader.RecordId(), SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Refund ID");
         CopyAssignedShopifyID(SalesHeader.RecordId(), SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Store Code");
     end;

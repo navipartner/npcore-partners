@@ -972,8 +972,13 @@ codeunit 6150961 "NPR Digital Order Notif. Mgt."
     local procedure GetShopifyOrderID(PostedDocRecordId: RecordId): Text[30]
     var
         SpfyAssignedIDMgtImpl: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        ShopifyId: Text[30];
     begin
-        exit(SpfyAssignedIDMgtImpl.GetAssignedShopifyID(PostedDocRecordId, "NPR Spfy ID Type"::"Entry ID"));
+        ShopifyId := SpfyAssignedIDMgtImpl.GetAssignedShopifyID(PostedDocRecordId, "NPR Spfy ID Type"::"Entry ID");
+        // A Shopify return's credit memo carried its return id as the Entry ID until returns got a type of their own.
+        if ShopifyId = '' then
+            ShopifyId := SpfyAssignedIDMgtImpl.GetAssignedShopifyID(PostedDocRecordId, "NPR Spfy ID Type"::"Return ID");
+        exit(ShopifyId);
     end;
     #endregion
 }

@@ -300,7 +300,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         PostedDocNo: Code[20];
         Succeeded: Boolean;
     begin
-        // [SCENARIO] A posted credit memo carrying the return's Entry ID and Store Code is found for that store.
+        // [SCENARIO] A posted credit memo carrying the return's Return ID and Store Code is found for that store.
         // [GIVEN] Two Shopify stores
         LibrarySpfyImport.CreateStore('SPFYLRM1');
         LibrarySpfyImport.CreateStore('SPFYLRM2');
@@ -485,7 +485,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Assert.AreEqual(1, SalesHeader.Count(), 'Exactly one Return Order must exist.');
         SalesHeader.FindFirst();
         _Assert.AreEqual(SalesHeader."No.", QueueRow."Sales Header Doc. No.", 'The row must link the draft.');
-        _Assert.AreEqual('801', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'Entry ID must be the return id.');
+        _Assert.AreEqual('801', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'Return ID must be the return id.');
         _Assert.AreEqual(StoreCode, SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code"), 'Store Code must be stamped.');
         _Assert.IsTrue(SalesHeader."Prices Including VAT", 'Prices must include VAT.');
         _Assert.AreEqual('', SalesHeader."Payment Method Code", 'Payment Method Code must be blank so BC does not balance the credit memo itself.');
@@ -858,7 +858,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Assert.AreEqual('', SalesHeader."Payment Method Code", 'The adopted draft must have its Payment Method Code blanked.');
 
         // [THEN] No second Return Order was built for the return
-        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Entry ID", '808', ShopifyAssignedID);
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Return ID", '808', ShopifyAssignedID);
         _Assert.AreEqual(1, ShopifyAssignedID.Count(), 'Only the adopted document may carry the return id.');
     end;
 
@@ -3368,7 +3368,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         ShopifyStore."Post Returns Automatically" := false;
         ShopifyStore.Modify();
 
-        // [GIVEN] A Return Order for return 1402 carrying its Entry ID and store code, and a queue row with no link to it
+        // [GIVEN] A Return Order for return 1402 carrying its Return ID and store code, and a queue row with no link to it
         ResponseText := _Lib.ReturnDetailResponse('1402', '9402', '#9402', Sku, '802', 1, 80, 20, 25, '71001', _Lib.RefundTxnJson('22', 'shopify_payments', 100, _Lib.Lcy(), ''), _Lib.Lcy());
         _Lib.InsertQueueRow(StoreCode, '1402', '9402', QueueRow);
         _Lib.BuildUnlinkedDraft(QueueRow, ResponseText, SalesHeader);
@@ -3384,7 +3384,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
 
         // [THEN] The row links the existing draft and no second Return Order exists
         _Assert.AreEqual(SalesHeader."No.", QueueRow."Sales Header Doc. No.", 'The existing draft must be adopted.');
-        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Entry ID", '1402', ShopifyAssignedID);
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Return ID", '1402', ShopifyAssignedID);
         _Assert.AreEqual(1, ShopifyAssignedID.Count(), 'Only the adopted document may carry the return id.');
 
         // [THEN] Exactly one Shopify request was made: the detail re-fetch the adoption path uses to re-derive the row's bookkeeping
@@ -8728,7 +8728,7 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         SalesHeader."Document Type" := SalesHeader."Document Type"::"Return Order";
         SalesHeader."No." := 'RO-LR1123';
         SalesHeader.Insert();
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", '1123', false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID", '1123', false);
         SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", 'SPFYOTHER', false);
 
         // [WHEN] The subscriber's row lookup runs for that header
@@ -9870,14 +9870,15 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         NcTask: Record "NPR Nc Task";
         SpfyTask: Record "NPR Spfy Task";
         SalesPost: Codeunit "Sales-Post";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
         StoreCode: Code[20];
         Sku: Code[20];
         CustomerNo: Code[20];
         LocationCode: Code[10];
         Succeeded: Boolean;
     begin
-        // [SCENARIO] Posting a Return Order that carries Shopify ids but has no settlement row, and so is not this engine's document, still schedules the module's fulfillment task for its return receipt, so the legacy exit does not silence the other engine's Return Orders.
-        // [GIVEN] A store that sends order fulfillments, and a Return Order built from a return whose queue row and settlement row are gone
+        // [SCENARIO] Posting a Return Order that carries a Shopify order's Entry ID but has no settlement row, and so is not this engine's document, still schedules the module's fulfillment task for its return receipt, so the legacy exit does not silence the other Return Orders.
+        // [GIVEN] A store that sends order fulfillments, and a Return Order built from a return whose queue row and settlement row are gone, its header carrying the order's Entry ID 9252 instead of the return id
         _Lib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _Lib.GetStore(StoreCode, ShopifyStore);
         ShopifyStore."Send Order Fulfillments" := true;
@@ -9886,6 +9887,8 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Lib.BuildUnlinkedDraft(QueueRow, _Lib.ReturnDetailResponse('1152', '9252', '#9252', Sku, '1152', 2, 400, 100, 25, '71001', _Lib.RefundTxnJson('1152', 'shopify_payments', 500, _Lib.Lcy(), ''), _Lib.Lcy()), SalesHeader);
         QueueRow.Delete(false);
         _Lib.DeleteSettlement(StoreCode, '1152');
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Return ID", '', false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", '9252', false);
         SalesHeader.Find();
         SalesHeader.Receive := true;
         SalesHeader.Invoice := true;

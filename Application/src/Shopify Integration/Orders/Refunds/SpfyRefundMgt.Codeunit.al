@@ -3,17 +3,17 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
     Access = Internal;
 
     /// <summary>
-    /// The ID type a Shopify return or refund is stamped with on its documents: a return keeps the Entry ID, a refund has a type of its own, since its number may equal a return's.
+    /// The ID type a Shopify return or refund is stamped with on its documents. Each has a type of its own, since Shopify numbers orders, returns and refunds separately and the same number can stand for one of each.
     /// </summary>
     internal procedure SourceDocIdType(SourceDocType: Enum "NPR Spfy Legacy Return Source"): Enum "NPR Spfy ID Type"
     begin
         if SourceDocType = SourceDocType::Refund then
             exit("NPR Spfy ID Type"::"Refund ID");
-        exit("NPR Spfy ID Type"::"Entry ID");
+        exit("NPR Spfy ID Type"::"Return ID");
     end;
 
     /// <summary>
-    /// The Shopify return or refund a document is stamped with: a refund id first, else the Entry ID as a return's.
+    /// The Shopify return or refund a document is stamped with: a refund id first, else a return id.
     /// </summary>
     internal procedure GetSourceDocStamp(DocumentRecordId: RecordId; var SourceDocType: Enum "NPR Spfy Legacy Return Source"; var ShopifyId: Text[30]): Boolean
     var

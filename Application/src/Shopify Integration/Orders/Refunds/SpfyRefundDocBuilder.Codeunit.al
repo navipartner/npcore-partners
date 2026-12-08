@@ -5,7 +5,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     var
         _SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         _OrderMgt: Codeunit "NPR Spfy Order Mgt.";
-        _SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        _SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
         _SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
         _DiscrepancyAccountMissingErr: Label 'Shopify refunded %1 beyond the lines of %2, but %3 is blank on the %4. Set it so the amount can be posted.', Comment = '%1 = amount paid beyond the lines, %2 = Shopify document caption, %3 = Refund Discrepancy G/L Acc. caption, %4 = Shopify Store table caption';
         _ShipmentNotFoundErr: Label 'No posted %1 of this store carries Shopify line item %2 of %3 for the quantity refunded, so the item charge cannot be assigned. Handle it manually.', Comment = '%1 = Sales Shipment Line table caption, %2 = Shopify order line item id, %3 = Shopify document caption';

@@ -336,8 +336,8 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [SCENARIO] The upgrade restamps the documents and settlement rows a pre-release build gave "Refund/" and "Discount/" Entry IDs, so the queue recognises the refund's posted credit memo and draft again, and a return's stamps stay as they are.
         // [GIVEN] Refund 2309911 posted by a pre-release build: credit memo and receipt stamped Entry ID Refund/2309911, a post-sale discount line stamped Discount/2309811, a settlement row under Refund/2309911
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
-        _ReturnLib.InsertPostedCrMemoWithReturnIds('CM-2309911', StoreCode, 'Refund/2309911');
-        _ReturnLib.InsertPostedReceiptWithReturnIds('RR-2309911', StoreCode, 'Refund/2309911', 'RO-2309911');
+        _ReturnLib.InsertPostedCrMemoStamped('CM-2309911', StoreCode, "NPR Spfy ID Type"::"Entry ID", 'Refund/2309911');
+        _ReturnLib.InsertPostedReceiptStamped('RR-2309911', StoreCode, "NPR Spfy ID Type"::"Entry ID", 'Refund/2309911', 'RO-2309911');
         if not SalesCrMemoLine.Get('CM-2309911', 10000) then begin
             SalesCrMemoLine.Init();
             SalesCrMemoLine."Document No." := 'CM-2309911';
@@ -359,9 +359,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         QueueRow.Status := QueueRow.Status::Imported;
         QueueRow.Modify();
         // [GIVEN] Refund 2309912 drafted by a pre-release build as a Return Order stamped Entry ID Refund/2309912
-        _ReturnLib.InsertReturnOrderWithReturnIds('RO-2309912', StoreCode, 'Refund/2309912', SalesHeader);
+        _ReturnLib.InsertReturnOrderStamped('RO-2309912', StoreCode, "NPR Spfy ID Type"::"Entry ID", 'Refund/2309912', SalesHeader);
         // [GIVEN] Return 2309913 credited as a credit memo stamped with its plain Entry ID
-        _ReturnLib.InsertPostedCrMemoWithReturnIds('CM-2309913', StoreCode, '2309913');
+        _ReturnLib.InsertPostedCrMemoStamped('CM-2309913', StoreCode, "NPR Spfy ID Type"::"Entry ID", '2309913');
 
         // [WHEN] The upgrade restamps the pre-release ids
         SpfyAppUpgrade.RestampPreReleaseRefundIds();
@@ -6371,7 +6371,7 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         // [THEN] The refund's credit memo carries the refund id under its own type, and no return id
         SalesCrMemoHeader.Get(RefundRow."Posted Doc. No.");
         _Assert.AreEqual('2303042', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Refund ID"), 'The credit memo is stamped with the refund id.');
-        _Assert.AreEqual('', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'A refund''s credit memo carries no return id.');
+        _Assert.AreEqual('', SpfyAssignedIDMgt.GetAssignedShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Return ID"), 'A refund''s credit memo carries no return id.');
     end;
 
     [Test]

@@ -4,7 +4,7 @@ pageextension 6014479 "NPR Posted Return Receipt" extends "Posted Return Receipt
     {
         addafter("External Document No.")
         {
-            field("NPR Spfy Return ID"; _SpfyAssignedIDMgt.GetAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Entry ID"))
+            field("NPR Spfy Return ID"; _SpfyAssignedIDMgt.GetAssignedShopifyID(Rec.RecordId(), "NPR Spfy ID Type"::"Return ID"))
             {
                 Caption = 'Shopify Return ID';
                 Editable = false;

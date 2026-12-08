@@ -565,6 +565,14 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
     end;
 
     procedure InsertPostedCrMemoWithReturnIds(CrMemoNo: Code[20]; StoreCode: Code[20]; ReturnId: Text[30])
+    begin
+        InsertPostedCrMemoStamped(CrMemoNo, StoreCode, "NPR Spfy ID Type"::"Return ID", ReturnId);
+    end;
+
+    /// <summary>
+    /// A posted credit memo stamped with the store and with ShopifyId under the given type, as an earlier build may have left it.
+    /// </summary>
+    procedure InsertPostedCrMemoStamped(CrMemoNo: Code[20]; StoreCode: Code[20]; IdType: Enum "NPR Spfy ID Type"; ShopifyId: Text[30])
     var
         SalesCrMemoHeader: Record "Sales Cr.Memo Header";
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
@@ -574,11 +582,19 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
             SalesCrMemoHeader."No." := CrMemoNo;
             SalesCrMemoHeader.Insert();
         end;
-        SpfyAssignedIDMgt.AssignShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", ReturnId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesCrMemoHeader.RecordId(), IdType, ShopifyId, false);
         SpfyAssignedIDMgt.AssignShopifyID(SalesCrMemoHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
     end;
 
     procedure InsertReturnOrderWithReturnIds(DocumentNo: Code[20]; StoreCode: Code[20]; ReturnId: Text[30]; var SalesHeader: Record "Sales Header")
+    begin
+        InsertReturnOrderStamped(DocumentNo, StoreCode, "NPR Spfy ID Type"::"Return ID", ReturnId, SalesHeader);
+    end;
+
+    /// <summary>
+    /// A Return Order stamped with the store and with ShopifyId under the given type, as an earlier build may have left it.
+    /// </summary>
+    procedure InsertReturnOrderStamped(DocumentNo: Code[20]; StoreCode: Code[20]; IdType: Enum "NPR Spfy ID Type"; ShopifyId: Text[30]; var SalesHeader: Record "Sales Header")
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
     begin
@@ -588,7 +604,7 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
         SalesHeader."Document Type" := SalesHeader."Document Type"::"Return Order";
         SalesHeader."No." := DocumentNo;
         SalesHeader.Insert();
-        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", ReturnId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), IdType, ShopifyId, false);
         SpfyAssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
     end;
 
@@ -814,13 +830,21 @@ codeunit 85484 "NPR Library Spfy Legacy Return"
     end;
 
     procedure InsertPostedReceiptWithReturnIds(ReceiptNo: Code[20]; StoreCode: Code[20]; ReturnId: Text[30]; ReturnOrderNo: Code[20])
+    begin
+        InsertPostedReceiptStamped(ReceiptNo, StoreCode, "NPR Spfy ID Type"::"Return ID", ReturnId, ReturnOrderNo);
+    end;
+
+    /// <summary>
+    /// A posted return receipt stamped with the store and with ShopifyId under the given type, as an earlier build may have left it.
+    /// </summary>
+    procedure InsertPostedReceiptStamped(ReceiptNo: Code[20]; StoreCode: Code[20]; IdType: Enum "NPR Spfy ID Type"; ShopifyId: Text[30]; ReturnOrderNo: Code[20])
     var
         ReturnReceiptHeader: Record "Return Receipt Header";
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
     begin
         InsertPostedReceipt(ReceiptNo, ReturnOrderNo);
         ReturnReceiptHeader.Get(ReceiptNo);
-        SpfyAssignedIDMgt.AssignShopifyID(ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", ReturnId, false);
+        SpfyAssignedIDMgt.AssignShopifyID(ReturnReceiptHeader.RecordId(), IdType, ShopifyId, false);
         SpfyAssignedIDMgt.AssignShopifyID(ReturnReceiptHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", StoreCode, false);
     end;
 

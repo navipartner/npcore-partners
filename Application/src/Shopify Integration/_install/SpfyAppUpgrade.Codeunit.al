@@ -46,6 +46,8 @@ codeunit 6184802 "NPR Spfy App Upgrade"
         SetRefundsStartingFrom();
         MoveLegacyReturnQueue();
         RestampPreReleaseRefundDocs();
+        // After the pre-release restamp: a "Refund/" Entry ID on a Return Order is a refund's, not a return's.
+        RetypeReturnStampsStep();
     end;
 
     internal procedure UpdateShopifySetup()
@@ -981,6 +983,134 @@ codeunit 6184802 "NPR Spfy App Upgrade"
                 ShopifyStore."Get Refunds Starting From" := StartingFrom;
                 ShopifyStore.Modify();
             until ShopifyStore.Next() = 0;
+    end;
+
+    local procedure RetypeReturnStampsStep()
+    begin
+        _UpgradeStep := 'RetypeReturnStamps';
+        if HasUpgradeTag() then
+            exit;
+        LogStart();
+
+        RetypeReturnStamps();
+
+        SetUpgradeTag();
+        LogFinish();
+    end;
+
+    /// <summary>
+    /// Shopify returns were stamped with their return id as the Entry ID an order's id uses, so a return and an order with the same number could be taken for each other. This gives the Return ID type to the Entry ID of each document known to be a Shopify return: a Return Order, a return receipt, or a credit memo posted from a Return Order, whose id a settlement row, a queue row or an Ecommerce return document names as a return's.
+    /// </summary>
+    internal procedure RetypeReturnStamps()
+    begin
+        RetypeReturnStamps(Database::"Sales Header");
+        RetypeReturnStamps(Database::"Return Receipt Header");
+        RetypeReturnStamps(Database::"Sales Cr.Memo Header");
+    end;
+
+    local procedure RetypeReturnStamps(TableNo: Integer)
+    var
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        TempShopifyAssignedID: Record "NPR Spfy Assigned ID" temporary;
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        ExistingReturnId: Text[30];
+    begin
+        ShopifyAssignedID.SetRange("Table No.", TableNo);
+        ShopifyAssignedID.SetRange("Shopify ID Type", "NPR Spfy ID Type"::"Entry ID");
+        if not ShopifyAssignedID.FindSet() then
+            exit;
+        repeat
+            if IsShopifyReturnStamp(ShopifyAssignedID) then begin
+                TempShopifyAssignedID := ShopifyAssignedID;
+                TempShopifyAssignedID.Insert();
+            end;
+        until ShopifyAssignedID.Next() = 0;
+
+        if not TempShopifyAssignedID.FindSet() then
+            exit;
+        repeat
+            ShopifyAssignedID.Get(TempShopifyAssignedID."Entry No.");
+            // A document that already carries a Return ID keeps it; its Entry ID goes only when it repeats that id.
+            ExistingReturnId := SpfyAssignedIDMgt.GetAssignedShopifyID(ShopifyAssignedID."BC Record ID", "NPR Spfy ID Type"::"Return ID");
+            if ExistingReturnId = '' then begin
+                ShopifyAssignedID."Shopify ID Type" := "NPR Spfy ID Type"::"Return ID";
+                ShopifyAssignedID.Modify();
+            end else
+                if ExistingReturnId = ShopifyAssignedID."Shopify ID" then
+                    ShopifyAssignedID.Delete();
+        until TempShopifyAssignedID.Next() = 0;
+    end;
+
+    local procedure IsShopifyReturnStamp(ShopifyAssignedID: Record "NPR Spfy Assigned ID"): Boolean
+    begin
+        if not IsReturnDocument(ShopifyAssignedID."BC Record ID") then
+            exit(false);
+        exit(IsKnownReturnId(ShopifyAssignedID."BC Record ID", ShopifyAssignedID."Shopify ID"));
+    end;
+
+    local procedure IsReturnDocument(DocumentRecordId: RecordId): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        RecRef: RecordRef;
+    begin
+        if not RecRef.Get(DocumentRecordId) then
+            exit(false);
+        case DocumentRecordId.TableNo() of
+            Database::"Sales Header":
+                begin
+                    RecRef.SetTable(SalesHeader);
+                    exit(SalesHeader."Document Type" = SalesHeader."Document Type"::"Return Order");
+                end;
+            Database::"Return Receipt Header":
+                exit(true);
+            Database::"Sales Cr.Memo Header":
+                begin
+                    RecRef.SetTable(SalesCrMemoHeader);
+                    exit(SalesCrMemoHeader."Return Order No." <> '');
+                end;
+        end;
+        exit(false);
+    end;
+
+    local procedure IsKnownReturnId(DocumentRecordId: RecordId; ShopifyId: Text[30]): Boolean
+    var
+        Settlement: Record "NPR Spfy Refund Settlement";
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        ReturnEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        StoreCode: Code[20];
+    begin
+        StoreCode := CopyStr(SpfyAssignedIDMgt.GetAssignedShopifyID(DocumentRecordId, "NPR Spfy ID Type"::"Store Code"), 1, MaxStrLen(StoreCode));
+        if StoreCode <> '' then
+            Settlement.SetRange("Shopify Store Code", StoreCode);
+        Settlement.SetRange("Source Doc. Type", Settlement."Source Doc. Type"::Return);
+        Settlement.SetRange("Shopify Id", ShopifyId);
+        if not Settlement.IsEmpty() then
+            exit(true);
+
+        if StoreCode <> '' then
+            QueueRow.SetRange("Shopify Store Code", StoreCode);
+        QueueRow.SetRange("Source Doc. Type", QueueRow."Source Doc. Type"::Return);
+        QueueRow.SetRange("Source Doc. ID", ShopifyId);
+        if not QueueRow.IsEmpty() then
+            exit(true);
+
+        // The event log keeps the return's entry after its Ecommerce document is deleted, which leaves the Return Order or credit memo it built with no other evidence.
+        if StoreCode <> '' then
+            ReturnEntry.SetRange("Store Code", StoreCode);
+        ReturnEntry.SetRange("Document Type", ReturnEntry."Document Type"::"Return Order");
+        ReturnEntry.SetRange("Shopify ID", ShopifyId);
+        if not ReturnEntry.IsEmpty() then
+            exit(true);
+
+        if StrLen(ShopifyId) > MaxStrLen(EcomSalesHeader."External No.") then
+            exit(false);
+        EcomSalesHeader.SetCurrentKey("Document Type", "External No.");
+        EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::"Return Order");
+        EcomSalesHeader.SetRange("External No.", ShopifyId);
+        exit(not EcomSalesHeader.IsEmpty());
     end;
 
     local procedure HasUpgradeTag(): Boolean
