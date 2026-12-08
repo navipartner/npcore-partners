@@ -31,6 +31,7 @@ codeunit 6184809 "NPR Spfy Delete Order" implements "NPR Nc Import List IProcess
         if SalesHeader.Status = SalesHeader.Status::Released then
             ReleaseSalesDoc.PerformManualReopen(SalesHeader);
 
+        SalesHeader.SetSkipEcomPaidVirtualItemsCheck(true);
         SalesHeader.Delete(true);
     end;
 }

@@ -231,6 +231,7 @@ tableextension 6014433 "NPR Sales Line" extends "Sales Line"
 
     var
         _SkipPOSPaymentMethodItemCheck: Boolean;
+        _SkipEcomPaidVirtualLineCheck: Boolean;
 
     internal procedure SetSkipPOSPaymentMethodItemCheck(SkipPOSPaymentMethodItemCheck: Boolean)
     begin
@@ -240,5 +241,15 @@ tableextension 6014433 "NPR Sales Line" extends "Sales Line"
     internal procedure GetSkipPOSPaymentMethodItemCheck() SkipPOSPaymentMethodItemCheck: Boolean
     begin
         SkipPOSPaymentMethodItemCheck := _SkipPOSPaymentMethodItemCheck;
+    end;
+
+    internal procedure SetSkipEcomPaidVirtualLineCheck(SkipEcomPaidVirtualLineCheck: Boolean)
+    begin
+        _SkipEcomPaidVirtualLineCheck := SkipEcomPaidVirtualLineCheck;
+    end;
+
+    internal procedure GetSkipEcomPaidVirtualLineCheck(): Boolean
+    begin
+        exit(_SkipEcomPaidVirtualLineCheck);
     end;
 }

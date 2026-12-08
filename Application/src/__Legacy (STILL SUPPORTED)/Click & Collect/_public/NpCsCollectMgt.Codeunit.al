@@ -120,6 +120,8 @@ codeunit 6151195 "NPR NpCs Collect Mgt."
         SalesHeader: Record "Sales Header";
         NpCsWorkflowMgt: Codeunit "NPR NpCs Workflow Mgt.";
     begin
+        if SalesHeader.Get(NpCsDocument."Document Type", NpCsDocument."Document No.") then
+            TestPaidVirtualItemsAreInvoiced(SalesHeader);
         UpdateProcessingStatus(NpCsDocument, NpCsDocument."Processing Status"::Rejected);
         NpCsWorkflowMgt.SendNotificationToCustomer(NpCsDocument);
         if SalesHeader.Get(NpCsDocument."Document Type", NpCsDocument."Document No.") then
@@ -127,6 +129,23 @@ codeunit 6151195 "NPR NpCs Collect Mgt."
         Commit();
 
         NpCsWorkflowMgt.ScheduleRunWorkflowDelay(NpCsDocument, 10000);
+    end;
+
+    local procedure TestPaidVirtualItemsAreInvoiced(SalesHeader: Record "Sales Header")
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
+    begin
+        if IsNullGuid(SalesHeader."NPR Inc Ecom Sale Id") then
+            exit;
+
+        if not EcomSalesHeader.GetBySystemId(SalesHeader."NPR Inc Ecom Sale Id") then
+            exit;
+
+        if EcomSalesHeader."API Version Date" <> EcomSalesDocImplV2.GetApiVersion() then
+            exit;
+
+        EcomSalesDocImplV2.CheckPaidVirtualItemsAreInvoiced(SalesHeader, EcomSalesHeader);
     end;
 
     procedure ExpireProcessing(var NpCsDocument: Record "NPR NpCs Document"; SkipWorkflow: Boolean)

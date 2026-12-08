@@ -1,6 +1,7 @@
 codeunit 85381 "NPR Ecom Async Creation Tests"
 {
     Subtype = Test;
+    EventSubscriberInstance = Manual;
     TestPermissions = Disabled;
 
     var
@@ -1065,6 +1066,236 @@ codeunit 85381 "NPR Ecom Async Creation Tests"
         _Assert.RecordIsEmpty(EcomSalesHeader);
     end;
 
+    [Test]
+    procedure SalesOrderWithPaidVoucherNotInvoicedCannotBeDeleted()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        PaidNotInvoicedErr: Label 'paid and issued but not invoiced yet', Locked = true;
+    begin
+        Initialize();
+
+        // [Given] a sales order whose voucher is paid and issued, but its automatic post did not run
+        CreateSalesOrderWithPaidVoucherNotInvoiced(EcomSalesHeader, SalesHeader);
+
+        // [When] the user deletes the sales order
+        asserterror SalesHeader.Delete(true);
+
+        // [Then] the delete is refused, the order stays, the ecommerce document is not canceled and no cancel reaches the gateway
+        _Assert.ExpectedError(PaidNotInvoicedErr);
+        _Assert.IsFalse(SalesHeader.IsEmpty(), 'A refused delete must leave the sales order in place.');
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        _Assert.AreEqual(EcomSalesHeader."Creation Status"::Created, EcomSalesHeader."Creation Status", 'A refused delete must not cancel the ecommerce document.');
+        _Assert.IsFalse(_TestIntegration.GetDidCancel(), 'A refused delete must not send a cancel to the payment gateway.');
+    end;
+
+    [Test]
+    procedure SalesOrderCanBeDeletedAfterItsVoucherWasInvoiced()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        SalesHeader: Record "Sales Header";
+    begin
+        Initialize();
+
+        // [Given] an order with a voucher and an item, paid through the gateway
+        _LibEcom.EnableEcomOrderConfirmation(false);
+        _LibEcom.SetMaxDocProcessRetryCount(3);
+        _LibPOSMasterData.CreatePartialVoucherType(VoucherType, false);
+        InsertPaidOrderWithVoucherAndItem(VoucherType.Code, EcomSalesHeader);
+
+        // [Given] the automatic post invoiced the voucher and left the item on the sales order
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSaleCaptureJQ", EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomCreateVoucherJQ", EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSalesOrderProcJQ", EcomSalesHeader);
+        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        EcomSalesLine.SetRange(Subtype, EcomSalesLine.Subtype::Voucher);
+        _Assert.IsTrue(EcomSalesLine.FindFirst(), 'Precondition: the document should carry a voucher line.');
+        _Assert.AreEqual(EcomSalesLine.Quantity, EcomSalesLine."Invoiced Qty.", 'Precondition: the automatic post should have invoiced the voucher line.');
+        SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
+        _Assert.IsTrue(SalesHeader.FindFirst(), 'Precondition: the sales order should still exist with the item line.');
+
+        // [When] the user deletes the sales order
+        SalesHeader.Delete(true);
+
+        // [Then] the delete goes through
+        _Assert.RecordIsEmpty(SalesHeader);
+    end;
+
+    [Test]
+    procedure SalesOrderWithNothingPaidIsCanceledOnDelete()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+    begin
+        Initialize();
+
+        // [Given] an item order with no payment, converted to a sales order
+        _LibEcom.SetMaxDocProcessRetryCount(3);
+        InsertOrderThatConverts(EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSalesOrderProcJQ", EcomSalesHeader);
+        SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
+        _Assert.IsTrue(SalesHeader.FindFirst(), 'Precondition: the sales order should exist.');
+
+        // [When] the user deletes the sales order
+        SalesHeader.Delete(true);
+
+        // [Then] the order is gone and the ecommerce document is canceled
+        _Assert.RecordIsEmpty(SalesHeader);
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        _Assert.AreEqual(EcomSalesHeader."Creation Status"::Canceled, EcomSalesHeader."Creation Status", 'Deleting an unpaid sales order must cancel the ecommerce document.');
+    end;
+
+    [Test]
+    procedure ShopifySalesOrderWithPaidVoucherNotInvoicedCannotBeDeletedByHand()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        PaidNotInvoicedErr: Label 'paid and issued but not invoiced yet', Locked = true;
+    begin
+        Initialize();
+
+        // [Given] a Shopify sales order whose voucher is paid and issued, but its automatic post did not run
+        CreateSalesOrderWithPaidVoucherNotInvoiced(EcomSalesHeader, SalesHeader);
+        MarkAsShopifyDocument(EcomSalesHeader);
+
+        // [When] the user deletes the sales order
+        asserterror SalesHeader.Delete(true);
+
+        // [Then] the delete is refused, as for an order from any other webshop
+        _Assert.ExpectedError(PaidNotInvoicedErr);
+    end;
+
+    [Test]
+    procedure ShopifyCancelStillDeletesSalesOrderWithPaidVoucherNotInvoiced()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        SpfyDeleteOrder: Codeunit "NPR Spfy Delete Order";
+    begin
+        Initialize();
+
+        // [Given] a Shopify sales order whose voucher is paid and issued, but its automatic post did not run
+        CreateSalesOrderWithPaidVoucherNotInvoiced(EcomSalesHeader, SalesHeader);
+        MarkAsShopifyDocument(EcomSalesHeader);
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        _Assert.RecordIsNotEmpty(SalesLine);
+
+        // [When] the Shopify integration deletes the sales order after a cancel in Shopify
+        SpfyDeleteOrder.DeleteOrder(SalesHeader);
+
+        // [Then] the order and its lines are gone and the ecommerce document is canceled
+        _Assert.RecordIsEmpty(SalesHeader);
+        _Assert.RecordIsEmpty(SalesLine);
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        _Assert.AreEqual(EcomSalesHeader."Creation Status"::Canceled, EcomSalesHeader."Creation Status", 'A cancel in Shopify must still cancel the ecommerce document.');
+    end;
+
+    [Test]
+    procedure PaidVoucherLineNotInvoicedCannotBeDeletedFromSalesOrder()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaidLineNotInvoicedErr: Label 'it is a virtual item that is paid and issued but not invoiced yet', Locked = true;
+    begin
+        Initialize();
+
+        // [Given] a sales order whose only line is a voucher that is paid and issued, but its automatic post did not run
+        CreateSalesOrderWithPaidVoucherNotInvoiced(EcomSalesHeader, SalesHeader);
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        _Assert.IsTrue(SalesLine.FindFirst(), 'Precondition: the sales order should carry the voucher line.');
+
+        // [When] the user deletes the voucher line
+        asserterror SalesLine.Delete(true);
+
+        // [Then] the delete is refused and the line stays on the order
+        _Assert.ExpectedError(PaidLineNotInvoicedErr);
+        _Assert.IsFalse(SalesLine.IsEmpty(), 'A refused delete must leave the voucher line on the sales order.');
+    end;
+
+    [Test]
+    procedure ItemLineCanBeDeletedFromSalesOrderWithPaidVoucherNotInvoiced()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        EcomAsyncCreationTests: Codeunit "NPR Ecom Async Creation Tests";
+    begin
+        Initialize();
+
+        // [Given] a sales order with a voucher and an item, where the voucher is paid and issued, but its automatic post did not run
+        _LibEcom.EnableEcomOrderConfirmation(false);
+        _LibEcom.SetMaxDocProcessRetryCount(3);
+        _LibPOSMasterData.CreatePartialVoucherType(VoucherType, false);
+        InsertPaidOrderWithVoucherAndItem(VoucherType.Code, EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSaleCaptureJQ", EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomCreateVoucherJQ", EcomSalesHeader);
+        BindSubscription(EcomAsyncCreationTests);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSalesOrderProcJQ", EcomSalesHeader);
+        UnbindSubscription(EcomAsyncCreationTests);
+        SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
+        _Assert.IsTrue(SalesHeader.FindFirst(), 'Precondition: the sales order should exist and not be posted.');
+        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        EcomSalesLine.SetRange(Subtype, EcomSalesLine.Subtype::Voucher);
+        _Assert.IsTrue(EcomSalesLine.FindFirst(), 'Precondition: the document should carry a voucher line.');
+        _Assert.AreEqual(0, EcomSalesLine."Invoiced Qty.", 'Precondition: the voucher should not be invoiced.');
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetRange(Type, SalesLine.Type::Item);
+        _Assert.IsTrue(SalesLine.FindFirst(), 'Precondition: the sales order should carry the item line.');
+
+        // [When] the user deletes the item line
+        SalesLine.Delete(true);
+
+        // [Then] the item line is gone and the voucher line is still on the order
+        _Assert.RecordIsEmpty(SalesLine);
+        SalesLine.SetRange(Type, SalesLine.Type::"G/L Account");
+        _Assert.RecordIsNotEmpty(SalesLine);
+    end;
+
+    [Test]
+    procedure SalesOrderWithPaidWalletNotInvoicedCannotBeDeleted()
+    var
+        Item: Record Item;
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        EcomAsyncCreationTests: Codeunit "NPR Ecom Async Creation Tests";
+        ItemNo: Code[20];
+        PaidNotInvoicedErr: Label 'has virtual items that are paid and issued but not invoiced yet', Locked = true;
+    begin
+        Initialize();
+
+        // [Given] a sales order whose attraction wallet is paid and created, but its automatic post did not run
+        _LibEcom.EnableEcomOrderConfirmation(false);
+        _LibEcom.SetMaxDocProcessRetryCount(3);
+        _LibEcom.EnableAttractionWallets(true);
+        ItemNo := _LibEcom.CreateItem();
+        Item.Get(ItemNo);
+        Item."NPR CreateAttractionWallet" := true;
+        Item.Modify();
+        _LibEcom.InsertEcomDocumentWithItemLineAndPayment(NextExternalNo(), ItemNo, _LibEcom.CreateCustomer(), _LibEcom.CreateGatewayCapturedPaymentMapping(), 100, EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSaleCaptureJQ", EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomProcessWalletsJQ", EcomSalesHeader);
+        BindSubscription(EcomAsyncCreationTests);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSalesOrderProcJQ", EcomSalesHeader);
+        UnbindSubscription(EcomAsyncCreationTests);
+        SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
+        _Assert.IsTrue(SalesHeader.FindFirst(), 'Precondition: the sales order should exist and not be posted.');
+
+        // [When] the user deletes the sales order
+        asserterror SalesHeader.Delete(true);
+
+        // [Then] the delete is refused, the same as for a paid voucher
+        _Assert.ExpectedError(PaidNotInvoicedErr);
+    end;
+
     // An order that cannot convert: the item is blocked after the document exists, so creation succeeds and
     // conversion fails. Each call creates its own item, so blocking one does not affect the others.
     local procedure InsertOrderThatFailsConversion(var EcomSalesHeader: Record "NPR Ecom Sales Header")
@@ -1095,6 +1326,82 @@ codeunit 85381 "NPR Ecom Async Creation Tests"
         LineDims: JsonArray;
     begin
         _LibEcom.InsertEcomDocumentWithDimensions(NextExternalNo(), 'order', _LibEcom.CreateItem(), _LibEcom.CreateCustomer(), HeaderDims, LineDims, EcomSalesHeader);
+    end;
+
+    local procedure CreateSalesOrderWithPaidVoucherNotInvoiced(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var SalesHeader: Record "Sales Header")
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        EcomAsyncCreationTests: Codeunit "NPR Ecom Async Creation Tests";
+        ExternalPaymentCode: Code[50];
+    begin
+        _LibEcom.EnableEcomOrderConfirmation(false);
+        _LibEcom.SetMaxDocProcessRetryCount(3);
+        _LibPOSMasterData.CreatePartialVoucherType(VoucherType, false);
+        ExternalPaymentCode := _LibEcom.CreateGatewayCapturedPaymentMapping();
+        _LibEcom.InsertEcomDocumentWithVoucherLineAndPayment(NextExternalNo(), VoucherType.Code, _LibEcom.CreateCustomer(), ExternalPaymentCode, 100, EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSaleCaptureJQ", EcomSalesHeader);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomCreateVoucherJQ", EcomSalesHeader);
+
+        BindSubscription(EcomAsyncCreationTests);
+        _LibEcom.RunEcomJobQueueOnce(Codeunit::"NPR EcomSalesOrderProcJQ", EcomSalesHeader);
+        UnbindSubscription(EcomAsyncCreationTests);
+
+        SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
+        _Assert.IsTrue(SalesHeader.FindFirst(), 'Precondition: the sales order should exist and not be posted.');
+    end;
+
+    local procedure MarkAsShopifyDocument(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    begin
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        EcomSalesHeader."Document Source" := EcomSalesHeader."Document Source"::Shopify;
+        EcomSalesHeader.Modify();
+    end;
+
+    local procedure InsertPaidOrderWithVoucherAndItem(VoucherTypeCode: Code[20]; var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        Body: JsonObject;
+        Lines: JsonArray;
+        VoucherLine: JsonObject;
+        ItemLine: JsonObject;
+        Payments: JsonArray;
+        Payment: JsonObject;
+        ExternalNo: Code[20];
+    begin
+        ExternalNo := NextExternalNo();
+        Body := _LibEcom.BuildEcomDocumentBody(ExternalNo, 'order', _LibEcom.CreateCustomer());
+
+        VoucherLine.Add('type', 'voucher');
+        VoucherLine.Add('voucherType', VoucherTypeCode);
+        VoucherLine.Add('description', 'Test gift voucher');
+        VoucherLine.Add('quantity', 1);
+        VoucherLine.Add('unitPrice', 100);
+        VoucherLine.Add('vatPercent', 0);
+        VoucherLine.Add('lineAmount', 100);
+        Lines.Add(VoucherLine);
+
+        ItemLine.Add('type', 'item');
+        ItemLine.Add('no', _LibEcom.CreateItem());
+        ItemLine.Add('quantity', 1);
+        ItemLine.Add('unitPrice', 50);
+        ItemLine.Add('vatPercent', 0);
+        ItemLine.Add('lineAmount', 50);
+        Lines.Add(ItemLine);
+        Body.Add('salesDocumentLines', Lines);
+
+        Payment.Add('paymentMethodType', 'paymentGateway');
+        Payment.Add('paymentReference', ExternalNo);
+        Payment.Add('paymentAmount', 150);
+        Payment.Add('externalPaymentMethodCode', _LibEcom.CreateGatewayCapturedPaymentMapping());
+        Payments.Add(Payment);
+        Body.Add('payments', Payments);
+
+        _LibEcom.SubmitEcomDocumentBody(Body, ExternalNo, EcomSalesHeader);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR EcomSalesDocImplEvents", 'OnBeforePostEcomSalesDoc', '', false, false)]
+    local procedure SkipAutomaticPostOnBeforePostEcomSalesDoc(var Handled: Boolean)
+    begin
+        Handled := true;
     end;
 
     // Every test starts from the same known state. The setup singletons - see ResetEcomSetupToDefaults for

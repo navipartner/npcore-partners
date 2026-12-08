@@ -1398,6 +1398,9 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
         if EcomSalesHeader."API Version Date" <> GetApiVersion() then
             exit;
 
+        if RunTrigger and not Rec.GetSkipEcomPaidVirtualItemsCheck() then
+            CheckPaidVirtualItemsAreInvoiced(Rec, EcomSalesHeader);
+
         // Check if the document was already posted to avoid triggering cancellation during posting
         case Rec."Document Type" of
             Rec."Document Type"::Order:
@@ -1430,6 +1433,86 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
             Rec."Document Type"::"Return Order":
                 IncEcomSalesWebhook.OnSalesReturnOrderCancelled(Rec.SystemId, Rec."External Document No.", Rec."NPR External Order No.", Rec."NPR Inc Ecom Sale Id");
         end;
+    end;
+
+    internal procedure CheckPaidVirtualItemsAreInvoiced(SalesHeader: Record "Sales Header"; EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        PaidVirtualItemsNotInvoicedErr: Label '%1 %2 cannot be deleted because it has virtual items that are paid and issued but not invoiced yet. Post the %1 to invoice them.', Comment = '%1 = sales document type, %2 = sales document number';
+    begin
+        if SalesHeader."Document Type" <> SalesHeader."Document Type"::Order then
+            exit;
+
+        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        if PaidVirtualItemNotInvoicedExists(EcomSalesLine) then
+            Error(PaidVirtualItemsNotInvoicedErr, SalesHeader."Document Type", SalesHeader."No.");
+    end;
+
+    [EventSubscriber(ObjectType::Table, Database::"Sales Header", 'OnDeleteSalesLinesOnBeforeDeleteLine', '', true, true)]
+    local procedure OnDeleteSalesLinesOnBeforeDeleteLine(var SalesLine: Record "Sales Line")
+    begin
+        SalesLine.SetSkipEcomPaidVirtualLineCheck(true);
+    end;
+
+    [EventSubscriber(ObjectType::Table, Database::"Sales Line", 'OnBeforeDeleteEvent', '', true, true)]
+    local procedure OnBeforeDeleteSalesLine(var Rec: Record "Sales Line"; RunTrigger: Boolean)
+    begin
+        if Rec.IsTemporary() then
+            exit;
+
+        if not RunTrigger then
+            exit;
+
+        if Rec.GetSkipEcomPaidVirtualLineCheck() then
+            exit;
+
+        CheckPaidVirtualLineIsInvoiced(Rec);
+    end;
+
+    local procedure CheckPaidVirtualLineIsInvoiced(SalesLine: Record "Sales Line")
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        PaidVirtualLineNotInvoicedErr: Label '%1 ''%2'' on %3 %4 cannot be deleted because it is a virtual item that is paid and issued but not invoiced yet. Post the %3 to invoice it.', Comment = '%1 = sales line table caption, %2 = sales line description, %3 = sales document type, %4 = sales document number';
+    begin
+        if SalesLine."Document Type" <> SalesLine."Document Type"::Order then
+            exit;
+
+        if IsNullGuid(SalesLine."NPR Inc Ecom Sales Line Id") then
+            exit;
+
+        EcomSalesLine.SetRange(SystemId, SalesLine."NPR Inc Ecom Sales Line Id");
+        if not PaidVirtualItemNotInvoicedExists(EcomSalesLine) then
+            exit;
+
+        EcomSalesHeader.SetLoadFields("API Version Date");
+        if not EcomSalesHeader.Get(EcomSalesLine."Document Entry No.") then
+            exit;
+
+        if EcomSalesHeader."API Version Date" <> GetApiVersion() then
+            exit;
+
+        Error(PaidVirtualLineNotInvoicedErr, SalesLine.TableCaption(), SalesLine.Description, SalesLine."Document Type", SalesLine."Document No.");
+    end;
+
+    local procedure PaidVirtualItemNotInvoicedExists(var EcomSalesLine: Record "NPR Ecom Sales Line"): Boolean
+    var
+        EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";
+    begin
+        EcomSalesLine.FilterGroup(-1);
+        EcomVirtualItemMgt.SetVirtualItemSubtypeFilter(EcomSalesLine);
+        EcomSalesLine.SetRange("Is Attraction Wallet", true);
+        EcomSalesLine.FilterGroup(0);
+        EcomSalesLine.SetFilter(Quantity, '<>%1', 0);
+        EcomSalesLine.SetFilter("Unit Price", '<>%1', 0);
+        EcomSalesLine.SetLoadFields(Quantity, "Invoiced Qty.");
+        if not EcomSalesLine.FindSet() then
+            exit(false);
+
+        repeat
+            if EcomSalesLine."Invoiced Qty." < EcomSalesLine.Quantity then
+                exit(true);
+        until EcomSalesLine.Next() = 0;
     end;
 
     local procedure InitCustomerFromTemplate(var Customer: Record Customer; CustomerTemplateCode: Code[20])

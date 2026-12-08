@@ -222,7 +222,18 @@ tableextension 6014432 "NPR Sales Header" extends "Sales Header"
         exit(PreviewModePosting);
     end;
 
+    internal procedure SetSkipEcomPaidVirtualItemsCheck(SkipEcomPaidVirtualItemsCheck: Boolean)
+    begin
+        _SkipEcomPaidVirtualItemsCheck := SkipEcomPaidVirtualItemsCheck;
+    end;
+
+    internal procedure GetSkipEcomPaidVirtualItemsCheck(): Boolean
+    begin
+        exit(_SkipEcomPaidVirtualItemsCheck);
+    end;
+
     var
         PreviewModePosting: Boolean;
+        _SkipEcomPaidVirtualItemsCheck: Boolean;
 
 }
