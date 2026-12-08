@@ -83,6 +83,19 @@ codeunit 6184868 "NPR SE CC Report Stat. Mgt."
         exit(POSAuditLog.Count())
     end;
 
+    internal procedure CalcGrandTotals(POSWorkshiftCheckpoint: Record "NPR POS Workshift Checkpoint"; var GrandTotalSales: Decimal; var GrandTotalReturns: Decimal)
+    var
+        EarlierZReport: Record "NPR POS Workshift Checkpoint";
+    begin
+        EarlierZReport.SetRange("POS Unit No.", POSWorkshiftCheckpoint."POS Unit No.");
+        EarlierZReport.SetRange(Open, false);
+        EarlierZReport.SetRange(Type, EarlierZReport.Type::ZREPORT);
+        EarlierZReport.SetFilter("Entry No.", '<%1', POSWorkshiftCheckpoint."Entry No.");
+        EarlierZReport.CalcSums("Direct Item Sales (LCY)", "Direct Item Returns (LCY)");
+        GrandTotalSales := EarlierZReport."Direct Item Sales (LCY)" + POSWorkshiftCheckpoint."Direct Item Sales (LCY)";
+        GrandTotalReturns := Abs(EarlierZReport."Direct Item Returns (LCY)" + POSWorkshiftCheckpoint."Direct Item Returns (LCY)");
+    end;
+
     #endregion Figures Calculation
 
     internal procedure SetFilterOnPOSEntry(var POSEntry: Record "NPR POS Entry"; POSUnit: Record "NPR POS Unit"; FromEntryNo: Integer; ToPOSEntryNo: Integer; SalespersonCode: Code[20])

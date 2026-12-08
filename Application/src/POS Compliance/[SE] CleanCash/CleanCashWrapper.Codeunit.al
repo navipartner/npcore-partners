@@ -168,6 +168,7 @@
     local procedure OnBeforeLogin()
     var
         POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEndOfDayProfile: Record "NPR POS End of Day Profile";
         POSUnit: Record "NPR POS Unit";
         POSSession: Codeunit "NPR POS Session";
         POSSetup: Codeunit "NPR POS Setup";
@@ -181,6 +182,10 @@
             exit;
 
         POSAuditProfile.TestField("Do Not Print Receipt on Sale", false);
+
+        //The X and Z report grand totals are kept per POS unit, so every unit must close its own day
+        if POSUnit.GetProfile(POSEndOfDayProfile) then
+            POSEndOfDayProfile.TestField("End of Day Type", POSEndOfDayProfile."End of Day Type"::INDIVIDUAL);
     end;
 
     [EventSubscriber(ObjectType::Page, Page::"NPR POS Audit Profiles", 'OnHandlePOSAuditProfileAdditionalSetup', '', true, true)]

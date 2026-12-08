@@ -42,7 +42,7 @@ codeunit 6184856 "NPR SE CleanCash Fiscal Print"
 
         TempPrinterDeviceSettings.Init();
         TempPrinterDeviceSettings.Name := 'ENCODING';
-        TempPrinterDeviceSettings.Value := 'Windows-1251';
+        TempPrinterDeviceSettings.Value := 'Windows-1252';
         TempPrinterDeviceSettings.Insert();
 
         Printer.ProcessBuffer(Codeunit::"NPR SE CleanCash Fiscal Print", Enum::"NPR Line Printer Device"::Epson, TempPrinterDeviceSettings);
@@ -104,11 +104,14 @@ codeunit 6184856 "NPR SE CleanCash Fiscal Print"
     end;
 
     local procedure PrintTotalsPart(var Printer: Codeunit "NPR RP Line Print Mgt."; POSWorkshiftCheckpoint: Record "NPR POS Workshift Checkpoint")
+    var
+        GrandTotalReturns: Decimal;
+        GrandTotalSales: Decimal;
     begin
-        POSWorkshiftCheckpoint.CalcFields("FF Total Dir. Item Return(LCY)", "FF Total Dir. Item Sales (LCY)");
-        PrintThermalLine(Printer, CaptionValueFormat(TotalSalesAmountCaptionLbl, FormatNumber(POSWorkshiftCheckpoint."FF Total Dir. Item Sales (LCY)")), 'A11', false, 'LEFT', true, false);
-        PrintThermalLine(Printer, CaptionValueFormat(TotalReturnAmountCaptionLbl, FormatNumber(POSWorkshiftCheckpoint."FF Total Dir. Item Return(LCY)")), 'A11', false, 'LEFT', true, false);
-        PrintThermalLine(Printer, CaptionValueFormat(TotalSalesNetoCaptionLbl, FormatNumber(POSWorkshiftCheckpoint."FF Total Dir. Item Sales (LCY)" - Abs(POSWorkshiftCheckpoint."FF Total Dir. Item Return(LCY)"))), 'A11', false, 'LEFT', true, false);
+        SEReportStatisticsMgt.CalcGrandTotals(POSWorkshiftCheckpoint, GrandTotalSales, GrandTotalReturns);
+        PrintThermalLine(Printer, CaptionValueFormat(GrandTotalSalesCaptionLbl, FormatNumber(GrandTotalSales)), 'A11', false, 'LEFT', true, false);
+        PrintThermalLine(Printer, CaptionValueFormat(GrandTotalReturnsCaptionLbl, FormatNumber(GrandTotalReturns)), 'A11', false, 'LEFT', true, false);
+        PrintThermalLine(Printer, CaptionValueFormat(GrandTotalNetCaptionLbl, FormatNumber(GrandTotalSales - GrandTotalReturns)), 'A11', false, 'LEFT', true, false);
 
         PrintThermalLine(Printer, ThermalPrintLineLbl, 'A11', true, 'LEFT', true, false);
     end;
@@ -394,9 +397,9 @@ codeunit 6184856 "NPR SE CleanCash Fiscal Print"
         TaxBaseAmountCaptionLbl: Label '%1% Mombass', Comment = '%1 - specifies VAT %', Locked = true;
         TaxOnReturnCaptionLbl: Label 'MOMS returer', Locked = true;
         ThermalPrintLineLbl: Label '_____________________________________________', Locked = true;
-        TotalReturnAmountCaptionLbl: Label 'Stor total avkastning', Locked = true;
-        TotalSalesAmountCaptionLbl: Label 'Den totala försäljningen', Locked = true;
-        TotalSalesNetoCaptionLbl: Label 'Totalt netto', Locked = true;
+        GrandTotalReturnsCaptionLbl: Label 'Grand total retur', Locked = true;
+        GrandTotalSalesCaptionLbl: Label 'Grand total försäljning', Locked = true;
+        GrandTotalNetCaptionLbl: Label 'Grand total netto', Locked = true;
         TurnoverLbl: Label 'Bruto belopp', Locked = true;
         VATRegNumberCaptionLbl: Label 'Momsregistreringsnummer', Locked = true;
         XReportCaptionLbl: Label 'X-rapport', Locked = true;
