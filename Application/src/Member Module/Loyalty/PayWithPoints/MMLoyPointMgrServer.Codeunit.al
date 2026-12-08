@@ -32,6 +32,7 @@
         CANCEL_2: Label 'The authorization code %1 has been cancelled and can not be captured.';
         CAPTURE_1: Label 'The authorization code %1 has been captured and can not be captured again.';
 
+        EXPIRES_AT_PAST: Label 'The reservation expiration must be in the future.';
         SALE_1: Label 'Incorrect sign.';
         JNL_NOT_EMPTY: Label 'The %1 %2 is not empty. Confirm YES to delete lines and proceed.';
         SELECT_JNL_TYPE: Label 'Select journal template type:';
@@ -115,6 +116,91 @@
         exit(true);
     end;
 
+    [CommitBehavior(CommitBehavior::Error)]
+    internal procedure ReservePoints(MembershipSystemId: Guid; POSStoreCode: Code[10]; POSUnitCode: Code[10]; BusinessUnit: Text[80]; ReferenceNo: Code[20]; RequestId: Text[50]; Points: Integer; ReservationType: Text; Reason: Text[100]; ExpiresAt: DateTime): Text[40]
+    var
+        Membership: Record "NPR MM Membership";
+        MembershipSetup: Record "NPR MM Membership Setup";
+        LoyaltySetup: Record "NPR MM Loyalty Setup";
+        TempAuthorization: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary;
+        TempReserveLine: Record "NPR MM Reg. Sales Buffer" temporary;
+        TempMembershipEntryTagBuffer: Record "NPR MM Memb. Entry Tag Buff" temporary;
+        TempPointsResponse: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary;
+        ResponseMessage: Text;
+        ResponseMessageId: Text;
+        RequestType: Option WITHDRAW,DEPOSIT;
+        ReservationFailedErr: Label 'Unable to reserve loyalty points: %1 %2', Comment = '%1 = response ID, %2 = response message';
+    begin
+        Evaluate(RequestType, ReservationType);
+
+        TempAuthorization."Company Name" := BusinessUnit;
+        TempAuthorization."POS Store Code" := POSStoreCode;
+        TempAuthorization."POS Unit Code" := POSUnitCode;
+        TempAuthorization."Reference Number" := ReferenceNo;
+        TempAuthorization."Foreign Transaction Id" := RequestId;
+        TempAuthorization."Transaction Date" := Today();
+        TempAuthorization."Transaction Time" := Time();
+        TempAuthorization."Expires At" := ExpiresAt;
+        TempAuthorization."Entry Type" := TempAuthorization."Entry Type"::RESERVE;
+        TempAuthorization.Insert();
+
+        Membership.GetBySystemId(MembershipSystemId);
+        MembershipSetup.Get(Membership."Membership Code");
+        LoyaltySetup.Get(MembershipSetup."Loyalty Code");
+
+        TempReserveLine.Quantity := 1;
+        TempReserveLine.Description := Reason;
+        TempReserveLine."Total Points" := Points;
+        if RequestType = RequestType::WITHDRAW then
+            TempReserveLine.Type := TempReserveLine.Type::PAYMENT
+        else begin
+            TempReserveLine.Type := TempReserveLine.Type::REFUND;
+            TempReserveLine."Total Points" := -Points;
+        end;
+        TempReserveLine."Total Amount" := TempReserveLine."Total Points" * LoyaltySetup."Point Rate";
+        TempReserveLine.Insert();
+
+        if not ReservePoints(TempAuthorization, TempReserveLine, TempMembershipEntryTagBuffer, TempPointsResponse, ResponseMessage, ResponseMessageId, MembershipSystemId, 1) then
+            Error(ReservationFailedErr, ResponseMessageId, ResponseMessage);
+        exit(TempPointsResponse."Authorization Code");
+    end;
+
+    [CommitBehavior(CommitBehavior::Error)]
+    internal procedure CancelPointsReservation(MembershipSystemId: Guid; AuthorizationCode: Text[40])
+    var
+        Membership: Record "NPR MM Membership";
+        ReservationLedgerEntry: Record "NPR MM Loy. LedgerEntry (Srvr)";
+        TempAuthorization: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary;
+        TempCancelLine: Record "NPR MM Reg. Sales Buffer" temporary;
+        TempPointsResponse: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary;
+        ResponseMessage: Text;
+        ResponseMessageId: Text;
+        ReservationNotFoundErr: Label 'Points authorization %1 was not found for the specified membership.', Comment = '%1 = authorization code';
+        CancellationFailedErr: Label 'Unable to cancel the loyalty points reservation: %1 %2', Comment = '%1 = response ID, %2 = response message';
+    begin
+        Membership.GetBySystemId(MembershipSystemId);
+        ReservationLedgerEntry.SetCurrentKey("Authorization Code");
+        ReservationLedgerEntry.SetRange("Authorization Code", AuthorizationCode);
+        ReservationLedgerEntry.SetRange("Entry Type", ReservationLedgerEntry."Entry Type"::RESERVE);
+        ReservationLedgerEntry.SetRange("Membership Entry No.", Membership."Entry No.");
+        if (AuthorizationCode = '') or not ReservationLedgerEntry.FindFirst() then
+            Error(ReservationNotFoundErr, AuthorizationCode);
+
+        TempAuthorization."Company Name" := ReservationLedgerEntry."Company Name";
+        TempAuthorization."POS Store Code" := ReservationLedgerEntry."POS Store Code";
+        TempAuthorization."POS Unit Code" := ReservationLedgerEntry."POS Unit Code";
+        TempAuthorization."Reference Number" := ReservationLedgerEntry."Reference Number";
+        TempAuthorization."Transaction Date" := Today();
+        TempAuthorization."Transaction Time" := Time();
+        TempAuthorization.Insert();
+        TempCancelLine."Authorization Code" := AuthorizationCode;
+        TempCancelLine.Type := TempCancelLine.Type::CANCEL_RESERVATION;
+        TempCancelLine.Insert();
+
+        if not CancelReservation(TempAuthorization, TempCancelLine, TempPointsResponse, ResponseMessage, ResponseMessageId, MembershipSystemId, 1) then
+            Error(CancellationFailedErr, ResponseMessageId, ResponseMessage);
+    end;
+
     procedure ReservePoints(var TmpAuthorizationIn: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary; var TmpReserveLinesIn: Record "NPR MM Reg. Sales Buffer" temporary; var TmpPointsOut: Record "NPR MM Loy. LedgerEntry (Srvr)"; var ResponseMessage: Text; var ResponseMessageId: Text): Boolean
     var
         TempDummyMembershipEntryTagsBuffer: Record "NPR MM Memb. Entry Tag Buff" temporary;
@@ -137,6 +223,13 @@
 
         if (not ValidateAuthorization(false, TmpAuthorizationIn, MembershipEntryNo, ResponseMessage, ResponseMessageId, MembershipSystemId, TestUniqnessOn)) then
             exit(false);
+
+        TmpAuthorizationIn.FindFirst();
+        if (TmpAuthorizationIn."Expires At" <> 0DT) and (TmpAuthorizationIn."Expires At" <= CurrentDateTime()) then begin
+            ResponseMessage := EXPIRES_AT_PAST;
+            ResponseMessageId := '-1114';
+            exit(false);
+        end;
 
         if (not ValidateReservePoints(TmpReserveLinesIn, MembershipEntryNo, ResponseMessage, ResponseMessageId)) then
             exit(false);

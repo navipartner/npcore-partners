@@ -1102,6 +1102,125 @@
         exit(true);
     end;
 
+    internal procedure GetReservationClientSetup(POSStoreCode: Code[10]; POSUnitCode: Code[10]; var LoyaltyStoreSetup: Record "NPR MM Loyalty Store Setup"): Boolean
+    begin
+        if not LoyaltyStoreSetup.Get('', POSStoreCode, POSUnitCode) then
+            if not LoyaltyStoreSetup.Get('', POSStoreCode, '') then
+                if not LoyaltyStoreSetup.Get() then
+                    exit(false);
+
+        if LoyaltyStoreSetup.Setup = LoyaltyStoreSetup.Setup::SERVER then
+            exit(false);
+
+        if LoyaltyStoreSetup."Store Endpoint Code" = '' then
+            exit(false);
+
+        exit(true);
+    end;
+
+    internal procedure ReservePoints(LoyaltyStoreSetup: Record "NPR MM Loyalty Store Setup"; MembershipSystemId: Guid; CardNumber: Text[100]; POSStoreCode: Code[10]; POSUnitCode: Code[10]; BusinessUnit: Text[80]; ReferenceNo: Code[20]; RequestId: Text[50]; Points: Integer; ReservationType: Text; Reason: Text[100]; ExpiresAt: DateTime): Text[40]
+    var
+        LoyaltyEndpointClient: Record "NPR MM NPR Remote Endp. Setup";
+        MembershipRestApi: Codeunit "NPR MMMembershipRestApi";
+        JsonHelper: Codeunit "NPR Json Helper";
+        JsonBuilder: Codeunit "NPR Json Builder";
+        JsonRequest: JsonObject;
+        Response: JsonObject;
+        WebResponse: HttpResponseMessage;
+        ResponseMessage: Text;
+        AuthorizationCode: Text[40];
+        MembershipId: Guid;
+        Path: Text;
+        ReservationRequestErr: Label 'Unable to reserve loyalty points on remote server: %1', Comment = '%1 = response message';
+    begin
+        LoyaltyEndpointClient.Get(LoyaltyStoreSetup."Store Endpoint Code");
+        MembershipId := ResolveMembershipId(LoyaltyEndpointClient, MembershipSystemId, CardNumber);
+
+        JsonBuilder.StartObject()
+            .AddProperty('requestId', RequestId)
+            .AddProperty('externalReferenceNo', ReferenceNo)
+            .AddProperty('externalSystemIdentifier', POSStoreCode)
+            .AddProperty('externalSystemUserIdentifier', POSUnitCode)
+            .AddProperty('externalBusinessUnitIdentifier', BusinessUnit)
+            .AddProperty('pointsToReserve', Points)
+            .AddProperty('type', ReservationType)
+            .AddProperty('reason', Reason)
+        .EndObject();
+        JsonRequest.ReadFrom(JsonBuilder.BuildAsText());
+
+        Path := StrSubstNo('/membership/%1/points/reserve', Format(MembershipId, 0, 4));
+        MembershipRestApi.WebServiceApi(LoyaltyEndpointClient, 'POST', Path, ResponseMessage, JsonRequest, WebResponse);
+        if not MembershipRestApi.GetResponseBody(WebResponse, Response) then
+            Error(ReservationRequestErr, MembershipRestApi.InvalidResponseError(WebResponse));
+
+        if not WebResponse.IsSuccessStatusCode then
+            Error(ReservationRequestErr, JsonHelper.GetJText(Response.AsToken(), 'message', false));
+
+        AuthorizationCode := CopyStr(JsonHelper.GetJText(Response.AsToken(), 'authorizationCode', false), 1, MaxStrLen(AuthorizationCode));
+        if AuthorizationCode = '' then
+            Error(ReservationRequestErr, MembershipRestApi.InvalidJsonResponseError(Response));
+
+        exit(AuthorizationCode);
+    end;
+
+    internal procedure CancelPointsReservation(LoyaltyStoreSetup: Record "NPR MM Loyalty Store Setup"; MembershipSystemId: Guid; CardNumber: Text[100]; AuthorizationCode: Text[40])
+    var
+        LoyaltyEndpointClient: Record "NPR MM NPR Remote Endp. Setup";
+        MembershipRestApi: Codeunit "NPR MMMembershipRestApi";
+        JsonHelper: Codeunit "NPR Json Helper";
+        JsonRequest: JsonObject;
+        Response: JsonObject;
+        WebResponse: HttpResponseMessage;
+        ResponseMessage: Text;
+        MembershipId: Guid;
+        Path: Text;
+        CancellationRequestErr: Label 'Unable to cancel the loyalty points reservation on remote server: %1', Comment = '%1 = response message';
+    begin
+        LoyaltyEndpointClient.Get(LoyaltyStoreSetup."Store Endpoint Code");
+        MembershipId := ResolveMembershipId(LoyaltyEndpointClient, MembershipSystemId, CardNumber);
+
+        JsonRequest.Add('authorizationCode', AuthorizationCode);
+
+        Path := StrSubstNo('/membership/%1/points/reserve', Format(MembershipId, 0, 4));
+        MembershipRestApi.WebServiceApi(LoyaltyEndpointClient, 'DELETE', Path, ResponseMessage, JsonRequest, WebResponse);
+        if not WebResponse.IsSuccessStatusCode then begin
+            if MembershipRestApi.GetResponseBody(WebResponse, Response) then
+                Error(CancellationRequestErr, JsonHelper.GetJText(Response.AsToken(), 'message', false));
+            Error(CancellationRequestErr, ResponseMessage);
+        end;
+    end;
+
+    local procedure ResolveMembershipId(LoyaltyEndpointClient: Record "NPR MM NPR Remote Endp. Setup"; MembershipSystemIdParam: Guid; CardNumber: Text[100]): Guid
+    var
+        Membership: Record "NPR MM Membership";
+        MemberCard: Record "NPR MM Member Card";
+        MembershipRestApi: Codeunit "NPR MMMembershipRestApi";
+        JsonHelper: Codeunit "NPR Json Helper";
+        NotValidReason: Text;
+        Response: JsonObject;
+        RemoteMembershipId: Guid;
+        MemberNotFoundOnRemoteErr: Label 'Unable to resolve the remote membership for the specified member card. Ensure the member card exists on the remote server.';
+    begin
+        Membership.GetBySystemId(MembershipSystemIdParam);
+        if not IsNullGuid(Membership.ExternalMembershipSystemId) then
+            exit(Membership.ExternalMembershipSystemId);
+
+        if CardNumber = '' then begin
+            MemberCard.SetCurrentKey("Membership Entry No.", "Member Entry No.");
+            MemberCard.SetRange("Membership Entry No.", Membership."Entry No.");
+            MemberCard.SetRange(Blocked, false);
+            if MemberCard.FindFirst() then
+                CardNumber := MemberCard."External Card No.";
+        end;
+
+        if CardNumber <> '' then
+            if MembershipRestApi.GetRemoteCardWithDetails(LoyaltyEndpointClient, CardNumber, NotValidReason, Response) then
+                if Evaluate(RemoteMembershipId, JsonHelper.GetJText(Response.AsToken(), 'card.membership.membershipId', false)) then
+                    exit(RemoteMembershipId);
+
+        Error(MemberNotFoundOnRemoteErr);
+    end;
+
     local procedure EvaluateToInteger(var AsInteger: Integer; NumberAsText: Text): Boolean
     begin
 

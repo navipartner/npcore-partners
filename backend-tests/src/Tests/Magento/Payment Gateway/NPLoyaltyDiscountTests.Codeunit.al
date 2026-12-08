@@ -20,6 +20,173 @@ codeunit 85237 "NPR NPLoyaltyDiscountTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeReservesAndCancelsDeposit()
+    var
+        PointsEntry: Record "NPR MM Members. Points Entry";
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+        Assert: Codeunit "Assert";
+        AuthorizationCode: Text[40];
+        BalanceBefore: Integer;
+    begin
+        //[GIVEN] A member with a known points balance
+        Initialize();
+        Membership.CalcFields("Remaining Points");
+        BalanceBefore := Membership."Remaining Points";
+
+        //[WHEN] The facade reserves a deposit
+        AuthorizationCode := ReserveFacadePoints(75, 'DEPOSIT', Format(CreateGuid(), 0, 4));
+
+        //[THEN] The authorization belongs to the member and the balance includes the deposit
+        Assert.AreNotEqual('', AuthorizationCode, 'The facade must return a deposit authorization.');
+        PointsEntry.SetRange("Authorization Code", AuthorizationCode);
+        PointsEntry.SetRange("Entry Type", PointsEntry."Entry Type"::RESERVE);
+        PointsEntry.FindFirst();
+        PointsEntry.TestField("Membership Entry No.", Membership."Entry No.");
+        PointsEntry.TestField(Points, 75);
+        Membership.CalcFields("Remaining Points");
+        Assert.AreEqual(BalanceBefore + 75, Membership."Remaining Points", 'The balance must include the reserved deposit, matching the loyalty server.');
+
+        //[WHEN] The member cancels the deposit
+        LoyaltyPointFacade.CancelPointsReservation(Membership.SystemId, '', AuthorizationCode, TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code");
+
+        //[THEN] The cancellation restores the original balance
+        PointsEntry.SetRange("Entry Type", PointsEntry."Entry Type"::RESERVE_CANCELLED);
+        Assert.IsTrue(PointsEntry.FindFirst(), 'Cancellation must create a cancellation entry.');
+        PointsEntry.TestField(Points, -75);
+        Membership.CalcFields("Remaining Points");
+        Assert.AreEqual(BalanceBefore, Membership."Remaining Points", 'Cancelling a deposit must preserve the balance.');
+
+        //[WHEN] The same cancellation is requested again
+        LoyaltyPointFacade.CancelPointsReservation(Membership.SystemId, '', AuthorizationCode, TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code");
+
+        //[THEN] There is still only one cancellation entry
+        Assert.AreEqual(1, PointsEntry.Count(), 'A repeated cancellation must not create another cancellation entry.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeAcceptsCancellationAfterReservationExpires()
+    var
+        Reservation: Record "NPR MM Loy. LedgerEntry (Srvr)";
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+        LoyaltyPointMgrServer: Codeunit "NPR MM Loy. Point Mgr (Server)";
+        Assert: Codeunit "Assert";
+        AuthorizationCode: Text[40];
+        BalanceBefore: Integer;
+    begin
+        //[GIVEN] The loyalty server has expired a reserved deposit
+        Initialize();
+        Membership.CalcFields("Remaining Points");
+        BalanceBefore := Membership."Remaining Points";
+
+        AuthorizationCode := ReserveFacadePoints(75, 'DEPOSIT', Format(CreateGuid(), 0, 4));
+        Reservation.SetRange("Authorization Code", AuthorizationCode);
+        Reservation.SetRange("Entry Type", Reservation."Entry Type"::RESERVE);
+        Reservation.FindFirst();
+        LoyaltyPointMgrServer.ExpireReservations(Reservation);
+        Reservation.SetRange("Entry Type", Reservation."Entry Type"::CANCEL_RESERVE);
+        Assert.AreEqual(1, Reservation.Count(), 'Expiry must create a cancellation entry before the facade call.');
+
+        //[WHEN] The facade is asked to cancel the expired reservation
+        LoyaltyPointFacade.CancelPointsReservation(Membership.SystemId, '', AuthorizationCode, TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code");
+
+        //[THEN] There is still one cancellation entry and the original balance is preserved
+        Assert.AreEqual(1, Reservation.Count(), 'Cancelling an expired reservation must not create another cancellation entry.');
+        Membership.CalcFields("Remaining Points");
+        Assert.AreEqual(BalanceBefore, Membership."Remaining Points", 'Cancelling an expired deposit must preserve the balance.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeRejectsPastReservationExpiry()
+    var
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+        Assert: Codeunit "Assert";
+        ExpiresAt: DateTime;
+    begin
+        //[GIVEN] An expiry timestamp in the past
+        Initialize();
+        ExpiresAt := CurrentDateTime() - 60000;
+
+        //[WHEN] The facade is asked to reserve points with that expiry
+        asserterror LoyaltyPointFacade.ReservePoints(Membership.SystemId, '', TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code", TmpTransactionAuthorization."Company Name", TmpTransactionAuthorization."Reference Number", Format(CreateGuid(), 0, 4), 75, 'WITHDRAW', 'Facade reservation test', ExpiresAt);
+
+        //[THEN] The facade reports an invalid expiry
+        Assert.ExpectedError('The reservation expiration must be in the future.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeRejectsDuplicateRequest()
+    var
+        RequestId: Text[50];
+    begin
+        //[GIVEN] A points deposit already reserved with this request ID
+        Initialize();
+        RequestId := Format(CreateGuid(), 0, 4);
+        ReserveFacadePoints(75, 'DEPOSIT', RequestId);
+
+        //[WHEN] The same request ID is submitted again
+        asserterror ReserveFacadePoints(75, 'DEPOSIT', RequestId);
+
+        //[THEN] The loyalty server reports a duplicate request
+        if StrPos(GetLastErrorText(), '-1109') = 0 then
+            Error('Expected the loyalty server to reject the duplicate request: %1', GetLastErrorText());
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeRejectsCancellationForOtherMembership()
+    var
+        OtherMembership: Record "NPR MM Membership";
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+        AuthorizationCode: Text[40];
+    begin
+        //[GIVEN] A reserved deposit and a second membership
+        Initialize();
+        AuthorizationCode := ReserveFacadePoints(75, 'DEPOSIT', Format(CreateGuid(), 0, 4));
+        OtherMembership."Entry No." := 0;
+        OtherMembership.Insert();
+
+        //[WHEN] Cancellation is requested with the second membership
+        asserterror LoyaltyPointFacade.CancelPointsReservation(OtherMembership.SystemId, '', AuthorizationCode, TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code");
+
+        //[THEN] The facade reports a membership ownership error
+        if StrPos(GetLastErrorText(), 'was not found for the specified membership') = 0 then
+            Error('Expected a membership ownership error: %1', GetLastErrorText());
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FacadeReservesWithdrawalWithNegativePointsEntry()
+    var
+        PointsEntry: Record "NPR MM Members. Points Entry";
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+        AuthorizationCode: Text[40];
+    begin
+        //[GIVEN] A member with enough points for the withdrawal
+        Initialize();
+
+        //[WHEN] The facade reserves a withdrawal
+        AuthorizationCode := ReserveFacadePoints(75, 'WITHDRAW', Format(CreateGuid(), 0, 4));
+
+        //[THEN] The reservation is recorded as a negative points entry
+        PointsEntry.SetRange("Authorization Code", AuthorizationCode);
+        PointsEntry.SetRange("Entry Type", PointsEntry."Entry Type"::RESERVE);
+        PointsEntry.FindFirst();
+        PointsEntry.TestField(Points, -75);
+        LoyaltyPointFacade.CancelPointsReservation(Membership.SystemId, '', AuthorizationCode, TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code");
+    end;
+
+    local procedure ReserveFacadePoints(Points: Integer; ReservationType: Text; RequestId: Text[50]): Text[40]
+    var
+        LoyaltyPointFacade: Codeunit "NPR MM Loyalty Point Facade";
+    begin
+        exit(LoyaltyPointFacade.ReservePoints(Membership.SystemId, '', TmpTransactionAuthorization."POS Store Code", TmpTransactionAuthorization."POS Unit Code", TmpTransactionAuthorization."Company Name", TmpTransactionAuthorization."Reference Number", RequestId, Points, ReservationType, 'Facade reservation test', 0DT));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure NegativeSalesLineCreatedandPointsPaymentLine()
     var
         PaymentLine: Record "NPR Magento Payment Line";
