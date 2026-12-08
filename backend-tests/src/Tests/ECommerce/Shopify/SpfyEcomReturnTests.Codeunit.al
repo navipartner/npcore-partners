@@ -114,8 +114,11 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         StartedAt: DateTime;
     begin
         // [SCENARIO] A return whose refund Shopify has not completed is Postponed with a note and a later retry time, without spending a retry and without a Return Order.
-        // [GIVEN] A store and a Return Order entry refunded 500 by a pending transaction
+        // [GIVEN] A store, and Business Central invoiced the units the return sends back
         Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93203', '32035', 2);
+
+        // [GIVEN] A Return Order entry refunded 500 by a pending transaction
         InsertReturnEntry(StoreCode, '3203', '93203', LogEntry);
         MockClient.AddResponse('GetReturn', CardReturnDetail('3203', '93203', Sku, 500).Replace('"status":"SUCCESS"', '"status":"PENDING"'));
         StartedAt := CurrentDateTime();
@@ -478,12 +481,13 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         CustomerNo: Code[20];
         LocationCode: Code[10];
     begin
-        // [SCENARIO] Processing a selection with a Processed return entry whose credit memo is posted leaves the entry Processed and does not ask Shopify.
-        // [GIVEN] A store, a posted credit memo stamped with return 3208 and a Processed Return Order entry of it
+        // [SCENARIO] Processing a selection with a Processed return entry whose credit memo is posted leaves the entry Processed, unopened, and does not ask Shopify.
+        // [GIVEN] A store, a posted credit memo stamped with return 3208 and a Processed Return Order entry of it with a retry count of 2, which a reopening would reset
         Initialize(StoreCode, Sku, CustomerNo, LocationCode);
         _ReturnLib.InsertPostedCrMemoWithReturnIds('SCM-ER3208', StoreCode, '3208');
         InsertReturnEntry(StoreCode, '3208', '93208', LogEntry);
         LogEntry."Processing Status" := LogEntry."Processing Status"::Processed;
+        LogEntry."Process Retry Count" := 2;
         LogEntry.Modify();
         LogEntry.SetRange("Entry No.", LogEntry."Entry No.");
         SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
@@ -492,9 +496,10 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         // [WHEN] The selection is processed
         SpfyEventLogDocProcessr.ProcessLogEntries(LogEntry);
 
-        // [THEN] The entry is still Processed and Shopify was not asked
+        // [THEN] The entry is still Processed, was not reopened, and Shopify was not asked
         LogEntry.Get(LogEntry."Entry No.");
         _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'The entry must stay Processed.');
+        _Assert.AreEqual(2, LogEntry."Process Retry Count", 'A reopening resets the retry count, so the entry must not have been reopened.');
         _Assert.AreEqual(0, MockClient.RequestCount(), 'A finished return must not be imported again.');
     end;
 
@@ -1762,42 +1767,428 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
     end;
 
     [Test]
-    procedure Upgrade_MarkCreditedByHand_SelectionWithEntryNotHeld_ErrorsAndChangesNothing()
+    procedure MarkCreditedByHand_OrderEntrySelected_RefusalNamesTheOrderEntry()
     var
-        HeldEntry: Record "NPR Spfy Event Log Entry";
-        NotHeldEntry: Record "NPR Spfy Event Log Entry";
+        OrderEntry: Record "NPR Spfy Event Log Entry";
+        RefundEntry: Record "NPR Spfy Event Log Entry";
         Selection: Record "NPR Spfy Event Log Entry";
-        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
         SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
         StoreCode: Code[20];
         Sku: Code[20];
         CustomerNo: Code[20];
         LocationCode: Code[10];
-        NotHeldErr: Label '%1 %2 is not %3', Locked = true;
+        NotReturnOrRefundErr: Label '%1 %2 is not a return or refund entry: its %3 is %4.', Locked = true;
     begin
-        // [SCENARIO] Marking a selection as credited by hand is refused when the selection holds an entry that is not held for review, and no entry of the selection is changed.
-        // [GIVEN] A store, a Return Order entry of return 3513 that the upgrade holds and a Ready Return Order entry of return 3514 logged after the upgrade
+        // [SCENARIO] Marking a selection as credited by hand is refused when the selection holds an Order entry, and the error names that entry and its document type.
+        // [GIVEN] A store, a Ready Refund entry of refund 5905 and, after it, a Ready Order entry of its order 93905
         Initialize(StoreCode, Sku, CustomerNo, LocationCode);
-        InsertReturnEntry(StoreCode, '3513', '93513', HeldEntry);
-        SpfyAppUpgrade.HoldReturnOrderEntries();
-        InsertReturnEntry(StoreCode, '3514', '93514', NotHeldEntry);
+        InsertRefundEntry(StoreCode, '5905', '93905', RefundEntry);
+        _ImportLib.InsertOrderLogEntry(OrderEntry, StoreCode, '93905', OrderEntry."Document Type"::Order, OrderEntry."Document Status"::Closed, CurrentDateTime());
+
+        // [WHEN] The user marks both entries as credited by hand
+        Selection.SetFilter("Entry No.", '%1|%2', RefundEntry."Entry No.", OrderEntry."Entry No.");
+        asserterror SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The marking is refused, naming the Order entry and its document type
+        _Assert.ExpectedError(StrSubstNo(NotReturnOrRefundErr, OrderEntry.TableCaption(), OrderEntry."Entry No.", OrderEntry.FieldCaption("Document Type"), Format(OrderEntry."Document Type"::Order)));
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_PostedCreditMemoAfterAReadyEntry_OnlyThatEntryChanges()
+    var
+        ReadyEntry: Record "NPR Spfy Event Log Entry";
+        CreditedEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        AlreadyCreditedErr: Label 'Shopify %1 is already credited by credit memo %2', Locked = true;
+    begin
+        // [SCENARIO] When a later entry of the selection has a posted credit memo, only that entry is committed as Processed: an earlier entry of the selection is not marked, since every entry is checked before any is marked.
+        // [GIVEN] A store and a Ready Refund entry of refund 5912
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5912', '93912', ReadyEntry);
+
+        // [GIVEN] After it, a Ready Refund entry of refund 5913, whose credit memo is posted with its stamps
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-ER5913', StoreCode, "NPR Spfy ID Type"::"Refund ID", '5913');
+        InsertRefundEntry(StoreCode, '5913', '93913', CreditedEntry);
         // asserterror rolls back everything not committed.
         Commit();
 
         // [WHEN] The user marks both entries as credited by hand
-        Selection.SetFilter("Entry No.", '%1|%2', HeldEntry."Entry No.", NotHeldEntry."Entry No.");
+        Selection.SetFilter("Entry No.", '%1|%2', ReadyEntry."Entry No.", CreditedEntry."Entry No.");
         asserterror SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
 
-        // [THEN] The marking is refused, naming the entry that is not held
-        _Assert.ExpectedError(StrSubstNo(NotHeldErr, NotHeldEntry.TableCaption(), NotHeldEntry."Entry No.", Format(NotHeldEntry."Review Status"::"Held for Review")));
+        // [THEN] The marking is refused, naming the second refund's credit memo
+        _Assert.ExpectedError(StrSubstNo(AlreadyCreditedErr, 'refund 5913 of order #93913', 'SCM-ER5913'));
 
-        // [THEN] The held entry is still held in Error and the other entry is still Ready without a note
-        _Assert.IsTrue(HeldEntry.Get(HeldEntry."Entry No."), 'The held entry must be kept.');
-        _Assert.AreEqual(HeldEntry."Review Status"::"Held for Review", HeldEntry."Review Status", 'The held entry must stay held.');
-        _Assert.AreEqual(HeldEntry."Processing Status"::Error, HeldEntry."Processing Status", 'The held entry must stay in Error.');
-        _Assert.IsTrue(NotHeldEntry.Get(NotHeldEntry."Entry No."), 'The entry that is not held must be kept.');
-        _Assert.AreEqual(NotHeldEntry."Processing Status"::Ready, NotHeldEntry."Processing Status", 'The entry that is not held must stay Ready.');
-        _Assert.AreEqual('', NotHeldEntry."Outcome Note", 'The entry that is not held must carry no note.');
+        // [THEN] The second entry is Processed
+        CreditedEntry.Get(CreditedEntry."Entry No.");
+        _Assert.AreEqual(CreditedEntry."Processing Status"::Processed, CreditedEntry."Processing Status", 'The entry with the posted credit memo must be Processed.');
+
+        // [THEN] The first entry is still Ready, without a review status or a note
+        ReadyEntry.Get(ReadyEntry."Entry No.");
+        _Assert.AreEqual(ReadyEntry."Processing Status"::Ready, ReadyEntry."Processing Status", 'The earlier entry must stay Ready.');
+        _Assert.AreEqual(ReadyEntry."Review Status"::" ", ReadyEntry."Review Status", 'The earlier entry must not be marked.');
+        _Assert.AreEqual('', ReadyEntry."Outcome Note", 'The earlier entry must carry no note.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_ErrorRefundEntry_ClosedAsCreditedByHand()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Refund entry in Error that was never held for review can be marked as credited by hand, and is closed as Nothing to Credit without its error.
+        // [GIVEN] A store and a Refund entry of refund 5901 that failed
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5901', '93901', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Error;
+        LogEntry."Last Error Message" := 'The refund could not be imported.';
+        LogEntry."Last Error Date" := Today();
+        LogEntry.Modify();
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The entry is Nothing to Credit, Credited by Hand, carries no error and its note names the user
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The marked entry must be Nothing to Credit.');
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The marked entry must be Credited by Hand.');
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", UserId()) > 0, 'The note must name the user who marked the entry: ' + LogEntry."Outcome Note");
+        _Assert.AreEqual('', LogEntry."Last Error Message", 'The marked entry must carry no error.');
+        _Assert.AreEqual(0D, LogEntry."Last Error Date", 'The marked entry must carry no error date.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_PostponedReturnEntry_ClosedAndNoLongerPostponed()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A postponed Return Order entry can be marked as credited by hand, and is no longer postponed or waiting for a retry time.
+        // [GIVEN] A store and a Return Order entry of return 3902 that waits for a retry in an hour
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertReturnEntry(StoreCode, '3902', '93902', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Postponed;
+        LogEntry.Postponed := true;
+        LogEntry."Not Before Date-Time" := CurrentDateTime() + 3600000;
+        LogEntry.Modify();
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The entry is Nothing to Credit, Credited by Hand, not postponed and has no retry time
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The marked entry must be Nothing to Credit.');
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The marked entry must be Credited by Hand.');
+        _Assert.IsFalse(LogEntry.Postponed, 'The marked entry must not be postponed.');
+        _Assert.AreEqual(0DT, LogEntry."Not Before Date-Time", 'The marked entry must not wait for a retry time.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_NothingToCreditRefundEntry_ClosedAsCreditedByHand()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Refund entry that ended Nothing to Credit can be marked as credited by hand, so Process Document can no longer run it again.
+        // [GIVEN] A store and a Refund entry of refund 5903 that ended Nothing to Credit
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5903', '93903', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::"Nothing to Credit";
+        LogEntry."Outcome Note" := 'Nothing was left to credit.';
+        LogEntry.Modify();
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The entry is Nothing to Credit and Credited by Hand, with the note of the marking
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The marked entry must be Nothing to Credit.');
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The marked entry must be Credited by Hand.');
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", UserId()) > 0, 'The note must name the user who marked the entry: ' + LogEntry."Outcome Note");
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_RefundEntry_StaysOutOfProcessDocument()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+        PostedDocNo: Code[20];
+        MarkedNote: Text;
+    begin
+        // [SCENARIO] Process Document does not credit a Refund entry marked as credited by hand, so the customer is not credited twice.
+        // [GIVEN] A store and order 93904 of one unit at 100, invoiced and paid
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93904', '58904', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Ready Refund entry of refund 5904 of that order, marked as credited by hand, with Shopify answering a card refund of 100
+        InsertRefundEntry(StoreCode, '5904', '93904', LogEntry);
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+        LogEntry.Get(LogEntry."Entry No.");
+        MarkedNote := LogEntry."Outcome Note";
+        AddCardRefundResponses(MockClient, '5904', '93904', Sku, '58904');
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The user processes the entry from the event log
+        SpfyEventLogDocProcessr.ProcessLogEntries(Selection);
+
+        // [THEN] No Return Order and no posted document carry the refund id
+        _Assert.IsFalse(SpfyRefundMgt.FindDraftForReturn(StoreCode, "NPR Spfy Legacy Return Source"::Refund, '5904', SalesHeader), 'A refund credited by hand must not get a Return Order.');
+        _Assert.IsFalse(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, "NPR Spfy Legacy Return Source"::Refund, '5904', PostedDocNo), 'A refund credited by hand must not be posted.');
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+
+        // [THEN] The entry is unchanged: Nothing to Credit, Credited by Hand, with the note of the marking
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The entry must stay Nothing to Credit: ' + LogEntry."Last Error Message");
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The entry must stay Credited by Hand.');
+        _Assert.AreEqual(MarkedNote, LogEntry."Outcome Note", 'The entry must keep the note of the marking.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_RefundEntry_DeleteIsRefused()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ReviewedEntryDeleteErr: Label 'You cannot delete %1 %2 because its %3 is %4.', Locked = true;
+    begin
+        // [SCENARIO] A Refund entry that was never held, once marked as credited by hand, cannot be deleted, because its row is what stops discovery from logging the refund again.
+        // [GIVEN] A store and a Ready Refund entry of refund 5914 that the user marks as credited by hand
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5914', '93914', LogEntry);
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+        LogEntry.Get(LogEntry."Entry No.");
+        // asserterror rolls back everything not committed.
+        Commit();
+
+        // [WHEN] The user deletes the entry
+        asserterror LogEntry.Delete(true);
+
+        // [THEN] The delete is refused, naming the review status
+        _Assert.ExpectedError(StrSubstNo(ReviewedEntryDeleteErr, LogEntry.TableCaption(), LogEntry."Entry No.", LogEntry.FieldCaption("Review Status"), Format(LogEntry."Review Status"::"Credited by Hand")));
+
+        // [THEN] The entry is kept
+        _Assert.IsTrue(LogEntry.Get(LogEntry."Entry No."), 'The entry marked as credited by hand must be kept.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_ProcessedEntryWithItsDraftDeleted_ClosedAsCreditedByHand()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        Draft: Record "Sales Header";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Processed Refund entry that only built a Return Order can be marked as credited by hand once the user has deleted that Return Order.
+        // [GIVEN] A store and a Return Order stamped with refund 5906, which its Processed Refund entry names
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('SRO-ER5906', StoreCode, "NPR Spfy ID Type"::"Refund ID", '5906', Draft);
+        InsertRefundEntry(StoreCode, '5906', '93906', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Processed;
+        LogEntry."Return Order No." := Draft."No.";
+        LogEntry.Modify();
+
+        // [GIVEN] The user deletes the Return Order
+        Draft.Delete(true);
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The entry is Nothing to Credit and Credited by Hand, and no longer names the deleted Return Order
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The marked entry must be Nothing to Credit.');
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The marked entry must be Credited by Hand.');
+        _Assert.AreEqual('', LogEntry."Return Order No.", 'The marked entry must not name the deleted Return Order.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_PostedCreditMemo_MarksProcessedAndErrors()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        AlreadyCreditedErr: Label 'Shopify %1 is already credited by credit memo %2', Locked = true;
+    begin
+        // [SCENARIO] Marking a Refund entry as credited by hand is refused when a credit memo of the refund is posted, and the entry is marked Processed instead, which stays after the error.
+        // [GIVEN] A store and a posted credit memo stamped with refund 5907 and the store
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertPostedCrMemoStamped('SCM-ER5907', StoreCode, "NPR Spfy ID Type"::"Refund ID", '5907');
+
+        // [GIVEN] A Refund entry of the refund that failed
+        InsertRefundEntry(StoreCode, '5907', '93907', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Error;
+        LogEntry."Last Error Message" := 'The refund could not be imported.';
+        LogEntry."Last Error Date" := Today();
+        LogEntry.Modify();
+        // asserterror rolls back everything not committed.
+        Commit();
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        asserterror SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The marking is refused, naming the refund and its credit memo
+        _Assert.ExpectedError(StrSubstNo(AlreadyCreditedErr, 'refund 5907 of order #93907', 'SCM-ER5907'));
+
+        // [THEN] The entry is Processed without a review status or an error
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'A credited refund''s entry must be Processed.');
+        _Assert.AreEqual(LogEntry."Review Status"::" ", LogEntry."Review Status", 'A credited refund''s entry must get no review status.');
+        _Assert.AreEqual('', LogEntry."Last Error Message", 'A credited refund''s entry must carry no error.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_DraftReturnOrder_ErrorsNamingIt()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        Draft: Record "Sales Header";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        OpenReturnOrderErr: Label 'Shopify %1 still has %2 %3.', Locked = true;
+    begin
+        // [SCENARIO] Marking a Refund entry as credited by hand is refused while a Return Order stamped with the refund exists, naming it as a Return Order.
+        // [GIVEN] A store and a Return Order stamped with refund 5908
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertReturnOrderStamped('SRO-ER5908', StoreCode, "NPR Spfy ID Type"::"Refund ID", '5908', Draft);
+
+        // [GIVEN] A Ready Refund entry of the refund
+        InsertRefundEntry(StoreCode, '5908', '93908', LogEntry);
+        // asserterror rolls back everything not committed.
+        Commit();
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        asserterror SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The marking is refused, naming the refund and the Return Order
+        _Assert.ExpectedError(StrSubstNo(OpenReturnOrderErr, 'refund 5908 of order #93908', Format(Draft."Document Type"::"Return Order"), 'SRO-ER5908'));
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_SettlementRow_IsDeleted()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        Settlement: Record "NPR Spfy Refund Settlement";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Marking a Refund entry as credited by hand deletes the refund's settlement row when no Return Order is left, since nothing is settled through it any more.
+        // [GIVEN] A store and a settlement row of refund 5909 without a Return Order
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        Settlement.Init();
+        Settlement."Shopify Store Code" := StoreCode;
+        Settlement."Source Doc. Type" := Settlement."Source Doc. Type"::Refund;
+        Settlement."Shopify Id" := '5909';
+        Settlement."Order Id" := '93909';
+        Settlement.Insert();
+
+        // [GIVEN] A Ready Refund entry of the refund
+        InsertRefundEntry(StoreCode, '5909', '93909', LogEntry);
+
+        // [WHEN] The user marks the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The settlement row is gone and the entry is Credited by Hand
+        _Assert.IsFalse(Settlement.Get(StoreCode, Settlement."Source Doc. Type"::Refund, '5909'), 'The settlement row must be deleted.');
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The marked entry must be Credited by Hand.');
+    end;
+
+    [Test]
+    procedure MarkCreditedByHand_AlreadyCreditedByHand_IsLeftAlone()
+    var
+        MarkedEntry: Record "NPR Spfy Event Log Entry";
+        ReadyEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        EarlierNoteTxt: Label 'Credited by hand in an earlier review.', Locked = true;
+    begin
+        // [SCENARIO] A selection that holds an entry already marked as credited by hand is marked without an error, and the earlier marking is left as it was.
+        // [GIVEN] A store and a Refund entry of refund 5910 marked as credited by hand earlier, with the note of that marking
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5910', '93910', MarkedEntry);
+        Selection.SetRange("Entry No.", MarkedEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+        MarkedEntry.Get(MarkedEntry."Entry No.");
+        MarkedEntry."Outcome Note" := EarlierNoteTxt;
+        MarkedEntry.Modify();
+
+        // [GIVEN] A Ready Refund entry of refund 5911
+        InsertRefundEntry(StoreCode, '5911', '93911', ReadyEntry);
+
+        // [WHEN] The user marks both entries as credited by hand
+        Selection.SetFilter("Entry No.", '%1|%2', MarkedEntry."Entry No.", ReadyEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+
+        // [THEN] The earlier marked entry keeps its note
+        MarkedEntry.Get(MarkedEntry."Entry No.");
+        _Assert.AreEqual(MarkedEntry."Review Status"::"Credited by Hand", MarkedEntry."Review Status", 'The earlier marked entry must stay Credited by Hand.');
+        _Assert.AreEqual(EarlierNoteTxt, MarkedEntry."Outcome Note", 'The earlier marked entry must keep its note.');
+
+        // [THEN] The Ready entry is Nothing to Credit and Credited by Hand
+        ReadyEntry.Get(ReadyEntry."Entry No.");
+        _Assert.AreEqual(ReadyEntry."Processing Status"::"Nothing to Credit", ReadyEntry."Processing Status", 'The Ready entry must be Nothing to Credit.');
+        _Assert.AreEqual(ReadyEntry."Review Status"::"Credited by Hand", ReadyEntry."Review Status", 'The Ready entry must be Credited by Hand.');
     end;
 
     [Test]
@@ -2116,6 +2507,443 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         AssertSameFootprint(LegacyCrMemo."No.", EcomCrMemo."No.", LegacyVouchers, EcomVouchers);
     end;
 
+    [Test]
+    procedure Footprint_GiftCardPaymentRefund_SameOnBothPaths()
+    var
+        LegacyQueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        LegacyVoucher: Record "NPR NpRv Voucher";
+        EcomVoucher: Record "NPR NpRv Voucher";
+        LegacyClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        EcomClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        LegacyVouchers: List of [Code[20]];
+        EcomVouchers: List of [Code[20]];
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The same return refunded partly to the gift card that paid for the order leaves the same credit memo, G/L, customer ledger and voucher footprint whether it is imported by the legacy queue or by the Ecommerce entry.
+        // [GIVEN] A store that posts returns automatically
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Two orders, each paid 200 by its own gift card voucher
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYERV11', StoreCode, '3311', LegacyVoucher);
+        _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-FP3311', StoreCode, '93311', LegacyVoucher."No.", 200);
+        LegacyVouchers.Add(LegacyVoucher."No.");
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYERV12', StoreCode, '3312', EcomVoucher);
+        _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-FP3312', StoreCode, '93312', EcomVoucher."No.", 200);
+        EcomVouchers.Add(EcomVoucher."No.");
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93311', '33115', 2);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93312', '33125', 2);
+
+        // [GIVEN] A legacy queue row for return 3311 and an Ecommerce entry for return 3312, each refunded 300 by card and 200 back to its gift card
+        _ReturnLib.InsertQueueRow(StoreCode, '3311', '93311', LegacyQueueRow);
+        LegacyClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3311', '93311', '#93311', Sku, '33115', 2, 400, 100, 25, '71001',
+            _ReturnLib.RefundTxnJson('33111', 'shopify_payments', 300, _ReturnLib.Lcy(), '') + ',' + _ReturnLib.RefundTxnJson('33112', 'gift_card', 200, _ReturnLib.Lcy(), '3311'), _ReturnLib.Lcy()));
+        InsertReturnEntry(StoreCode, '3312', '93312', LogEntry);
+        EcomClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3312', '93312', '#93312', Sku, '33125', 2, 400, 100, 25, '71001',
+            _ReturnLib.RefundTxnJson('33121', 'shopify_payments', 300, _ReturnLib.Lcy(), '') + ',' + _ReturnLib.RefundTxnJson('33122', 'gift_card', 200, _ReturnLib.Lcy(), '3312'), _ReturnLib.Lcy()));
+
+        // [WHEN] The legacy path imports its row with the feature off and the Ecommerce path processes its entry with the feature on
+        _JQLib.SetFeatureEnabled(false);
+        _Assert.IsTrue(_ReturnLib.RunImport(LegacyQueueRow, LegacyClient), 'The legacy import must succeed: ' + GetLastErrorText());
+        _JQLib.SetFeatureEnabled(true);
+        ProcessEntry(LogEntry, EcomClient);
+
+        // [THEN] Both credit memos exist and carry the same footprint, voucher entries included
+        AssertBothPathsPostedSameFootprint(LegacyQueueRow, LogEntry, LegacyVouchers, EcomVouchers);
+    end;
+
+    [Test]
+    procedure Footprint_StoreCreditRefund_SameOnBothPaths()
+    var
+        LegacyVoucherAmountBefore: Decimal;
+        EcomVoucherAmountBefore: Decimal;
+        LegacyQueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        LegacyVoucher: Record "NPR NpRv Voucher";
+        EcomVoucher: Record "NPR NpRv Voucher";
+        LegacyClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        EcomClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        LegacyVouchers: List of [Code[20]];
+        EcomVouchers: List of [Code[20]];
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The same return refunded partly to Shopify store credit leaves the same credit memo, G/L, customer ledger and voucher footprint on both paths, and neither credits the voucher that paid the order.
+        // [GIVEN] A store that posts returns automatically
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] Two orders, each paid 200 by its own gift card voucher
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYERV13', StoreCode, '3313', LegacyVoucher);
+        _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-FP3313', StoreCode, '93313', LegacyVoucher."No.", 200);
+        LegacyVouchers.Add(LegacyVoucher."No.");
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYERV14', StoreCode, '3314', EcomVoucher);
+        _ReturnLib.InsertPostedInvoiceWithVoucherPayment('SI-FP3314', StoreCode, '93314', EcomVoucher."No.", 200);
+        EcomVouchers.Add(EcomVoucher."No.");
+        LegacyVoucher.CalcFields(Amount);
+        LegacyVoucherAmountBefore := LegacyVoucher.Amount;
+        EcomVoucher.CalcFields(Amount);
+        EcomVoucherAmountBefore := EcomVoucher.Amount;
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93313', '33135', 2);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93314', '33145', 2);
+
+        // [GIVEN] A legacy queue row for return 3313 and an Ecommerce entry for return 3314, each refunded 300 by card and 200 to store credit
+        _ReturnLib.InsertQueueRow(StoreCode, '3313', '93313', LegacyQueueRow);
+        LegacyClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3313', '93313', '#93313', Sku, '33135', 2, 400, 100, 25, '71001',
+            _ReturnLib.RefundTxnJson('33131', 'shopify_payments', 300, _ReturnLib.Lcy(), '') + ',' + _ReturnLib.RefundTxnJson('33132', 'shopify_store_credit', 200, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        InsertReturnEntry(StoreCode, '3314', '93314', LogEntry);
+        EcomClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3314', '93314', '#93314', Sku, '33145', 2, 400, 100, 25, '71001',
+            _ReturnLib.RefundTxnJson('33141', 'shopify_payments', 300, _ReturnLib.Lcy(), '') + ',' + _ReturnLib.RefundTxnJson('33142', 'shopify_store_credit', 200, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+
+        // [WHEN] The legacy path imports its row with the feature off and the Ecommerce path processes its entry with the feature on
+        _JQLib.SetFeatureEnabled(false);
+        _Assert.IsTrue(_ReturnLib.RunImport(LegacyQueueRow, LegacyClient), 'The legacy import must succeed: ' + GetLastErrorText());
+        _JQLib.SetFeatureEnabled(true);
+        ProcessEntry(LogEntry, EcomClient);
+
+        // [THEN] Both credit memos exist and carry the same footprint, voucher entries included
+        AssertBothPathsPostedSameFootprint(LegacyQueueRow, LogEntry, LegacyVouchers, EcomVouchers);
+
+        // [THEN] Neither path credited the voucher that paid the order
+        LegacyVoucher.CalcFields(Amount);
+        _Assert.AreEqual(LegacyVoucherAmountBefore, LegacyVoucher.Amount, 'The legacy path must not credit the paying voucher.');
+        EcomVoucher.CalcFields(Amount);
+        _Assert.AreEqual(EcomVoucherAmountBefore, EcomVoucher.Amount, 'The Ecommerce path must not credit the paying voucher.');
+    end;
+
+    [Test]
+    procedure Footprint_ForeignCurrencyReturn_SameOnBothPaths()
+    var
+        LegacyQueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Currency: Record Currency;
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        LegacyClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        EcomClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        LibraryERM: Codeunit "Library - ERM";
+        NoVouchers: List of [Code[20]];
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The same return refunded in a foreign currency leaves the same credit memo, G/L and customer ledger footprint whether it is imported by the legacy queue or by the Ecommerce entry.
+        // [GIVEN] A store that posts returns automatically
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+
+        // [GIVEN] A currency worth 7.5 LCY per unit
+        LibraryERM.CreateCurrency(Currency);
+        LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
+        CurrencyExchangeRate.Get(Currency.Code, 20260101D);
+        CurrencyExchangeRate.Validate("Relational Exch. Rate Amount", 7.5);
+        CurrencyExchangeRate.Validate("Relational Adjmt Exch Rate Amt", 7.5);
+        CurrencyExchangeRate.Modify(true);
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93315', '33155', 1);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93316', '33165', 1);
+
+        // [GIVEN] A legacy queue row for return 3315 and an Ecommerce entry for return 3316, each one line of 100 in that currency refunded by card
+        _ReturnLib.InsertQueueRow(StoreCode, '3315', '93315', LegacyQueueRow);
+        LegacyClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3315', '93315', '#93315', Sku, '33155', 1, 80, 20, 25, '71001', _ReturnLib.RefundTxnJson('33151', 'shopify_payments', 100, Currency.Code, ''), Currency.Code));
+        InsertReturnEntry(StoreCode, '3316', '93316', LogEntry);
+        EcomClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3316', '93316', '#93316', Sku, '33165', 1, 80, 20, 25, '71001', _ReturnLib.RefundTxnJson('33161', 'shopify_payments', 100, Currency.Code, ''), Currency.Code));
+
+        // [WHEN] The legacy path imports its row with the feature off and the Ecommerce path processes its entry with the feature on
+        _JQLib.SetFeatureEnabled(false);
+        _Assert.IsTrue(_ReturnLib.RunImport(LegacyQueueRow, LegacyClient), 'The legacy import must succeed: ' + GetLastErrorText());
+        _JQLib.SetFeatureEnabled(true);
+        ProcessEntry(LogEntry, EcomClient);
+
+        // [THEN] Both credit memos exist and carry the same footprint
+        AssertBothPathsPostedSameFootprint(LegacyQueueRow, LogEntry, NoVouchers, NoVouchers);
+
+        // [THEN] Both credit memos are in the foreign currency
+        AssertCreditMemoCurrency(LegacyQueueRow."Sales Header Doc. No.", Currency.Code);
+        AssertCreditMemoCurrency(LogEntry."Return Order No.", Currency.Code);
+    end;
+
+    [Test]
+    procedure Footprint_InvoiceRoundingReturn_SameOnBothPaths()
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        LegacyQueueRow: Record "NPR Spfy NC Return Queue";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        Customer: Record Customer;
+        CustomerPostingGroup: Record "Customer Posting Group";
+        SalesReceivablesSetup: Record "Sales & Receivables Setup";
+        GeneralLedgerSetup: Record "General Ledger Setup";
+        LegacyClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        EcomClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        NoVouchers: List of [Code[20]];
+        MappingCode: Text[50];
+        LegacyErrorText: Text;
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        OriginalRoundingAccount: Code[20];
+        OriginalInvoiceRounding: Boolean;
+        OriginalAllowAdjust: Boolean;
+        MappingExisted: Boolean;
+        LegacyImported: Boolean;
+        OriginalPrecision: Decimal;
+        OriginalRoundingType: Option Nearest,Up,Down;
+    begin
+        // [SCENARIO] On a company with invoice rounding, the same return whose gross misses the rounding unit leaves the same rounded credit memo, G/L and customer ledger footprint on both paths.
+        // [GIVEN] A store that posts returns automatically, and a payment mapping for its gateway that allows adjusting the payment amount
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        MappingCode := CopyStr(LowerCase(StoreCode + '_shopify_payments'), 1, MaxStrLen(MappingCode));
+        MappingExisted := PaymentMapping.Get('Shopify', MappingCode);
+        if not MappingExisted then begin
+            PaymentMapping.Init();
+            PaymentMapping."External Payment Method Code" := 'Shopify';
+            PaymentMapping."External Payment Type" := MappingCode;
+            PaymentMapping.Insert();
+        end;
+        OriginalAllowAdjust := PaymentMapping."Allow Adjust Payment Amount";
+        PaymentMapping."Allow Adjust Payment Amount" := true;
+        PaymentMapping.Modify();
+
+        // [GIVEN] Invoice rounding to whole units, with a rounding account on the customer's posting group
+        SalesReceivablesSetup.Get();
+        OriginalInvoiceRounding := SalesReceivablesSetup."Invoice Rounding";
+        SalesReceivablesSetup."Invoice Rounding" := true;
+        SalesReceivablesSetup.Modify();
+        GeneralLedgerSetup.Get();
+        OriginalPrecision := GeneralLedgerSetup."Inv. Rounding Precision (LCY)";
+        OriginalRoundingType := GeneralLedgerSetup."Inv. Rounding Type (LCY)";
+        GeneralLedgerSetup."Inv. Rounding Precision (LCY)" := 1;
+        GeneralLedgerSetup."Inv. Rounding Type (LCY)" := GeneralLedgerSetup."Inv. Rounding Type (LCY)"::Nearest;
+        GeneralLedgerSetup.Modify();
+        Customer.Get(CustomerNo);
+        CustomerPostingGroup.Get(Customer."Customer Posting Group");
+        OriginalRoundingAccount := CustomerPostingGroup."Invoice Rounding Account";
+        if CustomerPostingGroup."Invoice Rounding Account" = '' then begin
+            CustomerPostingGroup."Invoice Rounding Account" := ShopifyStore."Ret. Shipping Refund G/L Acc.";
+            CustomerPostingGroup.Modify();
+        end;
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93317', '33175', 1);
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93318', '33185', 1);
+
+        // [GIVEN] A legacy queue row for return 3317 and an Ecommerce entry for return 3318, each one unit refunded 124.50 by card, a gross that misses the whole unit
+        _ReturnLib.InsertQueueRow(StoreCode, '3317', '93317', LegacyQueueRow);
+        LegacyClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3317', '93317', '#93317', Sku, '33175', 1, 99.6, 24.9, 25, '71001', _ReturnLib.RefundTxnJson('33171', 'shopify_payments', 124.5, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        InsertReturnEntry(StoreCode, '3318', '93318', LogEntry);
+        EcomClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('3318', '93318', '#93318', Sku, '33185', 1, 99.6, 24.9, 25, '71001', _ReturnLib.RefundTxnJson('33181', 'shopify_payments', 124.5, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        Commit();
+
+        // [WHEN] The legacy path imports its row with the feature off and the Ecommerce path processes its entry with the feature on
+        _JQLib.SetFeatureEnabled(false);
+        LegacyImported := _ReturnLib.RunImport(LegacyQueueRow, LegacyClient);
+        LegacyErrorText := GetLastErrorText();
+        _JQLib.SetFeatureEnabled(true);
+        ProcessEntry(LogEntry, EcomClient);
+
+        // Cleanup: restore the company setup before asserting, since the posting committed it.
+        SalesReceivablesSetup.Get();
+        SalesReceivablesSetup."Invoice Rounding" := OriginalInvoiceRounding;
+        SalesReceivablesSetup.Modify();
+        GeneralLedgerSetup.Get();
+        GeneralLedgerSetup."Inv. Rounding Precision (LCY)" := OriginalPrecision;
+        GeneralLedgerSetup."Inv. Rounding Type (LCY)" := OriginalRoundingType;
+        GeneralLedgerSetup.Modify();
+        CustomerPostingGroup.Get(Customer."Customer Posting Group");
+        CustomerPostingGroup."Invoice Rounding Account" := OriginalRoundingAccount;
+        CustomerPostingGroup.Modify();
+        PaymentMapping.Get('Shopify', MappingCode);
+        if MappingExisted then begin
+            PaymentMapping."Allow Adjust Payment Amount" := OriginalAllowAdjust;
+            PaymentMapping.Modify();
+        end else
+            PaymentMapping.Delete();
+        Commit();
+
+        // [THEN] Both paths posted, and the credit memos carry the same footprint
+        _Assert.IsTrue(LegacyImported, 'The legacy import must succeed: ' + LegacyErrorText);
+        AssertBothPathsPostedSameFootprint(LegacyQueueRow, LogEntry, NoVouchers, NoVouchers);
+
+        // [THEN] Both credit memos are rounded to the whole unit
+        AssertCreditMemoCustomerAmount(LegacyQueueRow."Sales Header Doc. No.", -125);
+        AssertCreditMemoCustomerAmount(LogEntry."Return Order No.", -125);
+    end;
+
+    [Test]
+    procedure EcomRefund_BelongsToAReturnClosedBeforeTheStartDate_LeftToManualHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+    begin
+        // [SCENARIO] A Refund entry whose refund belongs to a return closed before the store's returns start date ends Nothing to Credit with a note saying the return and the refund are left to manual handling, since that return is never imported.
+        // [GIVEN] A store whose returns start on 2026-01-01, and order 93629 invoiced before the refund
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93629', '57729', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Refund entry of refund 5729, whose detail belongs to return #93629-R1 closed on 2025-12-15
+        InsertRefundEntry(StoreCode, '5729', '93629', LogEntry);
+        MockClient.AddResponse('GetRefund', _RefundLib.BelongingToReturn(_RefundLib.RefundDetailResponse('5729', '93629', '#93629', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('57729', Sku, 1, 'RETURN', '71001', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('57829', 'shopify_payments', 100, _ReturnLib.Lcy(), '')), '39929', '#93629-R1', '2025-12-15T10:00:00Z'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, saying the return and the refund are left to manual handling
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The refund of a return left to manual handling has nothing to credit here: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'belongs to return #93629-R1') > 0, 'The note must name the return: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'left to manual handling') > 0, 'The note must say the refund is left to manual handling: ' + LogEntry."Outcome Note");
+        _Assert.AreEqual(0, StrPos(LogEntry."Outcome Note", 'is credited with it'), 'The note must not claim the return credits the refund: ' + LogEntry."Outcome Note");
+
+        // [THEN] No Return Order exists
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure Sentry_SameEntryFailsInTwoPasses_ReportedOnce()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund entry that fails with a programming bug on its last two job attempts and once more when run by hand is reported to Sentry once, on the job's last attempt, not once per pass.
+        // [GIVEN] A store and a Refund entry of refund 5866 of an order the import brought in, one retry short of the maximum
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5866', '93866', LogEntry);
+        InsertProcessedOrderEntry(StoreCode, '93866', "NPR SpfyAPIDocumentStatus"::Open);
+        SetOneRetryShortOfMaximum(LogEntry);
+
+        // [GIVEN] Shopify answers three times with a refund line that refunds more units than were ordered, and one processor uses that answer
+        AddOverRefundedLineResponses(MockClient, '5866', '93866', Sku);
+        AddOverRefundedLineResponses(MockClient, '5866', '93866', Sku);
+        AddOverRefundedLineResponses(MockClient, '5866', '93866', Sku);
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The processor processes the entry in three passes, while Sentry payloads are captured
+        SentryCapture.Start();
+        SpfyEventLogDocProcessr.StartPass();
+        SpfyEventLogDocProcessr.ProcessLogEntry(LogEntry);
+        LogEntry.Get(LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.StartPass();
+        SpfyEventLogDocProcessr.ProcessLogEntry(LogEntry);
+        LogEntry.Get(LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.StartPass();
+        SpfyEventLogDocProcessr.ProcessLogEntry(LogEntry);
+        SentryCapture.Stop();
+
+        // [THEN] The entry failed in all three passes, past the maximum, and was reported once
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'The entry must have failed: ' + LogEntry."Last Error Message");
+        _Assert.AreEqual(SpfyIntegrationMgt.GetMaxDocRetryCount() + 2, LogEntry."Process Retry Count", 'All three passes must have attempted the entry.');
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5866'), 'The refund must be reported once, on the job''s last attempt.');
+    end;
+
+    [Test]
+    procedure ProcessDocument_NothingToCreditRefundEntry_IsImportedAgain()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+        PostedDocNo: Code[20];
+    begin
+        // [SCENARIO] Process Document runs a Nothing to Credit refund entry that nobody marked as credited by hand again, so a refund whose order Business Central has since invoiced is credited.
+        // [GIVEN] A store and order 93915 of one unit at 100, invoiced and paid
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93915', '58915', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Refund entry of refund 5915 of that order that an earlier run left at Nothing to Credit, with Shopify answering a card refund of 100
+        InsertRefundEntry(StoreCode, '5915', '93915', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::"Nothing to Credit";
+        LogEntry."Outcome Note" := 'Business Central never invoiced Shopify order #93915.';
+        LogEntry.Modify();
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        AddCardRefundResponses(MockClient, '5915', '93915', Sku, '58915');
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The user processes the entry from the event log
+        SpfyEventLogDocProcessr.ProcessLogEntries(Selection);
+
+        // [THEN] The entry is Processed and the refund is posted
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'The entry must be imported again: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, "NPR Spfy Legacy Return Source"::Refund, '5915', PostedDocNo), 'The refund must be posted.');
+    end;
+
+    [Test]
+    procedure ProcessDocument_NothingToCreditEntryMarkedCreditedByHandAfterTheSelection_IsNotReopened()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Selection: Record "NPR Spfy Event Log Entry";
+        StaleEntries: Record "NPR Spfy Event Log Entry" temporary;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+    begin
+        // [SCENARIO] Process Document does not reopen a Nothing to Credit refund entry that another user marked as credited by hand after the selection was made, so the entry stays closed instead of waiting at Ready where nothing processes it.
+        // [GIVEN] A store, order 93916 invoiced and paid, and a Refund entry of refund 5916 that an earlier run left at Nothing to Credit
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93916', '58916', 1, 100, ShipmentNo);
+        InsertRefundEntry(StoreCode, '5916', '93916', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::"Nothing to Credit";
+        LogEntry.Modify();
+        AddCardRefundResponses(MockClient, '5916', '93916', Sku, '58916');
+
+        // [GIVEN] The user's selection still shows the entry as Nothing to Credit with no review status
+        LogEntry.Get(LogEntry."Entry No.");
+        StaleEntries := LogEntry;
+        StaleEntries.Insert();
+
+        // [GIVEN] Another user has meanwhile marked the entry as credited by hand
+        Selection.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.MarkCreditedByHand(Selection);
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The user processes the stale selection from the event log
+        SpfyEventLogDocProcessr.ProcessLogEntries(StaleEntries);
+
+        // [THEN] The stored entry is still Nothing to Credit and Credited by Hand
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The stale selection must not reopen the entry.');
+        _Assert.AreEqual(LogEntry."Review Status"::"Credited by Hand", LogEntry."Review Status", 'The entry must stay Credited by Hand.');
+
+        // [THEN] No Return Order exists
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
     local procedure FootprintCardDetail(ReturnId: Text; OrderId: Text; Sku: Code[20]): Text
     begin
         exit(_ReturnLib.ReturnDetailResponse(ReturnId, OrderId, '#' + OrderId, Sku, ReturnId + '5', 1, 80, 20, 25, '71001', _ReturnLib.RefundTxnJson(ReturnId + '1', 'shopify_payments', 135, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy(), _ReturnLib.SingleRestockedDispositionJson('71001', 1), _ReturnLib.ReturnShippingFeeJson(15), _ReturnLib.RefundShippingLineJson(40, 10)));
@@ -2143,6 +2971,44 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         foreach FootprintLine in LegacyLines do
             _Assert.IsTrue(EcomLines.Remove(FootprintLine), 'The Ecommerce path lacks the row: ' + FootprintLine);
         _Assert.AreEqual(0, EcomLines.Count(), 'The Ecommerce path left extra rows.');
+    end;
+
+    /// <summary>
+    /// Both paths posted: the entry is Processed, both name their Return Order, and the two credit memos leave the same footprint.
+    /// </summary>
+    local procedure AssertBothPathsPostedSameFootprint(var LegacyQueueRow: Record "NPR Spfy NC Return Queue"; LogEntry: Record "NPR Spfy Event Log Entry"; LegacyVouchers: List of [Code[20]]; EcomVouchers: List of [Code[20]])
+    var
+        LegacyCrMemo: Record "Sales Cr.Memo Header";
+        EcomCrMemo: Record "Sales Cr.Memo Header";
+    begin
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'The entry must be Processed: ' + LogEntry."Last Error Message");
+        LegacyQueueRow.Find();
+        _Assert.AreNotEqual('', LegacyQueueRow."Sales Header Doc. No.", 'The legacy path must name its Return Order.');
+        _Assert.AreNotEqual('', LogEntry."Return Order No.", 'The Ecommerce path must name its Return Order.');
+        _ReturnLib.GetCreditMemoForReturnOrder(LegacyQueueRow."Sales Header Doc. No.", LegacyCrMemo);
+        _ReturnLib.GetCreditMemoForReturnOrder(LogEntry."Return Order No.", EcomCrMemo);
+        AssertSameFootprint(LegacyCrMemo."No.", EcomCrMemo."No.", LegacyVouchers, EcomVouchers);
+    end;
+
+    local procedure AssertCreditMemoCustomerAmount(ReturnOrderNo: Code[20]; ExpectedAmount: Decimal)
+    var
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        CustLedgerEntry: Record "Cust. Ledger Entry";
+    begin
+        _ReturnLib.GetCreditMemoForReturnOrder(ReturnOrderNo, SalesCrMemoHeader);
+        CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::"Credit Memo");
+        CustLedgerEntry.SetRange("Document No.", SalesCrMemoHeader."No.");
+        CustLedgerEntry.FindFirst();
+        CustLedgerEntry.CalcFields(Amount);
+        _Assert.AreEqual(ExpectedAmount, CustLedgerEntry.Amount, 'The credit memo of Return Order ' + ReturnOrderNo + ' must be rounded to the whole unit.');
+    end;
+
+    local procedure AssertCreditMemoCurrency(ReturnOrderNo: Code[20]; CurrencyCode: Code[10])
+    var
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+    begin
+        _ReturnLib.GetCreditMemoForReturnOrder(ReturnOrderNo, SalesCrMemoHeader);
+        _Assert.AreEqual(CurrencyCode, SalesCrMemoHeader."Currency Code", 'The credit memo of Return Order ' + ReturnOrderNo + ' must be in the order currency.');
     end;
 
     local procedure HasVoucherRow(Lines: List of [Text]): Boolean
@@ -3244,6 +4110,8 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         // [GIVEN] A store and a Refund entry of refund 5801 of POS order 93802, which restocks one unit and refunds 100 by card
         _ReturnLib.SetupReturnStore(StoreCode);
         _JQLib.SetFeatureEnabled(true);
+        // [GIVEN] An Order entry of the order, so that the rule for orders never imported does not decide first
+        InsertProcessedOrderEntry(StoreCode, '93802', "NPR SpfyAPIDocumentStatus"::Open);
         InsertRefundEntry(StoreCode, '5801', '93802', LogEntry);
         MockClient.AddResponse('GetRefund', CreatedByPOS(_RefundLib.RefundDetailResponse('5801', '93802', '#93802', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('58801', 'SPFYPOSSKU', 1, 'RETURN', '71001', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('58018', 'shopify_payments', 100, _ReturnLib.Lcy(), ''))));
         MockClient.AddResponse('GetOrderRefunds', _RefundLib.OrderRefundsResponse('93802', _RefundLib.RefundListItemJson('5801', '2026-09-20T10:00:00Z', '')));
@@ -3459,6 +4327,625 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         _Assert.IsFalse(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, "NPR Spfy Legacy Return Source"::Refund, '5825', PostedDocNo), 'Nothing may be posted for a dismissed refund.');
     end;
 
+    [Test]
+    procedure Sentry_RefundEntryFailsWithAProgrammingBugAtMaxRetry_ReportedWithItsShopifyId()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Refund entry that fails on its last retry with a programming bug is reported to Sentry tagged with its refund id.
+        // [GIVEN] A store and a Refund entry of refund 5861 of order 93861, which the import brought in, at the maximum, the job's last attempt
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5861', '93861', LogEntry);
+        InsertProcessedOrderEntry(StoreCode, '93861', "NPR SpfyAPIDocumentStatus"::Open);
+        SetAtTheJobsLastAttempt(LogEntry);
+
+        // [GIVEN] Shopify answers with a refund line that refunds more units than were ordered, which the import raises as a programming bug
+        AddOverRefundedLineResponses(MockClient, '5861', '93861', Sku);
+
+        // [WHEN] The entry is processed while Sentry payloads are captured
+        SentryCapture.Start();
+        ProcessEntry(LogEntry, MockClient);
+        SentryCapture.Stop();
+
+        // [THEN] The entry failed on the programming bug and has no retries left
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'The entry must fail.');
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The entry must fail on the programming bug: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(SpfyEventLogMgt.MaxRetryLimitReached(LogEntry), 'The failure must use the last retry.');
+
+        // [THEN] One Sentry payload carries the return id tag with the refund id
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5861'), 'The failure must be reported once, tagged with the refund id.');
+
+        // [THEN] The payload also carries the store tag
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.store_code', StoreCode), 'The failure must be tagged with the store.');
+    end;
+
+    [Test]
+    procedure Sentry_TwoReturnEntriesFailAtTheSameSite_ReportedOncePerRun()
+    var
+        FirstEntry: Record "NPR Spfy Event Log Entry";
+        SecondEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Two Refund entries of one store that fail on their last retry on the same programming bug in one run produce one Sentry report, keyed on the error site rather than on the error text, which names the refund.
+        // [GIVEN] A store and Refund entries of refunds 5862 and 5863 of orders the import brought in, each at the maximum, the job's last attempt
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5862', '93862', FirstEntry);
+        InsertProcessedOrderEntry(StoreCode, '93862', "NPR SpfyAPIDocumentStatus"::Open);
+        SetAtTheJobsLastAttempt(FirstEntry);
+        InsertRefundEntry(StoreCode, '5863', '93863', SecondEntry);
+        InsertProcessedOrderEntry(StoreCode, '93863', "NPR SpfyAPIDocumentStatus"::Open);
+        SetAtTheJobsLastAttempt(SecondEntry);
+
+        // [GIVEN] Shopify answers both with a refund line that refunds more units than were ordered, and one processor uses that answer
+        AddOverRefundedLineResponses(MockClient, '5862', '93862', Sku);
+        AddOverRefundedLineResponses(MockClient, '5863', '93863', Sku);
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The processor processes both entries in one run while Sentry payloads are captured
+        SentryCapture.Start();
+        SpfyEventLogDocProcessr.ProcessLogEntry(FirstEntry);
+        SpfyEventLogDocProcessr.ProcessLogEntry(SecondEntry);
+        SentryCapture.Stop();
+
+        // [THEN] Both entries failed on the programming bug
+        FirstEntry.Get(FirstEntry."Entry No.");
+        SecondEntry.Get(SecondEntry."Entry No.");
+        _Assert.IsTrue(StrPos(FirstEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The first entry must fail on the programming bug: ' + FirstEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(SecondEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The second entry must fail on the programming bug: ' + SecondEntry."Last Error Message");
+
+        // [THEN] The first refund was reported and the second, failing at the same site, was folded into it
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5862'), 'The first refund must be reported once.');
+        _Assert.AreEqual(0, SentryCapture.Count('shopify.return_id', '5863'), 'The second refund fails on the same bug at the same site, so it must not be reported again.');
+    end;
+
+    [Test]
+    procedure Sentry_SameSiteFailsInTheNextPass_ReportedAgain()
+    var
+        FirstEntry: Record "NPR Spfy Event Log Entry";
+        SecondEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The processing job keeps one processor for hours, so a refund failing at an already reported error site in a later pass of the job is reported again.
+        // [GIVEN] A store and Refund entries of refunds 5864 and 5865 of orders the import brought in, each at the maximum, the job's last attempt
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5864', '93864', FirstEntry);
+        InsertProcessedOrderEntry(StoreCode, '93864', "NPR SpfyAPIDocumentStatus"::Open);
+        SetAtTheJobsLastAttempt(FirstEntry);
+        InsertRefundEntry(StoreCode, '5865', '93865', SecondEntry);
+        InsertProcessedOrderEntry(StoreCode, '93865', "NPR SpfyAPIDocumentStatus"::Open);
+        SetAtTheJobsLastAttempt(SecondEntry);
+
+        // [GIVEN] Shopify answers both with a refund line that refunds more units than were ordered, and one processor uses that answer
+        AddOverRefundedLineResponses(MockClient, '5864', '93864', Sku);
+        AddOverRefundedLineResponses(MockClient, '5865', '93865', Sku);
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] The processor processes the first entry in one pass and the second in the next, while Sentry payloads are captured
+        SentryCapture.Start();
+        SpfyEventLogDocProcessr.StartPass();
+        SpfyEventLogDocProcessr.ProcessLogEntry(FirstEntry);
+        SpfyEventLogDocProcessr.StartPass();
+        SpfyEventLogDocProcessr.ProcessLogEntry(SecondEntry);
+        SentryCapture.Stop();
+
+        // [THEN] Each refund was reported once
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5864'), 'The first refund must be reported once.');
+        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5865'), 'A new pass must report the same error site again.');
+    end;
+
+    [Test]
+    procedure Sentry_RefundEntryFailsWithAUserError_NotReported()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        OrderEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A Refund entry that fails on its last retry with a user error sends nothing to Sentry.
+        // [GIVEN] A store and an Order entry for order 93867 in Error past the retry maximum, which the job no longer picks up
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ImportLib.InsertOrderLogEntry(OrderEntry, StoreCode, '93867', OrderEntry."Document Type"::Order, OrderEntry."Document Status"::Closed, CurrentDateTime());
+        OrderEntry."Processing Status" := OrderEntry."Processing Status"::Error;
+        OrderEntry."Process Retry Count" := SpfyIntegrationMgt.GetMaxDocRetryCount() + 1;
+        OrderEntry.Modify();
+
+        // [GIVEN] A Refund entry of refund 5867 of that order, at the maximum, the job's last attempt, and a mock with no responses
+        InsertRefundEntry(StoreCode, '5867', '93867', LogEntry);
+        SetAtTheJobsLastAttempt(LogEntry);
+
+        // [WHEN] The entry is processed while Sentry payloads are captured
+        SentryCapture.Start();
+        ProcessEntry(LogEntry, MockClient);
+        SentryCapture.Stop();
+
+        // [THEN] The entry failed on the user error naming its order and has no retries left
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'The entry must fail.');
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'is imported only after its order') > 0, 'The entry must fail on the user error: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(SpfyEventLogMgt.MaxRetryLimitReached(LogEntry), 'The failure must use the last retry.');
+
+        // [THEN] Nothing was sent to Sentry for the failure
+        _Assert.IsFalse(SentryCapture.Contains('shopify.store_code'), 'A user error must not be sent to Sentry.');
+    end;
+
+    [Test]
+    procedure ProcessDocument_RefusedProcessedEntryBeforeAReadyEntry_ImportsTheReadyEntry()
+    var
+        Selection: Record "NPR Spfy Event Log Entry";
+        DoneEntry: Record "NPR Spfy Event Log Entry";
+        ReadyEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Process Document on a selection whose first entry is a finished return, which it leaves alone, still imports the Ready return selected after it.
+        // [GIVEN] A store, a posted credit memo stamped with return 3226 and a Processed Return Order entry of it
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertPostedCrMemoWithReturnIds('SCM-ER3226', StoreCode, '3226');
+        InsertReturnEntry(StoreCode, '3226', '93226', DoneEntry);
+        DoneEntry."Processing Status" := DoneEntry."Processing Status"::Processed;
+        DoneEntry.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93227', '32275', 2);
+
+        // [GIVEN] After it, a Ready Return Order entry of return 3227, refunded 500 by card
+        InsertReturnEntry(StoreCode, '3227', '93227', ReadyEntry);
+        MockClient.AddResponse('GetReturn', CardReturnDetail('3227', '93227', Sku, 500));
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] Process Document runs on both entries
+        Selection.SetFilter("Entry No.", '%1|%2', DoneEntry."Entry No.", ReadyEntry."Entry No.");
+        SpfyEventLogDocProcessr.ProcessLogEntries(Selection);
+
+        // [THEN] The finished return stays Processed and the Ready return is imported
+        DoneEntry.Get(DoneEntry."Entry No.");
+        ReadyEntry.Get(ReadyEntry."Entry No.");
+        _Assert.AreEqual(DoneEntry."Processing Status"::Processed, DoneEntry."Processing Status", 'The finished return must stay Processed.');
+        _Assert.AreEqual(ReadyEntry."Processing Status"::Processed, ReadyEntry."Processing Status", 'The Ready return must be imported: ' + ReadyEntry."Last Error Message");
+    end;
+
+    [Test]
+    procedure ProcessDocument_FailedEntryPastTheMaximumThatNowWaits_IsPickedUpByTheJobAgain()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        OrderEntry: Record "NPR Spfy Event Log Entry";
+        JobEntries: Record "NPR Spfy Event Log Entry";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyEventDocProcessorJQ: Codeunit "NPR Spfy Event Doc ProcessorJQ";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund entry whose retries ran out and that now has to wait when the user runs Process Document is left where the processing job picks it up again.
+        // [GIVEN] A store and a Refund entry of refund 5917 of order 93917 in Error, past the retry maximum
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5917', '93917', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Error;
+        LogEntry."Process Retry Count" := SpfyIntegrationMgt.GetMaxDocRetryCount() + 1;
+        LogEntry.Modify();
+
+        // [GIVEN] A Ready Order entry of order 93917, which the refund waits for
+        _ImportLib.InsertOrderLogEntry(OrderEntry, StoreCode, '93917', OrderEntry."Document Type"::Order, OrderEntry."Document Status"::Closed, CurrentDateTime());
+        Commit();
+
+        // [WHEN] Process Document runs on the refund entry
+        LogEntry.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.ProcessLogEntries(LogEntry);
+
+        // [THEN] The entry waits with its retry count back at the maximum
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Postponed, LogEntry."Processing Status", 'The refund must wait for its order: ' + LogEntry."Last Error Message");
+        _Assert.AreEqual(SpfyIntegrationMgt.GetMaxDocRetryCount(), LogEntry."Process Retry Count", 'A wait must bring the retry count back to the maximum.');
+
+        // [THEN] The processing job's retry rule still selects it
+        SpfyEventDocProcessorJQ.SetStillRetriedFilter(JobEntries);
+        JobEntries.SetRange("Entry No.", LogEntry."Entry No.");
+        _Assert.IsFalse(JobEntries.IsEmpty(), 'The job must pick the waiting entry up again.');
+    end;
+
+    [Test]
+    procedure ProcessDocument_ProcessedReturnWithoutAnyDocument_IsReopenedAndRebuilt()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SalesHeader: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Process Document on a Processed return entry whose Return Order was deleted and never posted reopens it and builds the Return Order again.
+        // [GIVEN] A store that does not post returns automatically
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostReturnsAutomatically(StoreCode, false);
+
+        // [GIVEN] A Processed Return Order entry of return 3228 with a retry count of 2, and no draft or posted document of it
+        InsertReturnEntry(StoreCode, '3228', '93228', LogEntry);
+        LogEntry."Processing Status" := LogEntry."Processing Status"::Processed;
+        LogEntry."Process Retry Count" := 2;
+        LogEntry.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '93228', '32285', 2);
+
+        // [GIVEN] Shopify answering a card refund of 500
+        MockClient.AddResponse('GetReturn', CardReturnDetail('3228', '93228', Sku, 500));
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+
+        // [WHEN] Process Document runs on the entry
+        LogEntry.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.ProcessLogEntries(LogEntry);
+
+        // [THEN] The entry was reopened and is Processed again, naming a new Return Order
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'The entry must be Processed: ' + LogEntry."Last Error Message");
+        _Assert.AreEqual(0, LogEntry."Process Retry Count", 'A reopening resets the retry count.');
+        _Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type"::"Return Order", LogEntry."Return Order No."), 'The entry must name the rebuilt Return Order.');
+        _Assert.IsTrue(MockClient.RequestCount() > 0, 'The rebuild must read the return from Shopify.');
+    end;
+
+    [Test]
+    procedure EcomRefund_OrderNeverImportedWithoutPostOnCompletion_NothingToCredit()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of an order the Ecommerce import never brought in, on a store that does not import orders on completion, ends Nothing to Credit for manual handling instead of waiting forever, because nothing will bring the order in.
+        // [GIVEN] A store that does not import orders on completion
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostOnCompletion(StoreCode, false);
+
+        // [GIVEN] A Refund entry of refund 5918 of order 93918, which has no Order entry, Sales Order or invoice, and Shopify answering the refund
+        InsertRefundEntry(StoreCode, '5918', '93918', LogEntry);
+        MockClient.AddResponse('GetRefund', _RefundLib.RefundDetailResponse('5918', '93918', '#93918', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('59180', Sku, 1, 'NO_RESTOCK', '', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('59188', 'shopify_payments', 100, _ReturnLib.Lcy(), '')));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and its note says the order was never imported and the refund is left to manual handling
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The refund must not wait for an order that never comes: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'was never imported into Business Central') > 0, 'The note must say the order was never imported: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'left to manual handling') > 0, 'The note must leave the refund to manual handling: ' + LogEntry."Outcome Note");
+    end;
+
+    [Test]
+    procedure EcomRefund_OrderNotLoggedYetWithPostOnCompletion_WaitsForTheOrder()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund made while its order is still open and not logged, because a partly refunded order is never an allowed payment status, waits for the order on a store that imports orders on completion, since the order is imported and invoiced in full when it closes.
+        // [GIVEN] A store that imports orders on completion
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostOnCompletion(StoreCode, true);
+
+        // [GIVEN] A Refund entry of refund 5551 of open order 93551, which has no Order entry, Sales Order or invoice, and Shopify answering the refund
+        InsertRefundEntry(StoreCode, '5551', '93551', LogEntry);
+        MockClient.AddResponse('GetRefund', _RefundLib.RefundDetailResponse('5551', '93551', '#93551', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('55510', Sku, 1, 'NO_RESTOCK', '', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('55518', 'shopify_payments', 100, _ReturnLib.Lcy(), '')));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Postponed, not closed as never imported, and has spent no retry
+        _Assert.AreEqual(LogEntry."Processing Status"::Postponed, LogEntry."Processing Status", 'The refund must wait for an order that is imported when it closes: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.AreEqual(0, StrPos(LogEntry."Outcome Note", 'was never imported'), 'The note must not say the order was never imported: ' + LogEntry."Outcome Note");
+        _Assert.AreEqual(0, LogEntry."Process Retry Count", 'Waiting is no failure, so it must not cost a retry.');
+    end;
+
+    [Test]
+    procedure EcomRefund_OrderClosedBeforeGetOrdersStartingFrom_NothingToCredit()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        ShopifyStore: Record "NPR Spfy Store";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Even on a store that imports orders on completion, a refund of an order that closed before Get Orders Starting From ends Nothing to Credit for manual handling, because the import skips that order for good.
+        // [GIVEN] A store that imports orders on completion, starting from today
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostOnCompletion(StoreCode, true);
+        ShopifyStore.Get(StoreCode);
+        ShopifyStore."Get Orders Starting From" := CreateDateTime(Today(), 0T);
+        ShopifyStore.Modify();
+
+        // [GIVEN] A Refund entry of refund 5552 of order 93552, closed in 2020, which has no Order entry, Sales Order or invoice, and Shopify answering the refund
+        InsertRefundEntry(StoreCode, '5552', '93552', LogEntry);
+        MockClient.AddResponse('GetRefund', WithOrderClosedAt(_RefundLib.RefundDetailResponse('5552', '93552', '#93552', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('55520', Sku, 1, 'NO_RESTOCK', '', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('55528', 'shopify_payments', 100, _ReturnLib.Lcy(), '')), '2020-01-01T00:00:00Z'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and its note says the order was never imported
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The refund of an order the import skips for good must not wait: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'was never imported into Business Central') > 0, 'The note must say the order was never imported: ' + LogEntry."Outcome Note");
+    end;
+
+    [Test]
+    procedure EcomReturn_OrderNeverImportedWithoutPostOnCompletion_NothingToCredit()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of an order the Ecommerce import never brought in, on a store that does not import orders on completion, ends Nothing to Credit for manual handling, as a refund of such an order does, instead of waiting forever.
+        // [GIVEN] A store that does not import orders on completion
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostOnCompletion(StoreCode, false);
+
+        // [GIVEN] A Return Order entry of return 3531 of order 93531, refunded 500 by card, whose order has no Order entry, Sales Order, invoice or shipment
+        InsertReturnEntry(StoreCode, '3531', '93531', LogEntry);
+        MockClient.AddResponse('GetReturn', CardReturnDetail('3531', '93531', Sku, 500));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, its note names the order and says it was never imported, and no Return Order is built
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The return must not wait for an order that never comes: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'order 93531 was never imported into Business Central') > 0, 'The note must name the order and say it was never imported: ' + LogEntry."Outcome Note");
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure EcomReturn_OrderNotLoggedYetWithPostOnCompletion_WaitsForTheOrder()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return of an open order that was never logged waits for the order on a store that imports orders on completion, since the order is imported and invoiced when it closes, and only then can the return be credited.
+        // [GIVEN] A store that imports orders on completion
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        SetPostOnCompletion(StoreCode, true);
+
+        // [GIVEN] A Return Order entry of return 3553 of open order 93553, refunded 500 by card, whose order has no Order entry, Sales Order, invoice or shipment
+        InsertReturnEntry(StoreCode, '3553', '93553', LogEntry);
+        MockClient.AddResponse('GetReturn', CardReturnDetail('3553', '93553', Sku, 500));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Postponed, not closed as never imported, and no Return Order is built
+        _Assert.AreEqual(LogEntry."Processing Status"::Postponed, LogEntry."Processing Status", 'The return must wait for an order that is imported when it closes: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.AreEqual(0, StrPos(LogEntry."Outcome Note", 'was never imported'), 'The note must not say the order was never imported: ' + LogEntry."Outcome Note");
+        _RefundLib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
+    procedure EcomReturn_DismissedInLegacyQueueAfterItsReceiptWasInvoicedElsewhere_NothingToCredit()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return whose legacy Return Order was received, invoiced outside the import and then dismissed in the legacy queue, as the legacy error tells the user to do, ends Nothing to Credit on the Ecommerce path instead of failing on the receipt.
+        // [GIVEN] A store, a posted return receipt stamped with return 3229 whose Return Order no longer exists
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertPostedReceiptWithReturnIds('SRR-ER3229', StoreCode, '3229', 'RO-ER3229GONE');
+
+        // [GIVEN] The return dismissed in the legacy return queue
+        _ReturnLib.InsertQueueRow(StoreCode, '3229', '93229', QueueRow);
+        QueueRow.Status := QueueRow.Status::Dismissed;
+        QueueRow.Modify();
+
+        // [GIVEN] A Return Order entry of the return
+        InsertReturnEntry(StoreCode, '3229', '93229', LogEntry);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit with the note that the return was dismissed, and Shopify was not asked
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A return dismissed in the legacy queue must not fail on its receipt: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'was dismissed') > 0, 'The note must say the return was dismissed: ' + LogEntry."Outcome Note");
+        _Assert.AreEqual(0, MockClient.RequestCount(), 'A return closed by hand needs no Shopify request.');
+    end;
+
+    [Test]
+    procedure EcomRefund_StampedDraftOfARefundShopifyLinkedToAReturn_NothingToCreditNamesTheDraft()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        LeftoverDraft: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+    begin
+        // [SCENARIO] A draft stamped with a refund that Shopify has since linked to a return is not adopted or posted: the entry ends Nothing to Credit naming the draft, so the return does not credit the same money a second time.
+        // [GIVEN] A store and order 93919 of one unit at 100, invoiced and paid
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93919', '58919', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Return Order stamped with refund 5919, and a Refund entry of the refund that names no draft
+        _ReturnLib.InsertReturnOrderStamped('SRO-ER5919', StoreCode, "NPR Spfy ID Type"::"Refund ID", '5919', LeftoverDraft);
+        InsertRefundEntry(StoreCode, '5919', '93919', LogEntry);
+
+        // [GIVEN] Shopify answering that the refund belongs to return #93919-R1
+        MockClient.AddResponse('GetRefund', _RefundLib.BelongingToReturn(_RefundLib.RefundDetailResponse('5919', '93919', '#93919', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('58919', Sku, 1, 'RETURN', '71001', 100, 20, 25), '', '', _ReturnLib.RefundTxnJson('59198', 'shopify_payments', 100, _ReturnLib.Lcy(), '')), '3233', '#93919-R1'));
+        MockClient.AddResponse('GetOrderRefunds', _RefundLib.OrderRefundsResponse('93919', _RefundLib.RefundListItemJson('5919', '2026-09-20T10:00:00Z', '')));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and its note names the return and the leftover draft
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The refund of a return must not be credited on its own: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", '#93919-R1') > 0, 'The note must name the return: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", LeftoverDraft."No.") > 0, 'The note must name the leftover draft: ' + LogEntry."Outcome Note");
+
+        // [THEN] The draft still exists unposted
+        _Assert.IsTrue(LeftoverDraft.Get(LeftoverDraft."Document Type", LeftoverDraft."No."), 'The leftover draft must not be posted.');
+    end;
+
+    [Test]
+    procedure EcomRefund_ReturnWithTheSameIdCreditedByHand_RefundIsStillImported()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        ReturnEntry: Record "NPR Spfy Event Log Entry";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        ShipmentNo: Code[20];
+        PostedDocNo: Code[20];
+    begin
+        // [SCENARIO] Shopify numbers returns and refunds separately, so a return credited by hand does not close a refund that happens to have the same id.
+        // [GIVEN] A store and order 93920 of one unit at 100, invoiced and paid
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.PostShopifyOrder(StoreCode, CustomerNo, Sku, LocationCode, '93920', '58920', 1, 100, ShipmentNo);
+
+        // [GIVEN] A Return Order entry of return 5920 marked as credited by hand
+        InsertReturnEntry(StoreCode, '5920', '95920', ReturnEntry);
+        ReturnEntry."Processing Status" := ReturnEntry."Processing Status"::"Nothing to Credit";
+        ReturnEntry."Review Status" := ReturnEntry."Review Status"::"Credited by Hand";
+        ReturnEntry.Modify();
+
+        // [GIVEN] A Refund entry of refund 5920 of order 93920, with Shopify answering a card refund of 100
+        InsertRefundEntry(StoreCode, '5920', '93920', LogEntry);
+        AddCardRefundResponses(MockClient, '5920', '93920', Sku, '58920');
+
+        // [WHEN] The refund entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The refund is imported and posted
+        _Assert.AreEqual(LogEntry."Processing Status"::Processed, LogEntry."Processing Status", 'A return credited by hand must not close a refund with the same id: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(SpfyRefundMgt.FindPostedDocumentForReturn(StoreCode, "NPR Spfy Legacy Return Source"::Refund, '5920', PostedDocNo), 'The refund must be posted.');
+    end;
+
+    [Test]
+    procedure Sentry_MaximumRetryCountOfZero_TheOneFailureIsReported()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyIntegrationSetup: Record "NPR Spfy Integration Setup";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        OriginalMaxRetryCount: Integer;
+        ReportCount: Integer;
+    begin
+        // [SCENARIO] With a maximum retry count of 0 the job attempts an entry once, so a refund failing on a programming bug in that one attempt is reported to Sentry.
+        // [GIVEN] A store and a new Refund entry of refund 5868 of order 93868, which the import brought in
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertRefundEntry(StoreCode, '5868', '93868', LogEntry);
+        InsertProcessedOrderEntry(StoreCode, '93868', "NPR SpfyAPIDocumentStatus"::Open);
+
+        // [GIVEN] Shopify answering with a refund line that refunds more units than were ordered, which the import raises as a programming bug
+        AddOverRefundedLineResponses(MockClient, '5868', '93868', Sku);
+
+        // [GIVEN] A maximum retry count of 0, read anew as the job does
+        SpfyIntegrationSetup.Get();
+        OriginalMaxRetryCount := SpfyIntegrationSetup."Max Doc Process Retry Count";
+        SpfyIntegrationSetup."Max Doc Process Retry Count" := 0;
+        SpfyIntegrationSetup.Modify();
+        SpfyIntegrationMgt.SetRereadSetup();
+
+        // [WHEN] The entry is processed while Sentry payloads are captured
+        SentryCapture.Start();
+        ProcessEntry(LogEntry, MockClient);
+        SentryCapture.Stop();
+        ReportCount := SentryCapture.Count('shopify.return_id', '5868');
+
+        // The setting is restored before asserting, so a failure does not leak into later tests.
+        SpfyIntegrationSetup.Get();
+        SpfyIntegrationSetup."Max Doc Process Retry Count" := OriginalMaxRetryCount;
+        SpfyIntegrationSetup.Modify();
+        SpfyIntegrationMgt.SetRereadSetup();
+        Commit();
+
+        // [THEN] The entry failed on the programming bug and was reported once
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The entry must fail on the programming bug: ' + LogEntry."Last Error Message");
+        _Assert.AreEqual(1, ReportCount, 'The only attempt must be reported.');
+    end;
+
+    local procedure SetOneRetryShortOfMaximum(var LogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        LogEntry."Process Retry Count" := SpfyIntegrationMgt.GetMaxDocRetryCount() - 1;
+        LogEntry.Modify();
+    end;
+
+    /// <summary>
+    /// The job picks an entry up while its retry count is at most the maximum, so an entry at the maximum gets its last attempt.
+    /// </summary>
+    local procedure SetAtTheJobsLastAttempt(var LogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        LogEntry."Process Retry Count" := SpfyIntegrationMgt.GetMaxDocRetryCount();
+        LogEntry.Modify();
+    end;
+
+    /// <summary>
+    /// A refund whose line refunds two units of an order line Shopify says was ordered once, which the refund import raises as a programming bug.
+    /// </summary>
+    local procedure AddOverRefundedLineResponses(var MockClient: Codeunit "NPR Spfy Mock GraphQL Client"; RefundId: Text; OrderId: Text; Sku: Code[20])
+    begin
+        MockClient.AddResponse('GetRefund', 'Refund/' + RefundId, _RefundLib.RefundDetailResponse(RefundId, OrderId, '#' + OrderId, _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJsonOrdered(RefundId + '7', Sku, 2, 1, 'RETURN', '71001', 200, 40, 25), '', '', _ReturnLib.RefundTxnJson(RefundId + '8', 'shopify_payments', 200, _ReturnLib.Lcy(), '')));
+        MockClient.AddResponse('GetOrderRefunds', 'Order/' + OrderId, _RefundLib.OrderRefundsResponse(OrderId, _RefundLib.RefundListItemJson(RefundId, '2026-09-20T10:00:00Z', '')));
+    end;
+
     /// <summary>
     /// The same Shopify detail for an order the POS created in Shopify.
     /// </summary>
@@ -3495,6 +4982,20 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
     begin
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         _JQLib.SetFeatureEnabled(true);
+    end;
+
+    local procedure SetPostOnCompletion(StoreCode: Code[20]; PostOnCompletion: Boolean)
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+    begin
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        ShopifyStore."Post on Completion" := PostOnCompletion;
+        ShopifyStore.Modify();
+    end;
+
+    local procedure WithOrderClosedAt(DetailJson: Text; ClosedAt: Text): Text
+    begin
+        exit(DetailJson.Replace('"order":{"id":', '"order":{"closedAt":"' + ClosedAt + '","id":'));
     end;
 
     local procedure SetPostReturnsAutomatically(StoreCode: Code[20]; PostAutomatically: Boolean)

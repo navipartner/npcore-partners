@@ -35,6 +35,7 @@ codeunit 6248591 "NPR Spfy Event Doc ProcessorJQ"
         EcomJobManagement: Codeunit "NPR Ecom Job Management";
     begin
         SpfyIntegrationMgt.SetRereadSetup();
+        SpfyEcomSalesDocPrcssr.StartPass();
 
         ApplyProcessableEventLogFilters(SpfyEventLogEntry, BucketFilter);
         if SpfyEventLogEntry.FindSet() then

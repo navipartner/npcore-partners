@@ -149,6 +149,11 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
         exit(RefundDetailJson.Replace('"return":null', '"return":{"id":"gid://shopify/Return/' + ReturnId + '","name":"' + ReturnName + '"}'));
     end;
 
+    procedure BelongingToReturn(RefundDetailJson: Text; ReturnId: Text; ReturnName: Text; ReturnClosedAt: Text): Text
+    begin
+        exit(RefundDetailJson.Replace('"return":null', '"return":{"id":"gid://shopify/Return/' + ReturnId + '","name":"' + ReturnName + '","closedAt":"' + ReturnClosedAt + '"}'));
+    end;
+
     procedure OfCancelledOrder(RefundDetailJson: Text): Text
     begin
         exit(RefundDetailJson.Replace('"number":9001,', '"number":9001,"cancelledAt":"2026-09-20T09:00:00Z",'));

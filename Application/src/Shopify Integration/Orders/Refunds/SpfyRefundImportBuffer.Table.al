@@ -20,6 +20,8 @@ table 6060072 "NPR Spfy Refund Import Buffer"
         field(130; "Location Fallback Used"; Boolean) { Caption = 'Location Fallback Used'; DataClassification = CustomerContent; }
         field(140; "Not Restocked"; Boolean) { Caption = 'Not Restocked'; DataClassification = CustomerContent; }
         field(150; "Detail Derived"; Boolean) { Caption = 'Detail Derived'; DataClassification = CustomerContent; }
+        field(160; "Order Closed At"; DateTime) { Caption = 'Order Closed At'; DataClassification = CustomerContent; }
+        field(170; "Order Cancelled"; Boolean) { Caption = 'Order Cancelled'; DataClassification = CustomerContent; }
     }
 
     keys

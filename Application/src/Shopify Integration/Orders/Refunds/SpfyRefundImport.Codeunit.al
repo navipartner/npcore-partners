@@ -45,6 +45,8 @@ codeunit 6184585 "NPR Spfy Refund Import"
         TempImportBuffer."Posted Doc. No." := '';
         TempImportBuffer."Location Fallback Used" := false;
         TempImportBuffer."Detail Derived" := false;
+        // An output like the buffer's: a number left in it from an earlier import would name a document this one never touched.
+        Clear(SalesHeader);
 
         if CloseIfDone(TempImportBuffer, SalesHeader) then
             exit;
@@ -68,7 +70,7 @@ codeunit 6184585 "NPR Spfy Refund Import"
             FetchDetail(TempImportBuffer, TempReturnBuffer, TempLineBuffer, TempOtherLineBuffer, TempRefundTxnBuffer);
             NothingToCredit := _Builder.OrderCreatedByPOS(TempReturnBuffer, OutcomeMessage);
             if not NothingToCredit then
-                NothingToCredit := _Builder.RefundBelongsToReturn(TempReturnBuffer, OutcomeMessage);
+                NothingToCredit := _Builder.RefundBelongsToReturn(ShopifyStore, TempReturnBuffer, OutcomeMessage);
             if NothingToCredit then begin
                 OutcomeMessage += ' ' + StrSubstNo(_LeftoverDraftMsg, SalesHeader."Document Type", SalesHeader."No.");
                 DeriveFromDetail(TempImportBuffer, TempReturnBuffer, TempLineBuffer);
@@ -136,16 +138,31 @@ codeunit 6184585 "NPR Spfy Refund Import"
     /// </summary>
     internal procedure CloseIfDone(var TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary; var SalesHeader: Record "Sales Header"): Boolean
     var
+        ReturnReceiptHeader: Record "Return Receipt Header";
         ClosedNote: Text;
+        PostedDocNo: Code[20];
+        PostedDocFound: Boolean;
+        IsCreditMemo: Boolean;
+        SettleByHandHint: Label 'Settle the refund by hand and %1.', Comment = '%1 = how to close it by hand on the active import';
     begin
-        if FindPostedCreditMemo(TempImportBuffer) then
+        PostedDocFound := _SpfyRefundMgt.FindPostedDocumentForReturn(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", PostedDocNo, IsCreditMemo);
+        if PostedDocFound and IsCreditMemo then begin
+            TempImportBuffer."Posted Doc. No." := PostedDocNo;
+            SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Already Posted", '');
             exit(true);
+        end;
 
+        // A return receipt invoiced outside the import is what the user is told to settle and close by hand, so a closed one ends here, before the receipt is raised.
         if _SpfyRefundMgt.ClosedByHand(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", BufferCaption(TempImportBuffer), ClosedNote) then begin
             if FindLeftoverDraft(TempImportBuffer, SalesHeader) then
                 ClosedNote += ' ' + StrSubstNo(_LeftoverDraftMsg, SalesHeader."Document Type", SalesHeader."No.");
             SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Nothing to Credit", ClosedNote);
             exit(true);
+        end;
+
+        if PostedDocFound then begin
+            ReturnReceiptHeader.Get(PostedDocNo);
+            _SpfyRefundMgt.ErrorReceivedNotInvoiced(BufferCaption(TempImportBuffer), ReturnReceiptHeader, StrSubstNo(SettleByHandHint, _SpfyRefundMgt.CloseByHandAction()));
         end;
         exit(false);
     end;
@@ -163,27 +180,6 @@ codeunit 6184585 "NPR Spfy Refund Import"
         Commit();
         Clear(SalesPost);
         SalesPost.Run(SalesHeader);
-    end;
-
-    /// <summary>
-    /// A posted credit memo means the return or refund is done. A return receipt alone raises the received-but-not-invoiced error.
-    /// </summary>
-    local procedure FindPostedCreditMemo(var TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary): Boolean
-    var
-        ReturnReceiptHeader: Record "Return Receipt Header";
-        PostedDocNo: Code[20];
-        IsCreditMemo: Boolean;
-        SettleByHandHint: Label 'Settle the refund by hand and %1.', Comment = '%1 = how to close it by hand on the active import';
-    begin
-        if not _SpfyRefundMgt.FindPostedDocumentForReturn(TempImportBuffer."Shopify Store Code", TempImportBuffer."Source Doc. Type", TempImportBuffer."Source Doc. ID", PostedDocNo, IsCreditMemo) then
-            exit(false);
-        if not IsCreditMemo then begin
-            ReturnReceiptHeader.Get(PostedDocNo);
-            _SpfyRefundMgt.ErrorReceivedNotInvoiced(BufferCaption(TempImportBuffer), ReturnReceiptHeader, StrSubstNo(SettleByHandHint, _SpfyRefundMgt.CloseByHandAction()));
-        end;
-        TempImportBuffer."Posted Doc. No." := PostedDocNo;
-        SetOutcome(TempImportBuffer, TempImportBuffer.Outcome::"Already Posted", '');
-        exit(true);
     end;
 
     /// <summary>
@@ -240,6 +236,8 @@ codeunit 6184585 "NPR Spfy Refund Import"
     begin
         TempImportBuffer."Source Doc. Name" := TempReturnBuffer."Return Name";
         TempImportBuffer."Order No." := CopyStr(TempReturnBuffer."Order Name", 1, MaxStrLen(TempImportBuffer."Order No."));
+        TempImportBuffer."Order Closed At" := TempReturnBuffer."Order Closed At";
+        TempImportBuffer."Order Cancelled" := TempReturnBuffer."Order Cancelled";
         TempLineBuffer.Reset();
         TempLineBuffer.SetRange("Not Restocked", true);
         TempImportBuffer."Not Restocked" := not TempLineBuffer.IsEmpty();
@@ -253,14 +251,14 @@ codeunit 6184585 "NPR Spfy Refund Import"
     local procedure PaymentLinesTotal(SalesHeader: Record "Sales Header"; ReturnName: Text[50]; AppliedAmount: Decimal): Decimal
     var
         PaymentLine: Record "NPR Magento Payment Line";
-        DraftPaymentsMissingErr: Label '%1 %2 of Shopify %3 no longer carries the payment lines the import created, so it cannot be checked against the refund. Discard the draft and retry.', Comment = '%1 = Sales Header table caption, %2 = Return Order no., %3 = Shopify document caption';
+        DraftPaymentsMissingErr: Label '%1 %2 of Shopify %3 no longer carries the payment lines the import created, so it cannot be checked against the refund. Discard the draft and retry.', Comment = '%1 = document type, e.g. Return Order, %2 = Return Order no., %3 = Shopify document caption';
     begin
         PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
         PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
         PaymentLine.SetRange("Document No.", SalesHeader."No.");
         PaymentLine.CalcSums(Amount);
         if (PaymentLine.Amount = 0) and (AppliedAmount = 0) then
-            Error(DraftPaymentsMissingErr, SalesHeader.TableCaption(), SalesHeader."No.", ReturnName);
+            Error(DraftPaymentsMissingErr, Format(SalesHeader."Document Type"), SalesHeader."No.", ReturnName);
         exit(PaymentLine.Amount);
     end;
 }

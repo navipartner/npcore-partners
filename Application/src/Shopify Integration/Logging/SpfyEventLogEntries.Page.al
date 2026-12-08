@@ -40,7 +40,7 @@ page 6184903 "NPR Spfy Event Log Entries"
                 }
                 field("Review Status"; Rec."Review Status")
                 {
-                    ToolTip = 'Specifies whether a user has to review the return entry. Blank means the entry is processed as usual. Held for Review means the job queue does not process the entry until someone runs Process Document or Mark as Credited by Hand on it. Credited by Hand means the return was already credited by hand, so the entry is never imported. An entry with a review status cannot be deleted, because it is the record of that review.';
+                    ToolTip = 'Specifies whether a user has to review the return or refund entry. Blank means the entry is processed as usual. Held for Review means the job queue does not process the entry until someone runs Process Document or Mark as Credited by Hand on it. Credited by Hand means the return or refund was credited by hand, so the entry is never imported. An entry with a review status cannot be deleted, because it is the record of that review.';
                     ApplicationArea = NPRShopifyEcommerce;
                 }
                 field("Event Date-Time"; Rec."Event Date-Time")
@@ -222,14 +222,14 @@ page 6184903 "NPR Spfy Event Log Entries"
             action(MarkCreditedByHand)
             {
                 Caption = 'Mark as Credited by Hand';
-                ToolTip = 'Closes the selected return entries that are held for review because the returns were already credited by hand, so they are never imported. Their review status becomes Credited by Hand, and the entries are kept as the record of that decision and cannot be deleted.';
+                ToolTip = 'Closes the selected return and refund entries that were credited by hand, so they are never imported. The action is refused while a Return Order of the return or refund exists, and an entry whose credit memo is already posted is marked as processed instead. Their review status becomes Credited by Hand, and the entries are kept as the record of that decision and cannot be deleted.';
                 ApplicationArea = NPRShopifyEcommerce;
                 Image = Approve;
                 trigger OnAction()
                 var
                     SelectedEntries: Record "NPR Spfy Event Log Entry";
                     SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
-                    MarkCreditedByHandQst: Label 'Mark %1 selected entries as credited by hand? Their returns are then never imported.', Comment = '%1 = number of selected entries';
+                    MarkCreditedByHandQst: Label 'Mark %1 selected entries as credited by hand? Their returns and refunds are then never imported.', Comment = '%1 = number of selected entries';
                 begin
                     CurrPage.SetSelectionFilter(SelectedEntries);
                     if not Confirm(MarkCreditedByHandQst, false, SelectedEntries.Count()) then

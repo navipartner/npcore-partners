@@ -1659,18 +1659,19 @@ codeunit 85468 "NPR Spfy Order Import JQ Tests"
     end;
 
     [Test]
-    procedure Returns_NothingToCredit_ProcessLogEntriesLeavesTheEntryAlone()
+    procedure Returns_NothingToCreditCreditedByHand_ProcessLogEntriesLeavesTheEntryAlone()
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
         InsertedEntryNo: BigInteger;
         NoErrors: Boolean;
     begin
-        // [SCENARIO] Processing a selection that holds a Nothing to Credit entry reports no error and leaves the entry untouched.
-        // [GIVEN] A Closed Return-Order entry with status Nothing to Credit and the Postponed flag set
+        // [SCENARIO] Processing a selection that holds a Nothing to Credit entry credited by hand reports no error and leaves the entry untouched; only a Nothing to Credit entry nobody closed by hand runs again.
+        // [GIVEN] A Closed Return-Order entry with status Nothing to Credit, Review Status Credited by Hand and the Postponed flag set
         InsertedEntryNo := InsertEventLogEntry(_JQStoreCodeLbl, SpfyEventLogEntry."Document Type"::"Return Order", SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Document Status"::Closed, '9102');
         SpfyEventLogEntry.Get(InsertedEntryNo);
         SpfyEventLogEntry.Postponed := true;
+        SpfyEventLogEntry."Review Status" := SpfyEventLogEntry."Review Status"::"Credited by Hand";
         SpfyEventLogEntry.Modify();
         SpfyEventLogEntry.SetRange("Entry No.", InsertedEntryNo);
 
@@ -1682,7 +1683,7 @@ codeunit 85468 "NPR Spfy Order Import JQ Tests"
         // [THEN] No error is reported and the entry is untouched
         _Assert.IsTrue(NoErrors, 'Processing must report no error.');
         SpfyEventLogEntry.Get(InsertedEntryNo);
-        _Assert.IsTrue(SpfyEventLogEntry.Postponed, 'Processing must not touch a Nothing to Credit entry.');
+        _Assert.IsTrue(SpfyEventLogEntry.Postponed, 'Processing must not touch a Nothing to Credit entry credited by hand.');
         _Assert.AreEqual(SpfyEventLogEntry."Processing Status"::"Nothing to Credit", SpfyEventLogEntry."Processing Status", 'The status must stay Nothing to Credit.');
 
         DeleteEventLogEntry(InsertedEntryNo);

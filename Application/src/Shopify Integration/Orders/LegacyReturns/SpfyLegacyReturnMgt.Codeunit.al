@@ -210,7 +210,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         OpenReturnOrderNo: Code[20];
         IsCreditMemo: Boolean;
         DismissImportedErr: Label 'Shopify %1 is imported as %2, so there is nothing to dismiss.', Comment = '%1 = Shopify document caption, %2 = posted credit memo no.';
-        DismissWithDocumentErr: Label 'Shopify %1 still has %2 %3. Discard the draft, or invoice it if the goods have been received, before dismissing it.', Comment = '%1 = Shopify document caption, %2 = Sales Header table caption, %3 = Return Order no.';
+        DismissWithDocumentErr: Label 'Shopify %1 still has %2 %3. Discard the draft, or invoice it if the goods have been received, before dismissing it.', Comment = '%1 = Shopify document caption, %2 = document type, Return Order, %3 = Return Order no.';
     begin
         QueueRow.LockTable();
         QueueRow.Get(QueueRow."Entry No.");
@@ -222,9 +222,9 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
                 Commit();
                 Error(DismissImportedErr, RowCaption(QueueRow), PostedDocNo);
             end;
-        OpenReturnOrderNo := FindOpenReturnOrderNo(QueueRow);
+        OpenReturnOrderNo := _SpfyRefundMgt.FindOpenReturnOrderNo(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", QueueRow."Sales Header Doc. No.");
         if OpenReturnOrderNo <> '' then
-            Error(DismissWithDocumentErr, RowCaption(QueueRow), SalesHeader.TableCaption(), OpenReturnOrderNo);
+            Error(DismissWithDocumentErr, RowCaption(QueueRow), Format(SalesHeader."Document Type"::"Return Order"), OpenReturnOrderNo);
         // No draft and no credit memo is left, so nothing is settled by the row any more.
         if Settlement.Get(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID") then
             Settlement.Delete();
@@ -245,29 +245,6 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
     end;
 
     /// <summary>
-    /// The return's open Return Order: the row's draft, a draft carrying its ids, or the order its receipt awaits an invoice for.
-    /// </summary>
-    local procedure FindOpenReturnOrderNo(QueueRow: Record "NPR Spfy NC Return Queue"): Code[20]
-    var
-        ReturnReceiptHeader: Record "Return Receipt Header";
-        SalesHeader: Record "Sales Header";
-        PostedDocNo: Code[20];
-        IsCreditMemo: Boolean;
-    begin
-        if QueueRow."Sales Header Doc. No." <> '' then
-            if SalesHeader.Get(SalesHeader."Document Type"::"Return Order", QueueRow."Sales Header Doc. No.") then
-                exit(SalesHeader."No.");
-        if _SpfyRefundMgt.FindDraftForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", SalesHeader) then
-            exit(SalesHeader."No.");
-        if _SpfyRefundMgt.FindPostedDocumentForReturn(QueueRow."Shopify Store Code", QueueRow."Source Doc. Type", QueueRow."Source Doc. ID", PostedDocNo, IsCreditMemo) then
-            if not IsCreditMemo then
-                if ReturnReceiptHeader.Get(PostedDocNo) then
-                    if _SpfyRefundMgt.ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
-                        exit(ReturnReceiptHeader."Return Order No.");
-        exit('');
-    end;
-
-    /// <summary>
     /// A deleted row takes its unposted draft with it; a received or dismissed return keeps its row.
     /// </summary>
     internal procedure OnDeleteQueueRow(var QueueRow: Record "NPR Spfy NC Return Queue")
@@ -276,7 +253,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         SalesHeader: Record "Sales Header";
         PostedDocNo: Code[20];
         IsCreditMemo: Boolean;
-        ReceivedRowDeleteErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so its queue row cannot be deleted: the credit memo that invoices %3 %4 is settled through the row.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no.';
+        ReceivedRowDeleteErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so its queue row cannot be deleted: the credit memo that invoices %3 %4 is settled through the row.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = document type, Return Order, %4 = Return Order no.';
         DismissedRowDeleteErr: Label 'Shopify %1 is dismissed, so its queue row is kept and it is not queued again. Use Discard Draft and Retry to queue it again.', Comment = '%1 = Shopify document caption';
     begin
         ErrorIfBeingProcessed(QueueRow);
@@ -289,7 +266,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
                 exit;
             if ReturnReceiptHeader.Get(PostedDocNo) then
                 if _SpfyRefundMgt.ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
-                    Error(ReceivedRowDeleteErr, RowCaption(QueueRow), ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
+                    Error(ReceivedRowDeleteErr, RowCaption(QueueRow), ReturnReceiptHeader."No.", Format(SalesHeader."Document Type"::"Return Order"), ReturnReceiptHeader."Return Order No.");
         end;
         DeleteDraftDocument(QueueRow);
     end;
@@ -326,7 +303,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
         ReturnReceiptHeader: Record "Return Receipt Header";
         SpfyRefundDocBuilder: Codeunit "NPR Spfy Refund Doc. Builder";
         PostedDocNotFoundErr: Label 'Posted document %1 could not be found as a %2 or a %3.', Comment = '%1 = document no., %2 = Sales Cr.Memo Header caption, %3 = Return Receipt Header caption';
-        DraftDocNotFoundErr: Label '%1 %2 could not be found. It may have been deleted or posted outside the queue.', Comment = '%1 = Sales Header table caption, %2 = document no.';
+        DraftDocNotFoundErr: Label '%1 %2 could not be found. It may have been deleted or posted outside the queue.', Comment = '%1 = document type, Return Order, %2 = document no.';
         NoDocumentYetErr: Label 'No document has been created for this return or refund yet.';
         NoDocumentHoldsItBackErr: Label 'No document in Business Central holds this return or refund back now; its %1 says what it waits for.', Comment = '%1 = Outcome Note field caption';
         NothingCreditedErr: Label 'Nothing is credited for this return or refund, so it has no document of its own; its %1 says why.', Comment = '%1 = Outcome Note field caption';
@@ -350,7 +327,7 @@ codeunit 6151149 "NPR Spfy Legacy Return Mgt."
                 OpenSalesDocument(SalesHeader);
                 exit;
             end;
-            Error(DraftDocNotFoundErr, SalesHeader.TableCaption(), QueueRow."Sales Header Doc. No.");
+            Error(DraftDocNotFoundErr, Format(SalesHeader."Document Type"::"Return Order"), QueueRow."Sales Header Doc. No.");
         end;
         // Only a document the note names: the note says why the row stopped, and other documents of the order may have appeared since.
         if QueueRow.Status in [QueueRow.Status::Waiting, QueueRow.Status::"Nothing to Credit"] then

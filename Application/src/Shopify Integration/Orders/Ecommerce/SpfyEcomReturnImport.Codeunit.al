@@ -92,6 +92,12 @@ codeunit 6184593 "NPR Spfy Ecom Return Import"
                 end;
             TempImportBuffer.Outcome::Waiting:
                 begin
+                    // Decided after the engine ran: only the detail tells an order the POS created, and whether the order can still be imported.
+                    if OrderNeverImported(LogEntry) then
+                        if not OrderCanStillBeImported(ShopifyStore, TempImportBuffer) then begin
+                            SetNothingToCredit(LogEntry, NeverImportedNote(LogEntry, SourceDocType));
+                            exit;
+                        end;
                     SetWaiting(LogEntry, TempImportBuffer."Outcome Message");
                     exit;
                 end;
@@ -200,6 +206,57 @@ codeunit 6184593 "NPR Spfy Ecom Return Import"
         exit(OrderEntry.FindFirst());
     end;
 
+    /// <summary>
+    /// A refund entry is named after its order; a return entry after the return, so its order goes by its id.
+    /// </summary>
+    local procedure NeverImportedNote(LogEntry: Record "NPR Spfy Event Log Entry"; SourceDocType: Enum "NPR Spfy Legacy Return Source"): Text
+    var
+        SalesHeader: Record "Sales Header";
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        OrderName: Text;
+        OrderNeverImportedMsg: Label 'Shopify %1 is left to manual handling and not imported: order %2 was never imported into Business Central, which has no %3 entry, %4 or %5 for it. If the order is imported later, run Process Document on this entry again.', Comment = '%1 = Shopify document caption, e.g. refund 5714 of order #1146, %2 = Shopify order name, %3 = Shopify Event Log table caption, %4 = Sales Header table caption, %5 = Sales Invoice Header table caption';
+    begin
+        OrderName := LogEntry."Document Name";
+        if SourceDocType = SourceDocType::Return then
+            OrderName := LogEntry."Shopify Order Id";
+        exit(StrSubstNo(OrderNeverImportedMsg, _SpfyRefundAPI.DocumentCaption(SourceDocType, LogEntry."Document Name", LogEntry."Shopify ID"), OrderName, LogEntry.TableCaption(), SalesHeader.TableCaption(), SalesInvoiceHeader.TableCaption()));
+    end;
+
+    /// <summary>
+    /// An order with no entry of its own and no Sales Order, invoice or shipment here has not been imported so far. Whether it still can be is OrderCanStillBeImported.
+    /// </summary>
+    local procedure OrderNeverImported(LogEntry: Record "NPR Spfy Event Log Entry"): Boolean
+    var
+        OrderEntry: Record "NPR Spfy Event Log Entry";
+        Builder: Codeunit "NPR Spfy Refund Doc. Builder";
+    begin
+        if LogEntry."Shopify Order Id" = '' then
+            exit(false);
+        FilterOrderEntries(LogEntry, OrderEntry);
+        if not OrderEntry.IsEmpty() then
+            exit(false);
+        exit(not Builder.OrderHasDocument(LogEntry."Store Code", LogEntry."Shopify Order Id"));
+    end;
+
+    /// <summary>
+    /// The order import logs an open order only while its payment status is an allowed one, so an order refunded before it was logged is never logged as open. With Post on Completion it is still logged, and invoiced, when it closes, unless it was cancelled or closed before Get Orders Starting From.
+    /// Without the detail's order state the order is taken to be still importable, so the entry waits rather than closing.
+    /// </summary>
+    local procedure OrderCanStillBeImported(ShopifyStore: Record "NPR Spfy Store"; TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary): Boolean
+    var
+        SpfyOrderImportJQ: Codeunit "NPR Spfy Order Import JQ";
+    begin
+        if not ShopifyStore."Post on Completion" then
+            exit(false);
+        if not TempImportBuffer."Detail Derived" then
+            exit(true);
+        if TempImportBuffer."Order Cancelled" then
+            exit(false);
+        if TempImportBuffer."Order Closed At" = 0DT then
+            exit(true);
+        exit(DT2Date(TempImportBuffer."Order Closed At") >= DT2Date(SpfyOrderImportJQ.GetDefaultFromDT(ShopifyStore)));
+    end;
+
     local procedure HasProcessedOrderEntry(LogEntry: Record "NPR Spfy Event Log Entry"): Boolean
     var
         OrderEntry: Record "NPR Spfy Event Log Entry";
@@ -237,12 +294,15 @@ codeunit 6184593 "NPR Spfy Ecom Return Import"
     end;
 
     /// <summary>
-    /// A waiting return or refund is not failing, so it costs no retry.
+    /// A waiting return or refund is not failing, so it costs no retry. The job picks up only entries at most at the retry maximum, so a wait reached by hand after the retries ran out comes back to the maximum, or the job would never look at it again.
     /// </summary>
     local procedure SetWaiting(var LogEntry: Record "NPR Spfy Event Log Entry"; OutcomeMessage: Text)
     var
         SpfyEcomSalesDocImport: Codeunit "NPR Spfy Ecom Sales Doc Import";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
     begin
+        if LogEntry."Process Retry Count" > SpfyIntegrationMgt.GetMaxDocRetryCount() then
+            LogEntry."Process Retry Count" := SpfyIntegrationMgt.GetMaxDocRetryCount();
         LogEntry."Processing Status" := LogEntry."Processing Status"::Postponed;
         LogEntry.Postponed := true;
         LogEntry."Not Before Date-Time" := CurrentDateTime() + SpfyEcomSalesDocImport.SiblingWaitBackoff();

@@ -46,7 +46,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         DisplayName := _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id");
         if OrderCreatedByPOS(TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::"Nothing to Credit");
-        if RefundBelongsToReturn(TempReturnBuffer, OutcomeMessage) then
+        if RefundBelongsToReturn(ShopifyStore, TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::"Nothing to Credit");
         if RefundMayJoinOpenReturn(TempReturnBuffer, OutcomeMessage) then
             exit(Outcome::Waiting);
@@ -221,16 +221,21 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
 
     /// <summary>
     /// A refund that belongs to a return is credited with that return, so on its own it has nothing to credit. Shopify can list a refund before it links it to its return, which is how one gets logged or queued on its own.
+    /// A return closed before the returns start date is never imported, on either path, so its refund is left to manual handling with it.
     /// </summary>
-    internal procedure RefundBelongsToReturn(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var OutcomeMessage: Text): Boolean
+    internal procedure RefundBelongsToReturn(ShopifyStore: Record "NPR Spfy Store"; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var OutcomeMessage: Text): Boolean
     var
         RefundOfAReturnMsg: Label 'Shopify %1 belongs to return %2 and is credited with it, so it has nothing to credit on its own.', Comment = '%1 = Shopify document caption, %2 = Shopify return name';
+        RefundOfAManualReturnMsg: Label 'Shopify %1 belongs to return %2, which was closed before %3 of %4 %5, so the return and this refund are left to manual handling and not imported.', Comment = '%1 = Shopify document caption, %2 = Shopify return name, %3 = Get Returns Starting From caption, %4 = Shopify Store table caption, %5 = store code';
     begin
         if TempReturnBuffer."Source Type" <> TempReturnBuffer."Source Type"::Refund then
             exit(false);
         if not TempReturnBuffer."Belongs to Return" then
             exit(false);
-        OutcomeMessage := StrSubstNo(RefundOfAReturnMsg, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempReturnBuffer."Owning Return Name");
+        if (TempReturnBuffer."Owning Return Closed At" <> 0DT) and (TempReturnBuffer."Owning Return Closed At" < ShopifyStore."Get Returns Starting From") then
+            OutcomeMessage := StrSubstNo(RefundOfAManualReturnMsg, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempReturnBuffer."Owning Return Name", ShopifyStore.FieldCaption("Get Returns Starting From"), ShopifyStore.TableCaption(), ShopifyStore.Code)
+        else
+            OutcomeMessage := StrSubstNo(RefundOfAReturnMsg, _SpfyRefundAPI.DocumentCaption(TempReturnBuffer."Source Type", TempReturnBuffer."Return Name", TempReturnBuffer."Return Id"), TempReturnBuffer."Owning Return Name");
         exit(true);
     end;
 
@@ -355,8 +360,8 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
         SalesHeader: Record "Sales Header";
         WaitingForOrderImportMsg: Label 'Waiting until Business Central has invoiced Shopify order %1, which has no %2 or %3 here yet; %4 is imported then. If the order is never imported here, %5.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Invoice Header table caption, %4 = Shopify document caption, %5 = how to close it by hand on the active import';
-        NothingLeftNeverInvoicedMsg: Label 'Business Central never invoiced Shopify order %1, and its %2 %3 has nothing left to ship or invoice, so Business Central never received money for it and %4 has nothing to credit.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no., %4 = Shopify document caption';
-        WaitingForFulfilledOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1: Shopify has shipped it, but its %2 %3 has nothing to ship or invoice yet. Shopify %4 is imported once the order is invoiced. If %3 cannot be posted, correct it; if the order is never invoiced here, %5.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no., %4 = Shopify document caption, %5 = how to close it by hand on the active import';
+        NothingLeftNeverInvoicedMsg: Label 'Business Central never invoiced Shopify order %1, and its %2 %3 has nothing left to ship or invoice, so Business Central never received money for it and %4 has nothing to credit.', Comment = '%1 = Shopify order name, %2 = document type, e.g. Order, %3 = Sales Order no., %4 = Shopify document caption';
+        WaitingForFulfilledOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1: Shopify has shipped it, but its %2 %3 has nothing to ship or invoice yet. Shopify %4 is imported once the order is invoiced. If %3 cannot be posted, correct it; if the order is never invoiced here, %5.', Comment = '%1 = Shopify order name, %2 = document type, e.g. Order, %3 = Sales Order no., %4 = Shopify document caption, %5 = how to close it by hand on the active import';
         CancelledNeverInvoicedMsg: Label 'Shopify order %1 was cancelled before Business Central invoiced any of it, so Business Central never received money for it and %2 has nothing to credit.', Comment = '%1 = Shopify order name, %2 = Shopify document caption';
     begin
         if CollectOrderInvoices(ShopifyStoreCode, TempReturnBuffer."Order Id", TempSalesInvoiceHeader) then
@@ -365,10 +370,10 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         if FindSalesOrder(ShopifyStoreCode, TempReturnBuffer."Order Id", false, SalesHeader) then begin
             if TempReturnBuffer."Order Fulfilled" and not TempReturnBuffer."Order Cancelled" and not _OrderImportFinished then begin
                 Outcome := Outcome::Waiting;
-                OutcomeMessage := StrSubstNo(WaitingForFulfilledOrderMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), SalesHeader."No.", DisplayName, _SpfyRefundMgt.CloseByHandAction());
+                OutcomeMessage := StrSubstNo(WaitingForFulfilledOrderMsg, TempReturnBuffer."Order Name", Format(SalesHeader."Document Type"), SalesHeader."No.", DisplayName, _SpfyRefundMgt.CloseByHandAction());
             end else begin
                 Outcome := Outcome::"Nothing to Credit";
-                OutcomeMessage := StrSubstNo(NothingLeftNeverInvoicedMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), SalesHeader."No.", DisplayName);
+                OutcomeMessage := StrSubstNo(NothingLeftNeverInvoicedMsg, TempReturnBuffer."Order Name", Format(SalesHeader."Document Type"), SalesHeader."No.", DisplayName);
             end;
         end else
             if TempReturnBuffer."Order Cancelled" then begin
@@ -420,13 +425,13 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     internal procedure OrderStillOpen(ShopifyStoreCode: Code[20]; OrderId: Text[30]; OrderName: Text; var WaitingMessage: Text): Boolean
     var
         SalesHeader: Record "Sales Header";
-        WaitingForOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1 (%2 %3); this refund is imported then.', Comment = '%1 = Shopify order name, %2 = Sales Header table caption, %3 = Sales Order no.';
+        WaitingForOrderMsg: Label 'Waiting until Business Central has invoiced Shopify order %1 (%2 %3); this refund is imported then.', Comment = '%1 = Shopify order name, %2 = document type, e.g. Order, %3 = Sales Order no.';
     begin
         if not FindSalesOrder(ShopifyStoreCode, OrderId, true, SalesHeader) then
             exit(false);
         if OrderName = '' then
             OrderName := OrderId;
-        WaitingMessage := StrSubstNo(WaitingForOrderMsg, OrderName, SalesHeader.TableCaption(), SalesHeader."No.");
+        WaitingMessage := StrSubstNo(WaitingForOrderMsg, OrderName, Format(SalesHeader."Document Type"), SalesHeader."No.");
         exit(true);
     end;
 
@@ -952,6 +957,8 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     begin
         SalesHeader.Init();
         SalesHeader."Document Type" := SalesHeader."Document Type"::"Return Order";
+        // Init keeps the primary key, and a number left in the caller's variable would bypass the number series.
+        SalesHeader."No." := '';
         SalesHeader.Insert(true);
         SalesHeader.Validate("Sell-to Customer No.", Customer."No.");
         SalesHeader.Validate("Location Code", LocationCode);
@@ -1105,8 +1112,12 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         // VAT follows the item, as on the sale being reduced.
         if SalesLine."VAT Prod. Posting Group" <> TempSalesShipmentLine."VAT Prod. Posting Group" then
             SalesLine.Validate("VAT Prod. Posting Group", TempSalesShipmentLine."VAT Prod. Posting Group");
-        if TempLineBuffer.Title <> '' then
-            SalesLine.Description := CopyStr(TempLineBuffer.Title, 1, MaxStrLen(SalesLine.Description));
+        // Named like the item it reduces, as an item line is; the Shopify title only when the shipment line has no description.
+        if TempSalesShipmentLine.Description <> '' then
+            SalesLine.Description := TempSalesShipmentLine.Description
+        else
+            if TempLineBuffer.Title <> '' then
+                SalesLine.Description := CopyStr(TempLineBuffer.Title, 1, MaxStrLen(SalesLine.Description));
         SetQuantityAndAmounts(TempLineBuffer, SalesLine);
         AssignChargeToShipments(SalesLine, ReturnName, TempLineBuffer."Order Line Item Id", TempSalesShipmentLine);
     end;
@@ -1716,7 +1727,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     var
         CustLedgerEntry: Record "Cust. Ledger Entry";
         SalesInvoiceHeader: Record "Sales Invoice Header";
-        AppliedInvoiceSettledErr: Label '%1 %2 of Shopify %3 is applied to %4 %5, which no longer has the %6 open that the draft settles on it, so posting it would not settle what it was built for. Discard the draft and retry.', Comment = '%1 = Sales Header table caption, %2 = Return Order no., %3 = Shopify document caption, %4 = Sales Invoice Header table caption, %5 = invoice no., %6 = applied amount';
+        AppliedInvoiceSettledErr: Label '%1 %2 of Shopify %3 is applied to %4 %5, which no longer has the %6 open that the draft settles on it, so posting it would not settle what it was built for. Discard the draft and retry.', Comment = '%1 = document type, e.g. Return Order, %2 = Return Order no., %3 = Shopify document caption, %4 = Sales Invoice Header table caption, %5 = invoice no., %6 = applied amount';
     begin
         if AppliedAmount <= 0 then
             exit;
@@ -1729,7 +1740,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             if CustLedgerEntry."Remaining Amount" >= AppliedAmount then
                 exit;
         end;
-        Error(AppliedInvoiceSettledErr, SalesHeader.TableCaption(), SalesHeader."No.", DisplayName, SalesInvoiceHeader.TableCaption(), SalesHeader."Applies-to Doc. No.", AppliedAmount);
+        Error(AppliedInvoiceSettledErr, Format(SalesHeader."Document Type"), SalesHeader."No.", DisplayName, SalesInvoiceHeader.TableCaption(), SalesHeader."Applies-to Doc. No.", AppliedAmount);
     end;
 
     /// <summary>

@@ -117,6 +117,29 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
     end;
 
     /// <summary>
+    /// The return's open Return Order: the named draft, a draft carrying its ids, or the order its receipt awaits an invoice for.
+    /// </summary>
+    internal procedure FindOpenReturnOrderNo(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; SourceDocId: Text[30]; NamedDraftNo: Code[20]): Code[20]
+    var
+        ReturnReceiptHeader: Record "Return Receipt Header";
+        SalesHeader: Record "Sales Header";
+        PostedDocNo: Code[20];
+        IsCreditMemo: Boolean;
+    begin
+        if NamedDraftNo <> '' then
+            if SalesHeader.Get(SalesHeader."Document Type"::"Return Order", NamedDraftNo) then
+                exit(SalesHeader."No.");
+        if FindDraftForReturn(ShopifyStoreCode, SourceDocType, SourceDocId, SalesHeader) then
+            exit(SalesHeader."No.");
+        if FindPostedDocumentForReturn(ShopifyStoreCode, SourceDocType, SourceDocId, PostedDocNo, IsCreditMemo) then
+            if not IsCreditMemo then
+                if ReturnReceiptHeader.Get(PostedDocNo) then
+                    if ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then
+                        exit(ReturnReceiptHeader."Return Order No.");
+        exit('');
+    end;
+
+    /// <summary>
     /// Whether the user closed the return or refund by hand on either import path: Dismissed in the legacy queue, or Credited by Hand in the event log. Neither path may credit it then; the note says where it was closed.
     /// </summary>
     internal procedure ClosedByHand(ShopifyStoreCode: Code[20]; SourceDocType: Enum "NPR Spfy Legacy Return Source"; ShopifyId: Text[30]; DocumentCaption: Text; var ClosedByHandNote: Text): Boolean
@@ -209,18 +232,36 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
     end;
 
     /// <summary>
+    /// Reports the last error as ReportProgrammingBugToSentry does, but once per store and error site for the run that owns ReportedToSentry.
+    /// </summary>
+    internal procedure ReportProgrammingBugOnce(var ReportedToSentry: List of [Text]; ShopifyStoreCode: Code[20]; ReturnId: Text[30]; LastError: Text; TransactionName: Text; Operation: Text)
+    var
+        ReportKey: Text;
+    begin
+        // One report per store and error site per run; the error text names the return and cannot be the key.
+        ReportKey := ShopifyStoreCode + '|' + CopyStr(GetLastErrorCallStack(), 1, 250);
+        if ReportKey.EndsWith('|') then
+            ReportKey += CopyStr(LastError, 1, 250);
+        if ReportedToSentry.Contains(ReportKey) then
+            exit;
+        // The key is recorded only after a report, so a harmless failure at the same site never hides a later bug.
+        if ReportProgrammingBugToSentry(ShopifyStoreCode, ReturnId, TransactionName, Operation) then
+            ReportedToSentry.Add(ReportKey);
+    end;
+
+    /// <summary>
     /// Raises why a return received but not credited cannot be imported: its Return Order still awaits the invoice, or it was invoiced outside the import.
     /// </summary>
     internal procedure ErrorReceivedNotInvoiced(DisplayName: Text[50]; ReturnReceiptHeader: Record "Return Receipt Header"; InvoicedElsewhereHint: Text)
     var
         SalesHeader: Record "Sales Header";
-        AlreadyReceivedErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so the customer has not been credited. Invoice %3 %4 to raise the credit memo.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no.';
-        InvoicedElsewhereErr: Label 'Shopify %1 was received as %2, and %3 %4 no longer exists, so it was invoiced outside this import. %5', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = Sales Header table caption, %4 = Return Order no., %5 = what the caller suggests doing next';
+        AlreadyReceivedErr: Label 'Shopify %1 has been received as %2 but not yet invoiced, so the customer has not been credited. Invoice %3 %4 to raise the credit memo.', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = document type, e.g. Return Order, %4 = Return Order no.';
+        InvoicedElsewhereErr: Label 'Shopify %1 was received as %2, and %3 %4 no longer exists, so it was invoiced outside this import. %5', Comment = '%1 = Shopify document caption, %2 = return receipt no., %3 = document type, e.g. Return Order, %4 = Return Order no., %5 = what the caller suggests doing next';
     begin
         if not ReturnOrderAwaitsInvoice(ReturnReceiptHeader) then begin
-            Error(InvoicedElsewhereErr, DisplayName, ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.", InvoicedElsewhereHint);
+            Error(InvoicedElsewhereErr, DisplayName, ReturnReceiptHeader."No.", Format(SalesHeader."Document Type"::"Return Order"), ReturnReceiptHeader."Return Order No.", InvoicedElsewhereHint);
         end;
-        Error(AlreadyReceivedErr, DisplayName, ReturnReceiptHeader."No.", SalesHeader.TableCaption(), ReturnReceiptHeader."Return Order No.");
+        Error(AlreadyReceivedErr, DisplayName, ReturnReceiptHeader."No.", Format(SalesHeader."Document Type"::"Return Order"), ReturnReceiptHeader."Return Order No.");
     end;
 
     /// <summary>
@@ -273,12 +314,13 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
     /// </summary>
     internal procedure CloseByHandAction(): Text
     var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
         DismissQueueRowLbl: Label 'dismiss the queue row', Comment = 'Ends a sentence such as "Handle it manually and ..."';
-        MarkCreditedByHandLbl: Label 'run Mark as Credited by Hand on its Shopify Event Log entry', Comment = 'Ends a sentence such as "Handle it manually and ..."';
+        MarkCreditedByHandLbl: Label 'run Mark as Credited by Hand on its %1 entry', Comment = 'Ends a sentence such as "Handle it manually and ...". %1 = Shopify Event Log table caption';
     begin
         if ShopifyEcommOrderExp.IsFeatureEnabled() then
-            exit(MarkCreditedByHandLbl);
+            exit(StrSubstNo(MarkCreditedByHandLbl, SpfyEventLogEntry.TableCaption()));
         exit(DismissQueueRowLbl);
     end;
 
@@ -287,12 +329,13 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
     /// </summary>
     internal procedure ImportAgainAction(): Text
     var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
         ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
         DiscardDraftAndRetryLbl: Label 'Discard Draft and Retry queues it again', Comment = 'Ends a sentence such as "Once the return is closed, ..."';
-        ProcessDocumentLbl: Label 'Process Document on its Shopify Event Log entry imports it', Comment = 'Ends a sentence such as "Once the return is closed, ..."';
+        ProcessDocumentLbl: Label 'Process Document on its %1 entry imports it', Comment = 'Ends a sentence such as "Once the return is closed, ...". %1 = Shopify Event Log table caption';
     begin
         if ShopifyEcommOrderExp.IsFeatureEnabled() then
-            exit(ProcessDocumentLbl);
+            exit(StrSubstNo(ProcessDocumentLbl, SpfyEventLogEntry.TableCaption()));
         exit(DiscardDraftAndRetryLbl);
     end;
 

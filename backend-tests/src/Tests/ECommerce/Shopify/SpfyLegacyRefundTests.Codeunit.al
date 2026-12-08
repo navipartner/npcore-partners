@@ -1189,7 +1189,7 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         InventoryBefore: Decimal;
         Succeeded: Boolean;
     begin
-        // [SCENARIO] A line refunded while the customer keeps the goods becomes an item charge on the original shipment: the sale's value is reduced and no stock comes back.
+        // [SCENARIO] A line refunded while the customer keeps the goods becomes an item charge on the original shipment, named like the item: the sale's value is reduced and no stock comes back.
         // [GIVEN] A legacy-path store with a refund item charge and an order of one unit at 125 invoiced before the refund
         _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
         ChargeNo := _Lib.EnsureRefundItemCharge(StoreCode, Sku);
@@ -1222,6 +1222,9 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
         SalesShipmentLine.SetRange(Type, SalesShipmentLine.Type::Item);
         SalesShipmentLine.FindFirst();
         _Assert.AreEqual(SalesShipmentLine."VAT %", SalesCrMemoLine."VAT %", 'The charge must carry the VAT of the item it reduces.');
+
+        // [THEN] The charge line is named like the shipped item, not with the Shopify title
+        _Assert.AreEqual(SalesShipmentLine.Description, SalesCrMemoLine.Description, 'The charge must carry the description of the item it reduces.');
         ItemLedgerEntry.SetRange("Document Type", ItemLedgerEntry."Document Type"::"Sales Shipment");
         ItemLedgerEntry.SetRange("Document No.", ShipmentNo);
         ItemLedgerEntry.FindFirst();

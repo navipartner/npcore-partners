@@ -870,6 +870,87 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
         _Assert.IsTrue(NcTask.IsEmpty() and SpfyTask.IsEmpty(), 'A return id must not be sent as the order of a fulfillment.');
     end;
 
+    [Test]
+    procedure Import_CallerVariableHoldsAnOldDraftNumber_NewDraftTakesItsOwnNumber()
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        StaleDraft: Record "Sales Header";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A caller that reuses its Sales Header variable, still holding the number of a draft posted and deleted earlier, gets a new draft numbered by the number series.
+        // [GIVEN] A store with automatic posting switched off
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.GetStore(StoreCode, ShopifyStore);
+        ShopifyStore."Post Returns Automatically" := false;
+        ShopifyStore.Modify();
+
+        // [GIVEN] Business Central invoiced the units the return sends back
+        _ReturnLib.InsertInvoicedOrderLine(StoreCode, '92822', '602', 2);
+
+        // [GIVEN] A return of 2 units refunded 500 by card, answered by the mock
+        MockClient.AddResponse('GetReturn', _ReturnLib.ReturnDetailResponse('2822', '92822', '#92822', Sku, '602', 2, 400, 100, 13, '71001', _ReturnLib.RefundTxnJson('1', 'shopify_payments', 500, _ReturnLib.Lcy(), ''), _ReturnLib.Lcy()));
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2822', '92822');
+
+        // [GIVEN] The caller's Sales Header variable still holds Return Order RO-RI2822OLD, which no longer exists
+        SalesHeader."Document Type" := SalesHeader."Document Type"::"Return Order";
+        SalesHeader."No." := 'RO-RI2822OLD';
+
+        // [WHEN] The import runs with that variable
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] A draft is built under a new number, not under the old one
+        _Assert.AreEqual(TempImportBuffer.Outcome::"Draft Built", TempImportBuffer.Outcome, 'The draft must be built.');
+        _Assert.AreNotEqual('RO-RI2822OLD', TempImportBuffer."Sales Header Doc. No.", 'The draft must not take the number left in the caller''s variable.');
+        _Assert.IsFalse(StaleDraft.Get(StaleDraft."Document Type"::"Return Order", 'RO-RI2822OLD'), 'No Return Order may be created under the old number.');
+    end;
+
+    [Test]
+    procedure Import_ReturnCreditedByHandInTheEventLog_NothingToCreditWithoutShopifyCall()
+    var
+        TempImportBuffer: Record "NPR Spfy Refund Import Buffer" temporary;
+        SalesHeader: Record "Sales Header";
+        ReturnEntry: Record "NPR Spfy Event Log Entry";
+        ImportLib: Codeunit "NPR Library Spfy Import";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        RefundImport: Codeunit "NPR Spfy Refund Import";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A return marked as credited by hand in the Shopify event log is not credited when the legacy import reaches it after the Ecommerce feature is switched off.
+        // [GIVEN] A store and a Return Order event log entry of return 2824 marked as credited by hand
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        RemoveReturnEvidence(StoreCode, '2824');
+        ImportLib.InsertOrderLogEntry(ReturnEntry, StoreCode, '2824', ReturnEntry."Document Type"::"Return Order", ReturnEntry."Document Status"::Closed, CurrentDateTime());
+        ReturnEntry."Processing Status" := ReturnEntry."Processing Status"::"Nothing to Credit";
+        ReturnEntry."Review Status" := ReturnEntry."Review Status"::"Credited by Hand";
+        ReturnEntry.Modify();
+
+        // [GIVEN] A buffer naming the return, and a mock with no responses
+        RefundImport.SetGraphQLClient(MockClient);
+        InitBuffer(TempImportBuffer, StoreCode, TempImportBuffer."Source Doc. Type"::Return, '2824', '92824');
+
+        // [WHEN] The import runs
+        RefundImport.Import(TempImportBuffer, SalesHeader);
+
+        // [THEN] The return has nothing to credit, the note says it was credited by hand, and Shopify was not asked
+        _Assert.AreEqual(TempImportBuffer.Outcome::"Nothing to Credit", TempImportBuffer.Outcome, 'A return credited by hand must not be credited again.');
+        _Assert.IsTrue(StrPos(TempImportBuffer."Outcome Message", 'marked as credited by hand') > 0, 'The note must say the return was credited by hand: ' + TempImportBuffer."Outcome Message");
+        _Assert.AreEqual(0, MockClient.RequestCount(), 'A return closed by hand needs no Shopify request.');
+
+        // Cleanup
+        RemoveReturnEvidence(StoreCode, '2824');
+    end;
+
     local procedure AssertRetyped(DocumentRecordId: RecordId; ReturnId: Text[30]; StoreCode: Code[20])
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
@@ -925,7 +1006,7 @@ codeunit 85589 "NPR Spfy Refund Import Tests"
     end;
 
     /// <summary>
-    /// Removes what an earlier run may have left that names the id as a return's: the store's settlement and queue rows, and Ecommerce return documents.
+    /// Removes what an earlier run may have left that names the id as a return's: the store's settlement and queue rows, its Return Order event log entries, and Ecommerce return documents.
     /// </summary>
     local procedure RemoveReturnEvidence(StoreCode: Code[20]; ReturnId: Text[30])
     var

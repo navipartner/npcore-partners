@@ -194,16 +194,7 @@ codeunit 6151172 "NPR Spfy Legacy Return Proc JQ"
     var
         SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         TransactionNameLbl: Label 'Shopify legacy return import failed: %1', Comment = '%1 = Shopify store code', Locked = true;
-        ReportKey: Text;
     begin
-        // One report per store and error site per run; the error text names the return and cannot be the key.
-        ReportKey := QueueRow."Shopify Store Code" + '|' + CopyStr(GetLastErrorCallStack(), 1, 250);
-        if ReportKey.EndsWith('|') then
-            ReportKey += CopyStr(QueueRow."Last Error", 1, 250);
-        if _ReportedToSentry.Contains(ReportKey) then
-            exit;
-        // The key is recorded only after a report, so a harmless failure at the same site never hides a later bug.
-        if SpfyRefundMgt.ReportProgrammingBugToSentry(QueueRow."Shopify Store Code", QueueRow."Source Doc. ID", StrSubstNo(TransactionNameLbl, QueueRow."Shopify Store Code"), 'bc.shopify.legacyreturn.process.error') then
-            _ReportedToSentry.Add(ReportKey);
+        SpfyRefundMgt.ReportProgrammingBugOnce(_ReportedToSentry, QueueRow."Shopify Store Code", QueueRow."Source Doc. ID", QueueRow."Last Error", StrSubstNo(TransactionNameLbl, QueueRow."Shopify Store Code"), 'bc.shopify.legacyreturn.process.error');
     end;
 }

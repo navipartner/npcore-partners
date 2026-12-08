@@ -8,7 +8,7 @@ codeunit 6151171 "NPR Spfy Refund Posting"
         Settlement: Record "NPR Spfy Refund Settlement";
         ShopifyStore: Record "NPR Spfy Store";
         PostedGiftCardShare: Decimal;
-        PartialInvoicingErr: Label 'Shopify %1 must be invoiced in one go. %2 %3 was invoiced in part, which the Shopify return and refund import does not support.', Comment = '%1 = Shopify document caption, %2 = Sales Header table caption, %3 = Return Order number';
+        PartialInvoicingErr: Label 'Shopify %1 must be invoiced in one go. %2 %3 was invoiced in part, which the Shopify return and refund import does not support.', Comment = '%1 = Shopify document caption, %2 = document type, e.g. Return Order, %3 = Return Order number';
     begin
         if PreviewMode then
             exit;
@@ -18,7 +18,7 @@ codeunit 6151171 "NPR Spfy Refund Posting"
             exit;
         // A second partial credit memo would settle the refund twice; the error rolls the posting back.
         if (SalesCrMemoHeader."No." <> '') and not EverythingInvoiced then
-            Error(PartialInvoicingErr, Settlement."Display Name", SalesHeader.TableCaption(), SalesHeader."No.");
+            Error(PartialInvoicingErr, Settlement."Display Name", Format(SalesHeader."Document Type"), SalesHeader."No.");
         if SalesCrMemoHeader."No." = '' then
             exit;
         ShopifyStore.Get(Settlement."Shopify Store Code");
@@ -65,8 +65,8 @@ codeunit 6151171 "NPR Spfy Refund Posting"
         Paid: Decimal;
         Applied: Decimal;
         Tolerance: Decimal;
-        OverRefundErr: Label '%1 %2 is worth %3 but Shopify refunded %4 for Shopify %5, so the settlement would pay out more than was refunded. The %6 was changed after it was built; discard the draft and retry, or handle it manually.', Comment = '%1 = Sales Cr.Memo Header table caption, %2 = credit memo no., %3 = credit memo total, %4 = refunded total, %5 = Shopify document caption, %6 = Sales Header table caption';
-        ApplicationDiffersErr: Label '%1 %2 for Shopify %3 was applied to %4 of open entries when posted, but it was built to settle %5 that way, so the settlement would not match what Shopify paid out. Business Central applied it differently, for example through an Applies-to ID or the %6 of %7 %8. Set the %6 to Manual or clear the application on the %9 and post again, or handle the refund manually.', Comment = '%1 = Sales Cr.Memo Header table caption, %2 = credit memo no., %3 = Shopify document caption, %4 = amount applied at posting, %5 = amount the import planned to apply, %6 = Application Method field caption, %7 = Customer table caption, %8 = customer no., %9 = Sales Header table caption';
+        OverRefundErr: Label '%1 %2 is worth %3 but Shopify refunded %4 for Shopify %5, so the settlement would pay out more than was refunded. The %6 was changed after it was built; discard the draft and retry, or handle it manually.', Comment = '%1 = Sales Cr.Memo Header table caption, %2 = credit memo no., %3 = credit memo total, %4 = refunded total, %5 = Shopify document caption, %6 = document type, e.g. Return Order';
+        ApplicationDiffersErr: Label '%1 %2 for Shopify %3 was applied to %4 of open entries when posted, but it was built to settle %5 that way, so the settlement would not match what Shopify paid out. Business Central applied it differently, for example through an Applies-to ID or the %6 of %7 %8. Set the %6 to Manual or clear the application on the %9 and post again, or handle the refund manually.', Comment = '%1 = Sales Cr.Memo Header table caption, %2 = credit memo no., %3 = Shopify document caption, %4 = amount applied at posting, %5 = amount the import planned to apply, %6 = Application Method field caption, %7 = Customer table caption, %8 = customer no., %9 = document type, e.g. Return Order';
     begin
         PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
         PaymentLine.SetRange("Document No.", SalesCrMemoHeader."No.");
@@ -84,12 +84,12 @@ codeunit 6151171 "NPR Spfy Refund Posting"
         Applied := Round(Abs(CustLedgerEntry.Amount) - Abs(CustLedgerEntry."Remaining Amount"), GLSetup."Amount Rounding Precision");
         if Abs(Applied - Round(Settlement."Applied Amount", GLSetup."Amount Rounding Precision")) > Tolerance then
             Error(ApplicationDiffersErr, SalesCrMemoHeader.TableCaption(), SalesCrMemoHeader."No.", Settlement."Display Name", Applied, Settlement."Applied Amount",
-                Customer.FieldCaption("Application Method"), Customer.TableCaption(), SalesCrMemoHeader."Bill-to Customer No.", SalesHeader.TableCaption());
+                Customer.FieldCaption("Application Method"), Customer.TableCaption(), SalesCrMemoHeader."Bill-to Customer No.", Format(SalesHeader."Document Type"::"Return Order"));
         // What BC applied to an open invoice at posting is settled; only the rest has to be covered by the payment lines.
         Total := Round(Abs(CustLedgerEntry."Remaining Amount"), GLSetup."Amount Rounding Precision");
         Paid := Round(PaymentLine.Amount, GLSetup."Amount Rounding Precision");
         if Total - Paid > Tolerance then
-            Error(OverRefundErr, SalesCrMemoHeader.TableCaption(), SalesCrMemoHeader."No.", Total, Paid, Settlement."Display Name", SalesHeader.TableCaption());
+            Error(OverRefundErr, SalesCrMemoHeader.TableCaption(), SalesCrMemoHeader."No.", Total, Paid, Settlement."Display Name", Format(SalesHeader."Document Type"::"Return Order"));
     end;
 
     /// <summary>

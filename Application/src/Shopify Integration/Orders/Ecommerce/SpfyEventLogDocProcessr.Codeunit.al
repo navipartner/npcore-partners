@@ -15,6 +15,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         SpfyEcomSalesDocImport: Codeunit "NPR Spfy Ecom Sales Doc Import";
         SpfyEcomReturnImport: Codeunit "NPR Spfy Ecom Return Import";
         SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
     begin
         ClearLastError();
         LogEntry.Get(SpfyEventLogEntry."Entry No.");
@@ -31,17 +32,49 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
             Success := SpfyEcomSalesDocImport.Run(LogEntry);
         end;
         if not Success then begin
+            // Locked, so a marking by the user lands either before this read or after the failure is written.
+            LogEntry.ReadIsolation := IsolationLevel::UpdLock;
             LogEntry.Get(SpfyEventLogEntry."Entry No.");
-            if LogEntry.IsRefundEngineEntry() then begin
-                // A return writes its waits as outcomes, so a rolled-back run may leave an earlier wait behind: the failure is a failure, and that wait's note no longer applies.
-                LogEntry.Postponed := false;
-                LogEntry."Outcome Note" := '';
+            // The user closed the entry while the import ran, so the import's failure is not the entry's outcome.
+            if LogEntry."Review Status" <> LogEntry."Review Status"::" " then
+                Success := true
+            else begin
+                if LogEntry.IsRefundEngineEntry() then begin
+                    // A return writes its waits as outcomes, so a rolled-back run may leave an earlier wait behind: the failure is a failure, and that wait's note no longer applies.
+                    LogEntry.Postponed := false;
+                    LogEntry."Outcome Note" := '';
+                end;
+                HandleShopifyLog(false, GetLastErrorText(), LogEntry);
+                if SpfyAPIEventLogMgt.MaxRetryLimitReached(LogEntry) then
+                    if LogEntry.IsRefundEngineEntry() then begin
+                        // The job's last attempt runs at the maximum and fails to one above it, so that failure is reported, once.
+                        if LogEntry."Process Retry Count" = SpfyIntegrationMgt.GetMaxDocRetryCount() + 1 then
+                            ReportReturnFailure(LogEntry);
+                    end else
+                        EmitSentryError(LogEntry);
             end;
-            HandleShopifyLog(false, GetLastErrorText(), LogEntry);
-            if SpfyAPIEventLogMgt.MaxRetryLimitReached(LogEntry) then
-                EmitSentryError(LogEntry);
+            // Ends the transaction on every path: the next entry's import runs through Codeunit.Run, which an open lock refuses.
             Commit();
         end;
+    end;
+
+    /// <summary>
+    /// Starts a new pass of the processing job: return and refund failures are reported once per store and error site per pass, as the legacy return job reports once per run.
+    /// </summary>
+    internal procedure StartPass()
+    begin
+        Clear(_ReportedToSentry);
+    end;
+
+    /// <summary>
+    /// Reports a return or refund import that failed on a programming bug, tagged with its Shopify id, once per store and error site in this pass, as the legacy return job does.
+    /// </summary>
+    local procedure ReportReturnFailure(LogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        TransactionNameLbl: Label 'Shopify Ecommerce %1 import failed: %2', Comment = '%1 = Document Type, %2 = Shopify store code', Locked = true;
+    begin
+        SpfyRefundMgt.ReportProgrammingBugOnce(_ReportedToSentry, LogEntry."Store Code", LogEntry."Shopify ID", LogEntry."Last Error Message", StrSubstNo(TransactionNameLbl, Format(LogEntry."Document Type"), LogEntry."Store Code"), 'bc.shopify.ecomreturn.process.error');
     end;
 
     local procedure EmitSentryError(LogEntry: Record "NPR Spfy Event Log Entry")
@@ -143,7 +176,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
             exit(true);
         repeat
             ReleaseHold(SpfyEventLogEntry);
-            if SpfyEventLogEntry."Processing Status" <> SpfyEventLogEntry."Processing Status"::Processed then
+            if not (SpfyEventLogEntry."Processing Status" in [SpfyEventLogEntry."Processing Status"::Processed, SpfyEventLogEntry."Processing Status"::"Nothing to Credit"]) then
                 TrackEntryOutcome(SpfyEventLogEntry, ProcessedEntry, AnyError, PostponedCount)
             else
                 if ReopenForProcessing(SpfyEventLogEntry) then
@@ -153,33 +186,39 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     end;
 
     /// <summary>
-    /// Process on the entry is the user's review of an entry held for it. The processing job never calls ProcessLogEntries, so this is the only release into processing; MarkCreditedByHand is the other way out of the hold. An entry credited by hand is never released.
+    /// Process on the entry is the user's review of an entry held for it. The processing job never calls ProcessLogEntries, so this is the only release into processing; MarkCreditedByHand, which closes any unfinished return or refund entry, is the other way out of the hold. An entry credited by hand is never released.
     /// </summary>
     local procedure ReleaseHold(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
-    var
-        EntryToRelease: Record "NPR Spfy Event Log Entry";
     begin
         if SpfyEventLogEntry."Review Status" <> SpfyEventLogEntry."Review Status"::"Held for Review" then
             exit;
+        ReleaseHoldUnderLock(SpfyEventLogEntry."Entry No.");
+        // Ends the transaction whether or not the hold was released: the entry's import runs through Codeunit.Run, which an open lock refuses.
+        Commit();
+    end;
+
+    local procedure ReleaseHoldUnderLock(EntryNo: BigInteger)
+    var
+        EntryToRelease: Record "NPR Spfy Event Log Entry";
+    begin
         EntryToRelease.ReadIsolation := IsolationLevel::UpdLock;
-        if not EntryToRelease.Get(SpfyEventLogEntry."Entry No.") then
+        if not EntryToRelease.Get(EntryNo) then
             exit;
         // The selection may be stale: another user may have marked the entry as credited by hand since.
         if EntryToRelease."Review Status" <> EntryToRelease."Review Status"::"Held for Review" then
             exit;
         EntryToRelease."Review Status" := EntryToRelease."Review Status"::" ";
         EntryToRelease.Modify();
-        Commit();
     end;
 
     /// <summary>
-    /// The user's other decision on a held entry: the return was already credited by hand, so it is closed as Nothing to Credit with Review Status Credited by Hand and never imported. The row cannot be deleted, so discovery never logs the return again.
+    /// The user's decision that a return or refund was already credited by hand: its unfinished entry is closed as Nothing to Credit with Review Status Credited by Hand and never imported. Refused while a credit document of the import exists, as Dismiss in the legacy return queue is. The row cannot be deleted, so discovery never logs the return or refund again.
     /// </summary>
     internal procedure MarkCreditedByHand(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry")
     var
         EntryToMark: Record "NPR Spfy Event Log Entry";
-        NotHeldErr: Label '%1 %2 is not %3. Only entries that are %3 can be marked as credited by hand.', Comment = '%1 = Shopify Event Log table caption, %2 = entry no., %3 = the Held for Review value of the Review Status field';
-        CreditedByHandNoteLbl: Label 'The return was credited by hand, as marked by user %1 on %2.', Comment = '%1 = user id, %2 = date and time';
+        Settlement: Record "NPR Spfy Refund Settlement";
+        CreditedByHandNoteLbl: Label 'Credited by hand, as marked by user %1 on %2.', Comment = '%1 = user id, %2 = date and time';
     begin
         if not SpfyEventLogEntry.FindSet() then
             exit;
@@ -187,21 +226,69 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         EntryToMark.ReadIsolation := IsolationLevel::UpdLock;
         repeat
             EntryToMark.Get(SpfyEventLogEntry."Entry No.");
-            if EntryToMark."Review Status" <> EntryToMark."Review Status"::"Held for Review" then
-                Error(NotHeldErr, EntryToMark.TableCaption(), EntryToMark."Entry No.", Format(EntryToMark."Review Status"::"Held for Review"));
+            CheckCanMarkCreditedByHand(EntryToMark);
         until SpfyEventLogEntry.Next() = 0;
 
         SpfyEventLogEntry.FindSet();
         repeat
             EntryToMark.Get(SpfyEventLogEntry."Entry No.");
-            EntryToMark."Processing Status" := EntryToMark."Processing Status"::"Nothing to Credit";
-            EntryToMark."Review Status" := EntryToMark."Review Status"::"Credited by Hand";
-            EntryToMark."Outcome Note" := CopyStr(StrSubstNo(CreditedByHandNoteLbl, UserId(), Format(CurrentDateTime())), 1, MaxStrLen(EntryToMark."Outcome Note"));
-            EntryToMark."Last Error Message" := '';
-            EntryToMark."Last Error Date" := 0D;
-            EntryToMark.Postponed := false;
-            EntryToMark.Modify();
+            if EntryToMark."Review Status" <> EntryToMark."Review Status"::"Credited by Hand" then begin
+                // No draft and no credit memo is left, so nothing is settled by the row any more.
+                if Settlement.Get(EntryToMark."Store Code", EntryToMark.RefundSourceDocType(), EntryToMark."Shopify ID") then
+                    Settlement.Delete();
+                EntryToMark."Processing Status" := EntryToMark."Processing Status"::"Nothing to Credit";
+                EntryToMark."Review Status" := EntryToMark."Review Status"::"Credited by Hand";
+                EntryToMark."Outcome Note" := CopyStr(StrSubstNo(CreditedByHandNoteLbl, UserId(), Format(CurrentDateTime())), 1, MaxStrLen(EntryToMark."Outcome Note"));
+                EntryToMark."Last Error Message" := '';
+                EntryToMark."Last Error Date" := 0D;
+                EntryToMark.Postponed := false;
+                EntryToMark."Not Before Date-Time" := 0DT;
+                // The check pass found no open Return Order, so a number left here names a deleted one.
+                EntryToMark."Return Order No." := '';
+                EntryToMark.Modify();
+            end;
         until SpfyEventLogEntry.Next() = 0;
+    end;
+
+    /// <summary>
+    /// The guards of Dismiss in the legacy return queue: a posted credit memo makes the entry Processed instead (committed before the error), and an open Return Order must be deleted or invoiced first. An entry already credited by hand passes and is left as it is.
+    /// </summary>
+    local procedure CheckCanMarkCreditedByHand(var EntryToMark: Record "NPR Spfy Event Log Entry")
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyRefundAPI: Codeunit "NPR Spfy Refund API";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        SourceDocType: Enum "NPR Spfy Legacy Return Source";
+        DocumentCaption: Text;
+        PostedDocNo: Code[20];
+        OpenReturnOrderNo: Code[20];
+        IsCreditMemo: Boolean;
+        NotReturnOrRefundErr: Label '%1 %2 is not a return or refund entry: its %3 is %4. Only return and refund entries can be marked as credited by hand.', Comment = '%1 = Shopify Event Log table caption, %2 = entry no., %3 = Document Type field caption, %4 = document type';
+        AlreadyCreditedErr: Label 'Shopify %1 is already credited by credit memo %2, so the entry is marked as processed instead.', Comment = '%1 = Shopify document caption, e.g. refund 5714 of order #1146, %2 = posted credit memo no.';
+        OpenReturnOrderErr: Label 'Shopify %1 still has %2 %3. Delete the draft, or invoice it if the goods have been received, before marking it as credited by hand.', Comment = '%1 = Shopify document caption, e.g. refund 5714 of order #1146, %2 = document type, e.g. Return Order, %3 = Return Order no.';
+    begin
+        if not EntryToMark.IsRefundEngineEntry() then
+            Error(NotReturnOrRefundErr, EntryToMark.TableCaption(), EntryToMark."Entry No.", EntryToMark.FieldCaption("Document Type"), Format(EntryToMark."Document Type"));
+        if EntryToMark."Review Status" = EntryToMark."Review Status"::"Credited by Hand" then
+            exit;
+
+        SourceDocType := EntryToMark.RefundSourceDocType();
+        DocumentCaption := SpfyRefundAPI.DocumentCaption(SourceDocType, EntryToMark."Document Name", EntryToMark."Shopify ID");
+        if SpfyRefundMgt.FindPostedDocumentForReturn(EntryToMark."Store Code", SourceDocType, EntryToMark."Shopify ID", PostedDocNo, IsCreditMemo) then
+            if IsCreditMemo then begin
+                EntryToMark."Processing Status" := EntryToMark."Processing Status"::Processed;
+                EntryToMark."Review Status" := EntryToMark."Review Status"::" ";
+                EntryToMark.Postponed := false;
+                EntryToMark."Outcome Note" := '';
+                EntryToMark."Last Error Message" := '';
+                EntryToMark."Last Error Date" := 0D;
+                EntryToMark.Modify();
+                Commit();
+                Error(AlreadyCreditedErr, DocumentCaption, PostedDocNo);
+            end;
+        OpenReturnOrderNo := SpfyRefundMgt.FindOpenReturnOrderNo(EntryToMark."Store Code", SourceDocType, EntryToMark."Shopify ID", EntryToMark."Return Order No.");
+        if OpenReturnOrderNo <> '' then
+            Error(OpenReturnOrderErr, DocumentCaption, Format(SalesHeader."Document Type"::"Return Order"), OpenReturnOrderNo);
     end;
 
     local procedure TrackEntryOutcome(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var ProcessedEntry: Record "NPR Spfy Event Log Entry"; var AnyError: Boolean; var PostponedCount: Integer)
@@ -220,27 +307,47 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         end;
     end;
 
-    local procedure ReopenForProcessing(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Boolean
+    local procedure ReopenForProcessing(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry") Reopened: Boolean
+    begin
+        if not (SpfyEventLogEntry."Processing Status" in [SpfyEventLogEntry."Processing Status"::Processed, SpfyEventLogEntry."Processing Status"::"Nothing to Credit"]) then
+            exit(false);
+        Reopened := ReopenUnderLock(SpfyEventLogEntry."Entry No.");
+        // Ends the transaction whether or not the entry was reopened: the next import runs through Codeunit.Run, which an open lock refuses.
+        Commit();
+    end;
+
+    local procedure ReopenUnderLock(EntryNo: BigInteger): Boolean
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         EntryToReopen: Record "NPR Spfy Event Log Entry";
     begin
-        if SpfyEventLogEntry."Processing Status" <> SpfyEventLogEntry."Processing Status"::Processed then
+        // The selection may be stale (another user may have marked or reopened the entry since), so every check runs on the entry as it is under lock.
+        EntryToReopen.ReadIsolation := IsolationLevel::UpdLock;
+        if not EntryToReopen.Get(EntryNo) then
             exit(false);
-        if not (SpfyEventLogEntry."Document Status" in [SpfyEventLogEntry."Document Status"::Open, SpfyEventLogEntry."Document Status"::Closed]) then
-            exit(false);
-        if SpfyEventLogEntry.IsRefundEngineEntry() then begin
-            if ReturnDocumentExists(SpfyEventLogEntry) then
-                exit(false);
-        end else begin
-            if AnySalesDocumentExists(SpfyEventLogEntry) then
-                exit(false);
-            if EcommerceDocAlreadyProcessed(SpfyEventLogEntry, EcomSalesHeader, false) then
+        // A Nothing to Credit return or refund may have become creditable since (its order invoiced later), so it runs again; one credited by hand stays closed.
+        case EntryToReopen."Processing Status" of
+            EntryToReopen."Processing Status"::Processed:
+                ;
+            EntryToReopen."Processing Status"::"Nothing to Credit":
+                if not EntryToReopen.IsRefundEngineEntry() then
+                    exit(false);
+            else
                 exit(false);
         end;
-        EntryToReopen.ReadIsolation := IsolationLevel::UpdLock;
-        if not EntryToReopen.Get(SpfyEventLogEntry."Entry No.") then
+        if EntryToReopen."Review Status" <> EntryToReopen."Review Status"::" " then
             exit(false);
+        if not (EntryToReopen."Document Status" in [EntryToReopen."Document Status"::Open, EntryToReopen."Document Status"::Closed]) then
+            exit(false);
+        if EntryToReopen.IsRefundEngineEntry() then begin
+            if ReturnDocumentExists(EntryToReopen) then
+                exit(false);
+        end else begin
+            if AnySalesDocumentExists(EntryToReopen) then
+                exit(false);
+            if EcommerceDocAlreadyProcessed(EntryToReopen, EcomSalesHeader, false) then
+                exit(false);
+        end;
 
         EntryToReopen."Processing Status" := EntryToReopen."Processing Status"::Ready;
         EntryToReopen."Process Retry Count" := 0;
@@ -249,8 +356,6 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         EntryToReopen."Last Error Message" := '';
         EntryToReopen."Last Error Date" := 0D;
         EntryToReopen.Modify();
-
-        Commit();
         exit(true);
     end;
 
@@ -908,6 +1013,7 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     var
         UnSupportedErr: Label 'Unsupported document type. This is a programming issue.';
         _LastSentryEmitAt: Dictionary of [Text, DateTime];
+        _ReportedToSentry: List of [Text];
         _GraphQLClient: Interface "NPR Spfy IGraphQL Client";
         _GraphQLClientSet: Boolean;
 

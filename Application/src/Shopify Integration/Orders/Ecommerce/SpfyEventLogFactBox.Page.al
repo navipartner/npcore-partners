@@ -112,8 +112,10 @@ page 6185129 "NPR Spfy Event Log FactBox"
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         SalesHeader: Record "Sales Header";
         SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         NotFoundMsg: Label 'Ecommerce document %1 was not found.', Comment = '%1 = External No.';
         ReturnOrderNotFoundMsg: Label '%1 %2 was not found.', Comment = '%1 = Return Order document type caption, %2 = Return Order No.';
+        NoCreditDocumentMsg: Label 'No credit document exists for this %1.', Comment = '%1 = the entry''s Document Type, e.g. Refund or Return Order';
     begin
         if Rec.IsRefundEngineEntry() then begin
             if (Rec."Return Order No." <> '') and SalesHeader.Get(SalesHeader."Document Type"::"Return Order", Rec."Return Order No.") then begin
@@ -123,10 +125,17 @@ page 6185129 "NPR Spfy Event Log FactBox"
             // Posting deletes the Return Order, so a posted return opens its credit memo or return receipt.
             if OpenPostedReturnDocument() then
                 exit;
-            if Rec."Return Order No." <> '' then begin
-                Message(ReturnOrderNotFoundMsg, Format(SalesHeader."Document Type"::"Return Order"), Rec."Return Order No.");
+            // A draft the other path built carries the stamps without the entry naming it.
+            if SpfyRefundMgt.FindDraftForReturn(Rec."Store Code", Rec.RefundSourceDocType(), Rec."Shopify ID", SalesHeader) then begin
+                Page.Run(Page::"Sales Return Order", SalesHeader);
                 exit;
             end;
+            // The refund engine builds no Ecommerce document, so there is nothing else to open.
+            if Rec."Return Order No." <> '' then
+                Message(ReturnOrderNotFoundMsg, Format(SalesHeader."Document Type"::"Return Order"), Rec."Return Order No.")
+            else
+                Message(NoCreditDocumentMsg, Format(Rec."Document Type"));
+            exit;
         end;
         if not SpfyEventLogDocProcessr.GetCreatedEcommerceDoc(Rec, EcomSalesHeader) then begin
             Message(NotFoundMsg, Rec."Shopify ID");
