@@ -1685,7 +1685,12 @@
     local procedure CreateReservePointsRestJson(var TempTransactionAuthorization: Record "NPR MM Loy. LedgerEntry (Srvr)" temporary; var TempRegisterPaymentLine: Record "NPR MM Reg. Sales Buffer" temporary): Text
     var
         JsonBuilder: Codeunit "NPR Json Builder";
+        PointsToReserve: Integer;
     begin
+        PointsToReserve := TempRegisterPaymentLine."Total Points";
+        if TempRegisterPaymentLine.Type = TempRegisterPaymentLine.Type::REFUND then
+            PointsToReserve := Abs(PointsToReserve);
+
         if TempRegisterPaymentLine.Description = '' then
             TempRegisterPaymentLine.Description := CopyStr(StrSubstNo('%1 %2', TempRegisterPaymentLine.Type, TempTransactionAuthorization."Reference Number"), 1, MaxStrLen(TempRegisterPaymentLine.Description));
         JsonBuilder.StartObject()
@@ -1694,7 +1699,7 @@
             .AddProperty('externalSystemIdentifier', TempTransactionAuthorization."POS Store Code")
             .AddProperty('externalSystemUserIdentifier', TempTransactionAuthorization."POS Unit Code")
             .AddProperty('externalBusinessUnitIdentifier', TempTransactionAuthorization."Company Name")
-            .AddProperty('pointsToReserve', TempRegisterPaymentLine."Total Points")
+            .AddProperty('pointsToReserve', PointsToReserve)
             .AddProperty('type', AuthorizationType(TempRegisterPaymentLine))
             .AddProperty('reason', TempRegisterPaymentLine.Description)
         .EndObject();
