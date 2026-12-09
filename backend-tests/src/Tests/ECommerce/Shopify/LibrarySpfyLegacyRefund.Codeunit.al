@@ -173,6 +173,29 @@ codeunit 85511 "NPR Library Spfy Legacy Refund"
     end;
 
     /// <summary>
+    /// The refund detail with its order's transactions, each built by OrderGiftCardTxnJson and separated by commas.
+    /// </summary>
+    procedure WithOrderTransactions(RefundDetailJson: Text; OrderTransactionsJson: Text): Text
+    begin
+        exit(RefundDetailJson.Replace('"number":9001,', '"number":9001,"transactions":[' + OrderTransactionsJson + '],'));
+    end;
+
+    /// <summary>
+    /// One successful gift card transaction of the order, of kind SALE or REFUND, naming gift card GiftCardId in its receipt, or no card when it is blank.
+    /// </summary>
+    procedure OrderGiftCardTxnJson(Kind: Text; Amount: Decimal; Currency: Text; ShopAmount: Decimal; ShopCurrency: Text; GiftCardId: Text): Text
+    var
+        Receipt: Text;
+        OrderTxnTok: Label '{"kind":"%1","status":"SUCCESS","gateway":"gift_card","receiptJson":%6,"amountSet":{"presentmentMoney":{"amount":"%2","currencyCode":"%3"},"shopMoney":{"amount":"%4","currencyCode":"%5"}}}', Locked = true;
+    begin
+        if GiftCardId = '' then
+            Receipt := '"{}"'
+        else
+            Receipt := '"{\"gift_card_id\":' + GiftCardId + '}"';
+        exit(StrSubstNo(OrderTxnTok, Kind, Format(Amount, 0, 9), Currency, Format(ShopAmount, 0, 9), ShopCurrency, Receipt));
+    end;
+
+    /// <summary>
     /// A refund time one minute from now, so invoices a test posts first count as made before the refund.
     /// </summary>
     procedure RefundTimeAfterNow(): Text

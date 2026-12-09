@@ -423,21 +423,35 @@ codeunit 6151171 "NPR Spfy Refund Posting"
     /// The row carries the voucher's own number, which the archive may hold under a number of its own series.
     /// </summary>
     local procedure RestoreArchivedVoucher(Settlement: Record "NPR Spfy Refund Settlement"; var Voucher: Record "NPR NpRv Voucher"): Boolean
+    begin
+        exit(RestoreArchivedVoucher(Settlement."Voucher No.", Settlement."Display Name", Voucher));
+    end;
+
+    internal procedure RestoreArchivedVoucher(VoucherNo: Code[20]; DisplayName: Text; var Voucher: Record "NPR NpRv Voucher"): Boolean
     var
         ArchVoucher: Record "NPR NpRv Arch. Voucher";
         NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
         SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
         VoucherDeactivatedErr: Label '%1 %2, which Shopify %3 refunds to, was archived and then deactivated at Shopify, so it cannot be restored for the refund. Handle it manually and %4.', Comment = '%1 = Voucher table caption, %2 = voucher no., %3 = Shopify document caption, %4 = how to close it by hand on the active import';
     begin
-        ArchVoucher.SetRange("Arch. No.", Settlement."Voucher No.");
-        if not ArchVoucher.FindFirst() then
-            if not ArchVoucher.Get(Settlement."Voucher No.") then
-                exit(false);
+        if not FindArchivedVoucher(VoucherNo, ArchVoucher) then
+            exit(false);
         // Deactivation at Shopify is permanent, so a card deactivated after archiving cannot carry the refund.
         if ArchVoucher."Disabled at Shopify" then
-            Error(VoucherDeactivatedErr, Voucher.TableCaption(), Settlement."Voucher No.", Settlement."Display Name", SpfyRefundMgt.CloseByHandAction());
+            Error(VoucherDeactivatedErr, Voucher.TableCaption(), VoucherNo, DisplayName, SpfyRefundMgt.CloseByHandAction());
         NpRvVoucherMgt.UnarchiveVoucher(ArchVoucher."No.", false);
-        exit(Voucher.Get(Settlement."Voucher No."));
+        exit(Voucher.Get(VoucherNo));
+    end;
+
+    /// <summary>
+    /// The archive may hold the voucher under a number of its own series, with the voucher's own number as "Arch. No.".
+    /// </summary>
+    internal procedure FindArchivedVoucher(VoucherNo: Code[20]; var ArchVoucher: Record "NPR NpRv Arch. Voucher"): Boolean
+    begin
+        ArchVoucher.SetRange("Arch. No.", VoucherNo);
+        if ArchVoucher.FindFirst() then
+            exit(true);
+        exit(ArchVoucher.Get(VoucherNo));
     end;
 
     /// <summary>

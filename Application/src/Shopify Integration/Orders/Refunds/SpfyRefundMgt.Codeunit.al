@@ -202,7 +202,7 @@ codeunit 6184584 "NPR Spfy Refund Mgt."
         exit(IsGiftCardGateway(Gateway) or IsStoreCreditGateway(Gateway));
     end;
 
-    local procedure IsGiftCardGateway(Gateway: Text): Boolean
+    internal procedure IsGiftCardGateway(Gateway: Text): Boolean
     begin
         exit(StrPos(UpperCase(Gateway), 'GIFT') > 0);
     end;

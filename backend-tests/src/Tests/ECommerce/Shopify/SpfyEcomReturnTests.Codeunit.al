@@ -4495,6 +4495,784 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
     end;
 
     [Test]
+    procedure EcomRefund_CancelledOrderWithCapturedGiftCardPayment_PutsTheGiftCardShareBack()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of an order Shopify cancelled before Business Central invoiced it puts the gift card share back on the voucher when Business Central had already charged the card for the order, and keeps the card share at nothing to credit.
+        // [GIVEN] A store and gift card voucher SPFYV5921 of 100, which the Ecommerce capture charged 60 for order 93921
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5921', StoreCode, '5921777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5921', '93921', 60);
+
+        // [GIVEN] The order's Cancelled entry is processed, which deleted its Sales Order
+        InsertProcessedOrderEntry(StoreCode, '93921', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5921 of the cancelled order, refunding 60 to the gift card and 40 to the card
+        InsertRefundEntry(StoreCode, '5921', '93921', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5921', '93921', 60, 40, '5921777', 60, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, and its note says the gift card share was put back on the voucher
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'SPFYV5921') > 0, 'The note must name the voucher the share went back on: ' + LogEntry."Outcome Note");
+
+        // [THEN] The voucher is back at 100, through one reversal of 60
+        Voucher.Get('SPFYV5921');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'The gift card share must be put back on the voucher.');
+        _Assert.AreEqual(1, CountVoucherReversals('SPFYV5921', '93921'), 'The share must be put back once.');
+
+        // [THEN] The reversal is marked with the refund id rather than a translated caption, so a rerun in any language finds it
+        VoucherEntry.SetRange("Voucher No.", 'SPFYV5921');
+        VoucherEntry.SetRange("Document Type", VoucherEntry."Document Type"::"Credit Memo");
+        VoucherEntry.SetRange("Document No.", '93921');
+        VoucherEntry.FindFirst();
+        _Assert.AreEqual('SHOPIFY REFUND 5921', VoucherEntry."External Document No.", 'The reversal must carry the language-independent refund marker.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundProcessedAgain_PutsTheGiftCardShareBackOnlyOnce()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        RefundRequests: Integer;
+    begin
+        // [SCENARIO] Process Document runs a Nothing to Credit refund again; a gift card share already put back on the voucher for that refund is not put back a second time.
+        // [GIVEN] A store and gift card voucher SPFYV5922 of 100, which the Ecommerce capture charged 60 for order 93922, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5922', StoreCode, '5922777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5922', '93922', 60);
+        InsertProcessedOrderEntry(StoreCode, '93922', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5922 of the cancelled order, refunding 30 to the gift card, already imported once, which put the 30 back
+        InsertRefundEntry(StoreCode, '5922', '93922', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5922', '93922', 30, 0, '5922777', 60, 0);
+        AddCancelledOrderRefundResponses(MockClient, '5922', '93922', 30, 0, '5922777', 60, 0);
+        ProcessEntry(LogEntry, MockClient);
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The first import must end Nothing to Credit: ' + LogEntry."Last Error Message");
+        RefundRequests := MockClient.CountRequestsContaining('GetRefund');
+
+        // [WHEN] Process Document runs on the entry again
+        LogEntry.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+        SpfyEventLogDocProcessr.ProcessLogEntries(LogEntry);
+
+        // [THEN] The entry was imported again: Shopify was asked for the refund once more
+        _Assert.IsTrue(MockClient.CountRequestsContaining('GetRefund') > RefundRequests, 'Process Document must run the Nothing to Credit entry again.');
+
+        // [THEN] The entry is still Nothing to Credit and its note still names the voucher
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The rerun must stay Nothing to Credit: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'SPFYV5922') > 0, 'The rerun note must still name the voucher: ' + LogEntry."Outcome Note");
+
+        // [THEN] The voucher is at 70, with the 30 put back once
+        Voucher.Get('SPFYV5922');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(70, Voucher.Amount, 'The share must be put back once only.');
+        _Assert.AreEqual(1, CountVoucherReversals('SPFYV5922', '93922'), 'A second run must not put the share back again.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderGiftCardRefundBeyondTheCapture_PutsBackOnlyWhatWasCaptured()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Business Central charged the gift card only for the order's virtual items, so a gift card refund larger than that puts back only what Business Central charged; the rest was never charged in Business Central.
+        // [GIVEN] A store and gift card voucher SPFYV5923 of 100, which the Ecommerce capture charged 30 for order 93923, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5923', StoreCode, '5923777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5923', '93923', 30);
+        InsertProcessedOrderEntry(StoreCode, '93923', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5923 of the cancelled order, refunding 80 to the gift card
+        InsertRefundEntry(StoreCode, '5923', '93923', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5923', '93923', 80, 0, '5923777', 80, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher is back at 100: 30 put back, not 80
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5923');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'Only what Business Central charged may be put back.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderPartlyRefundedToTheGiftCard_PutsBackOnlyWhatShopifyGaveBackBeyondWhatItKeeps()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A partial refund of a cancelled order to the gift card that paid for it puts back only what leaves the card where Shopify has it: the charge less what Shopify keeps of the card's payment, not the whole charge.
+        // [GIVEN] A store and gift card voucher SPFYV5946 of 100, which paid all of order 93946's 100, of which the Ecommerce capture charged 10 for a virtual item, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5946', StoreCode, '5946777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5946', '93946', 10);
+        InsertProcessedOrderEntry(StoreCode, '93946', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5946 of the cancelled order, refunding 97 to the gift card, so Shopify keeps 3 of the card's payment
+        InsertRefundEntry(StoreCode, '5946', '93946', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5946', '93946', 97, 0, '5946777', 100, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, and its note names the voucher
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'SPFYV5946') > 0, 'The note must name the voucher the share went back on: ' + LogEntry."Outcome Note");
+
+        // [THEN] The voucher is at 97, as Shopify has the card: 7 put back once, not the whole 10 charged
+        Voucher.Get('SPFYV5946');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(97, Voucher.Amount, 'Only the charge less what Shopify keeps of the card''s payment may go back.');
+        _Assert.AreEqual(1, CountVoucherReversals('SPFYV5946', '93946'), 'The share must be put back once.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderShopifyKeepsMoreOfTheGiftCardThanBCCharged_FailsForHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] When Shopify keeps more of a gift card's payment for a cancelled order than Business Central charged the card, nothing put back makes the card match Shopify, so the refund fails for handling by hand and leaves the voucher as it is.
+        // [GIVEN] A store and gift card voucher SPFYV5947 of 100, which paid all of order 93947's 100, of which the Ecommerce capture charged 10, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5947', StoreCode, '5947777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5947', '93947', 10);
+        InsertProcessedOrderEntry(StoreCode, '93947', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5947 of the cancelled order, refunding 80 to the gift card, so Shopify keeps 20 of the card's payment
+        InsertRefundEntry(StoreCode, '5947', '93947', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5947', '93947', 80, 0, '5947777', 100, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Error, naming the voucher and what Shopify keeps
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'Shopify keeps more than Business Central charged: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'SPFYV5947') > 0, 'The error must name the voucher: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'keeps 20') > 0, 'The error must say what Shopify keeps: ' + LogEntry."Last Error Message");
+
+        // [THEN] The voucher stays charged
+        Voucher.Get('SPFYV5947');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(90, Voucher.Amount, 'Nothing may go back on the voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderWhoseGiftCardPaymentNamesNoCard_FailsForHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] When the order's gift card payment names no card, Business Central cannot tell what Shopify keeps of the charged card's payment, so the refund fails for handling by hand rather than guess.
+        // [GIVEN] A store and gift card voucher SPFYV5948 of 100, which the Ecommerce capture charged 10 for order 93948, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5948', StoreCode, '5948777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5948', '93948', 10);
+        InsertProcessedOrderEntry(StoreCode, '93948', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5948 refunding 100 to that gift card, while the order's gift card payment of 100 names no card
+        InsertRefundEntry(StoreCode, '5948', '93948', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5948', '93948', 100, _ReturnLib.RefundTxnJson('59482', 'gift_card', 100, _ReturnLib.Lcy(), '5948777'), '',
+            _RefundLib.OrderGiftCardTxnJson('SALE', 100, _ReturnLib.Lcy(), 100, _ReturnLib.Lcy(), '') + ',' + _RefundLib.OrderGiftCardTxnJson('REFUND', 100, _ReturnLib.Lcy(), 100, _ReturnLib.Lcy(), '5948777'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Error, naming the voucher, and the voucher stays charged
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'Business Central cannot tell what Shopify keeps: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'SPFYV5948') > 0, 'The error must name the voucher: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5948');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(90, Voucher.Amount, 'Nothing may go back on the voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderWhoseCaptureSpentTheCardToZero_RestoresTheArchivedVoucher()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The capture archives a gift card it spends to zero, so a refund of the cancelled order brings the voucher back and puts the gift card share on it.
+        // [GIVEN] A store and gift card voucher SPFYV5925 of 100, which the Ecommerce capture charged in full for order 93925 and which was archived at zero
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5925', StoreCode, '5925777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5925', '93925', 100);
+        CloseVoucherEntries('SPFYV5925');
+        Voucher.Get('SPFYV5925');
+        NpRvVoucherMgt.ArchiveRevokedVoucher(Voucher);
+        _Assert.IsFalse(Voucher.Get('SPFYV5925'), 'The spent voucher must be archived for this test.');
+        InsertProcessedOrderEntry(StoreCode, '93925', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5925 of the cancelled order, refunding 100 to the gift card
+        InsertRefundEntry(StoreCode, '5925', '93925', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5925', '93925', 100, 0, '5925777', 100, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, and the voucher is back from the archive at 100
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        _Assert.IsTrue(Voucher.Get('SPFYV5925'), 'The archived voucher must be restored.');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'The gift card share must be put back on the restored voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderWithoutCapturedGiftCardPayment_LeavesTheVoucherAlone()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A gift card that only had a reservation on the cancelled order was never charged in Business Central, so a gift card refund of that order leaves the voucher as it is.
+        // [GIVEN] A store, gift card voucher SPFYV5924 of 100 with no captured payment for order 93924, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5924', StoreCode, '5924777', Voucher);
+        InsertProcessedOrderEntry(StoreCode, '93924', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5924 of the cancelled order, refunding 60 to the gift card
+        InsertRefundEntry(StoreCode, '5924', '93924', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5924', '93924', 60, 0, '5924777', 60, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher stays at 100
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5924');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'A voucher the order never charged must not be raised.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundRunAgainAfterTheCardWasSpentAndArchived_LeavesTheCardArchived()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        RefundRequests: Integer;
+    begin
+        // [SCENARIO] A refund whose gift card share is already back on the voucher, run again after the card was spent to zero and archived, finds its own reversal in the archive, leaves the card there and puts nothing back, although part of the order's charge was never put back.
+        // [GIVEN] A store and gift card voucher SPFYV5926 of 100, which the Ecommerce capture charged 60 for order 93926, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5926', StoreCode, '5926777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5926', '93926', 60);
+        InsertProcessedOrderEntry(StoreCode, '93926', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5926 refunding 30 to the gift card, already imported once, which put the 30 back and left 30 of the charge
+        InsertRefundEntry(StoreCode, '5926', '93926', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5926', '93926', 30, 0, '5926777', 60, 0);
+        AddCancelledOrderRefundResponses(MockClient, '5926', '93926', 30, 0, '5926777', 60, 0);
+        ProcessEntry(LogEntry, MockClient);
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The first import must end Nothing to Credit: ' + LogEntry."Last Error Message");
+        RefundRequests := MockClient.CountRequestsContaining('GetRefund');
+
+        // [GIVEN] The card's remaining 70 spent on another order since, and the card archived
+        InsertCapturedEcomVoucherPayment('SPFYV5926', '93936', 70);
+        CloseVoucherEntries('SPFYV5926');
+        Voucher.Get('SPFYV5926');
+        NpRvVoucherMgt.ArchiveRevokedVoucher(Voucher);
+        _Assert.IsFalse(Voucher.Get('SPFYV5926'), 'The spent voucher must be archived for this test.');
+
+        // [WHEN] Process Document runs on the refund's entry again
+        LogEntry.SetRange("Entry No.", LogEntry."Entry No.");
+        SpfyEventLogDocProcessr.SetGraphQLClient(MockClient);
+        Commit();
+        SpfyEventLogDocProcessr.ProcessLogEntries(LogEntry);
+
+        // [THEN] The entry was imported again and is still Nothing to Credit
+        _Assert.IsTrue(MockClient.CountRequestsContaining('GetRefund') > RefundRequests, 'Process Document must run the Nothing to Credit entry again.');
+        LogEntry.Get(LogEntry."Entry No.");
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'The rerun must stay Nothing to Credit: ' + LogEntry."Last Error Message");
+
+        // [THEN] The card stays archived, with no second reversal for the order
+        _Assert.IsFalse(Voucher.Get('SPFYV5926'), 'A card with nothing left to put back must stay archived.');
+        _Assert.AreEqual(1, CountArchivedVoucherReversals('SPFYV5926', '93926'), 'The share must not be put back a second time.');
+    end;
+
+    [Test]
+    procedure EcomRefund_TwoRefundsOfACancelledOrderBeyondTheCapture_TogetherPutBackNoMoreThanTheCharge()
+    var
+        FirstLogEntry: Record "NPR Spfy Event Log Entry";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        FirstMockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Two refunds of a cancelled order together put back on the gift card no more than the capture charged it, though Shopify gives the card back more than that.
+        // [GIVEN] A store and gift card voucher SPFYV5927 of 100, which paid 100 for order 93927, of which the Ecommerce capture charged 30, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5927', StoreCode, '5927777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5927', '93927', 30);
+        InsertProcessedOrderEntry(StoreCode, '93927', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] Refund 5927 of the order, refunding 80 to the gift card, already imported, which put 10 back, as Shopify still kept 20 of the card's payment
+        InsertRefundEntry(StoreCode, '5927', '93927', FirstLogEntry);
+        AddCancelledOrderRefundResponses(FirstMockClient, '5927', '93927', 80, 0, '5927777', 100, 0);
+        ProcessEntry(FirstLogEntry, FirstMockClient);
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(80, Voucher.Amount, 'The first refund must put back only what Shopify gave back beyond the 20 it kept: ' + FirstLogEntry."Last Error Message");
+
+        // [GIVEN] Refund 5937 of the same order, refunding the other 20 to the gift card
+        InsertRefundEntry(StoreCode, '5937', '93927', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5937', '93927', 20, 0, '5927777', 100, 80);
+
+        // [WHEN] The second refund's entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, and the voucher is back at 100: the two refunds put back the 30 charged, and no more
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5927');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'The refunds together may put back only what the capture charged.');
+        _Assert.AreEqual(2, CountVoucherReversals('SPFYV5927', '93927'), 'Each refund must put back its own part once.');
+    end;
+
+    [Test]
+    procedure EcomRefund_SecondRefundOfACancelledOrderWithChargeLeft_PutsItsOwnShareBack()
+    var
+        FirstLogEntry: Record "NPR Spfy Event Log Entry";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        FirstMockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A second refund of a cancelled order puts its own gift card share back from the charge the first refund left, rather than taking the first refund's reversal for its own.
+        // [GIVEN] A store and gift card voucher SPFYV5935 of 100, which the Ecommerce capture charged 60 for order 93935, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5935', StoreCode, '5935777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5935', '93935', 60);
+        InsertProcessedOrderEntry(StoreCode, '93935', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] Refund 5935 of the order, refunding 30 to the gift card, already imported, which put the 30 back and left 30 of the charge
+        InsertRefundEntry(StoreCode, '5935', '93935', FirstLogEntry);
+        AddCancelledOrderRefundResponses(FirstMockClient, '5935', '93935', 30, 0, '5935777', 60, 0);
+        ProcessEntry(FirstLogEntry, FirstMockClient);
+        _Assert.AreEqual(1, CountVoucherReversals('SPFYV5935', '93935'), 'The first refund must put its share back.');
+
+        // [GIVEN] Refund 5945 of the same order, refunding 20 to the gift card
+        InsertRefundEntry(StoreCode, '5945', '93935', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5945', '93935', 20, 0, '5935777', 60, 30);
+
+        // [WHEN] The second refund's entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher is at 90, with both shares put back once each
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5935');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(90, Voucher.Amount, 'The second refund must put its own 20 back.');
+        _Assert.AreEqual(2, CountVoucherReversals('SPFYV5935', '93935'), 'Each refund must put its share back once.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundOnlyToTheCard_LeavesTheChargedVoucherAlone()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of a cancelled order that goes only to the card ends Nothing to Credit and leaves the voucher the capture charged as it is, without asking for hand handling.
+        // [GIVEN] A store and gift card voucher SPFYV5936 of 100, which the Ecommerce capture charged 60 for order 93937, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5936', StoreCode, '5936777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5936', '93937', 60);
+        InsertProcessedOrderEntry(StoreCode, '93937', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5936 refunding 40 to the card only
+        InsertRefundEntry(StoreCode, '5936', '93937', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5936', '93937', 40, _ReturnLib.RefundTxnJson('59361', 'shopify_payments', 40, _ReturnLib.Lcy(), ''));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher stays at 40
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A card refund needs no hand handling: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5936');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(40, Voucher.Amount, 'A card refund must not touch the voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_OrderWithNothingLeftToPostAndCapturedGiftCardPayment_PutsTheGiftCardShareBack()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SalesOrder: Record "Sales Header";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of an order whose Sales Order has nothing left to post and was never invoiced puts the gift card share back on the voucher the Ecommerce capture had charged.
+        // [GIVEN] A store and a Sales Order of order 93928 with nothing to post and no invoice, and the order's Closed entry processed by the Ecommerce import
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _RefundLib.CreateShopifyOrderWithNothingToPost(StoreCode, CustomerNo, Sku, '93928', SalesOrder);
+        InsertProcessedOrderEntry(StoreCode, '93928', "NPR SpfyAPIDocumentStatus"::Closed);
+
+        // [GIVEN] Gift card voucher SPFYV5928 of 100, which the Ecommerce capture charged 40 for the order
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5928', StoreCode, '5928777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5928', '93928', 40);
+
+        // [GIVEN] A Refund entry of refund 5928 refunding the order's line in full, 40 to the gift card and 60 to the card
+        InsertRefundEntry(StoreCode, '5928', '93928', LogEntry);
+        MockClient.AddResponse('GetRefund', _RefundLib.WithOrderTransactions(_RefundLib.OfFulfilledOrder(_RefundLib.RefundDetailResponse('5928', '93928', '#93928', _RefundLib.RefundTimeAfterNow(), true, _RefundLib.RefundLineJson('57928', Sku, 1, 'NO_RESTOCK', '', 100, 20, 25), '', '',
+            _ReturnLib.RefundTxnJson('59282', 'gift_card', 40, _ReturnLib.Lcy(), '5928777') + ',' + _ReturnLib.RefundTxnJson('59281', 'shopify_payments', 60, _ReturnLib.Lcy(), ''))), OrderGiftCardTxns('5928777', 40, 40)));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit, saying Business Central never invoiced the order and naming the voucher
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'Business Central never invoiced the order: ' + LogEntry."Last Error Message" + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'never invoiced Shopify order #93928') > 0, 'The note must say the order was never invoiced: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Outcome Note", 'SPFYV5928') > 0, 'The note must name the voucher the share went back on: ' + LogEntry."Outcome Note");
+
+        // [THEN] The voucher is back at 100
+        Voucher.Get('SPFYV5928');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'The gift card share must be put back on the voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundToTwoGiftCardsWithACapturedCharge_FailsForHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of a cancelled order back to two gift cards fails for handling by hand when Business Central had charged a gift card for the order, because it cannot tell which card gets which share.
+        // [GIVEN] A store and gift card voucher SPFYV5929 of 100, which the Ecommerce capture charged 30 for order 93929, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5929', StoreCode, '5929777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5929', '93929', 30);
+        InsertProcessedOrderEntry(StoreCode, '93929', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5929 refunding 20 to that gift card and 10 to another one
+        InsertRefundEntry(StoreCode, '5929', '93929', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5929', '93929', 30,
+            _ReturnLib.RefundTxnJson('59292', 'gift_card', 20, _ReturnLib.Lcy(), '5929777') + ',' + _ReturnLib.RefundTxnJson('59293', 'gift_card', 10, _ReturnLib.Lcy(), '5929888'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Error, asking to put the gift card share back by hand
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'Two gift cards with a charge on the order must be handled by hand: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'cannot match') > 0, 'The error must say the gift cards cannot be matched: ' + LogEntry."Last Error Message");
+
+        // [THEN] The voucher stays charged
+        Voucher.Get('SPFYV5929');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(70, Voucher.Amount, 'Nothing may be put back while the cards cannot be told apart.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundToTwoGiftCardsWithAnArchivedChargedCard_FailsForHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A card the capture spent to zero is archived, and a refund of the cancelled order back to two gift cards still fails for handling by hand, because Business Central had charged a gift card for the order.
+        // [GIVEN] A store and gift card voucher SPFYV5930 of 100, which the Ecommerce capture charged in full for order 93930 and which was archived at zero, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5930', StoreCode, '5930777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5930', '93930', 100);
+        CloseVoucherEntries('SPFYV5930');
+        Voucher.Get('SPFYV5930');
+        NpRvVoucherMgt.ArchiveRevokedVoucher(Voucher);
+        _Assert.IsFalse(Voucher.Get('SPFYV5930'), 'The spent voucher must be archived for this test.');
+        InsertProcessedOrderEntry(StoreCode, '93930', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5930 refunding 60 to that gift card and 40 to another one
+        InsertRefundEntry(StoreCode, '5930', '93930', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5930', '93930', 100,
+            _ReturnLib.RefundTxnJson('59302', 'gift_card', 60, _ReturnLib.Lcy(), '5930777') + ',' + _ReturnLib.RefundTxnJson('59303', 'gift_card', 40, _ReturnLib.Lcy(), '5930888'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Error, asking to put the gift card share back by hand, and the card stays archived
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'An archived card charged for the order counts as a charge: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'cannot match') > 0, 'The error must say the gift cards cannot be matched: ' + LogEntry."Last Error Message");
+        _Assert.IsFalse(Voucher.Get('SPFYV5930'), 'Nothing may be restored while the cards cannot be told apart.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundToAGiftCardWithoutId_FailsForHandling()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of a cancelled order back to a gift card whose receipt names no card fails for handling by hand when Business Central had charged a gift card for the order, instead of leaving the card charged without a word.
+        // [GIVEN] A store and gift card voucher SPFYV5931 of 100, which the Ecommerce capture charged 60 for order 93931, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5931', StoreCode, '5931777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5931', '93931', 60);
+        InsertProcessedOrderEntry(StoreCode, '93931', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5931 refunding 60 to a gift card without naming the card
+        InsertRefundEntry(StoreCode, '5931', '93931', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5931', '93931', 60, 0, '', 60, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Error, asking to put the gift card share back by hand, and the voucher stays charged
+        _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'A charged card that cannot be matched must be handled by hand: ' + LogEntry."Outcome Note");
+        _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'cannot match') > 0, 'The error must say the gift card cannot be matched: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5931');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(40, Voucher.Amount, 'Nothing may be put back while the card cannot be matched.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderRefundToAGiftCardBCDoesNotKnow_LeavesTheChargedVoucherAlone()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A refund of a cancelled order back to a gift card Business Central does not know goes to another card than the one Business Central charged, so it ends Nothing to Credit and the charged voucher keeps its charge.
+        // [GIVEN] A store and gift card voucher SPFYV5933 of 100, which the Ecommerce capture charged 60 for order 93933, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5933', StoreCode, '5933777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5933', '93933', 60);
+        InsertProcessedOrderEntry(StoreCode, '93933', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5933 refunding 40 to gift card 5933999, which no voucher carries
+        InsertRefundEntry(StoreCode, '5933', '93933', LogEntry);
+        AddCancelledOrderRefundResponses(MockClient, '5933', '93933', 40, 0, '5933999', 40, 0);
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the charged voucher stays at 40
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund to another card needs no hand handling: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5933');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(40, Voucher.Amount, 'The charged voucher must keep its charge.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderGiftCardRefundInForeignCurrency_PutsBackTheShopAmount()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        Currency: Record Currency;
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        LibraryERM: Codeunit "Library - ERM";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] A gift card refund of an order in a foreign currency puts back the amount Shopify booked in the shop currency, the LCY, not the order currency amount.
+        // [GIVEN] A store and a currency worth 7.5 LCY per unit
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        LibraryERM.CreateCurrency(Currency);
+        LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
+        CurrencyExchangeRate.Get(Currency.Code, 20260101D);
+        CurrencyExchangeRate.Validate("Relational Exch. Rate Amount", 7.5);
+        CurrencyExchangeRate.Validate("Relational Adjmt Exch Rate Amt", 7.5);
+        CurrencyExchangeRate.Modify(true);
+
+        // [GIVEN] Gift card voucher SPFYV5934 of 100, which the Ecommerce capture charged 75 for order 93934, and the order's processed Cancelled entry
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5934', StoreCode, '5934777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5934', '93934', 75);
+        InsertProcessedOrderEntry(StoreCode, '93934', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5934 refunding 10 in that currency to the gift card, booked by Shopify as 75 in the shop currency
+        InsertRefundEntry(StoreCode, '5934', '93934', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5934', '93934', 10, GiftCardRefundTxnJson('59342', 10, Currency.Code, 75, _ReturnLib.Lcy(), '5934777'), '',
+            _RefundLib.OrderGiftCardTxnJson('SALE', 10, Currency.Code, 75, _ReturnLib.Lcy(), '5934777') + ',' + _RefundLib.OrderGiftCardTxnJson('REFUND', 10, Currency.Code, 75, _ReturnLib.Lcy(), '5934777'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher is back at 100: 75 put back, not 10
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5934');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'The shop currency amount must go back on the voucher.');
+    end;
+
+    [Test]
+    procedure EcomRefund_CancelledOrderGiftCardRefundWithForeignShopMoney_ConvertsTheShareThroughTheMappedCurrency()
+    var
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        Currency: Record Currency;
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        LibraryERM: Codeunit "Library - ERM";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] When Shopify books a gift card refund in a shop currency that is not the LCY, the share is converted from the order's currency, found through the currency's ISO code, and put back on the voucher in LCY.
+        // [GIVEN] A store and a currency with ISO code QAX worth 7.0 LCY per unit
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        LibraryERM.CreateCurrency(Currency);
+        Currency.Validate("ISO Code", 'QAX');
+        Currency.Modify(true);
+        LibraryERM.CreateExchangeRate(Currency.Code, 20260101D, 1, 1);
+        CurrencyExchangeRate.Get(Currency.Code, 20260101D);
+        CurrencyExchangeRate.Validate("Relational Exch. Rate Amount", 7);
+        CurrencyExchangeRate.Validate("Relational Adjmt Exch Rate Amt", 7);
+        CurrencyExchangeRate.Modify(true);
+
+        // [GIVEN] Gift card voucher SPFYV5937 of 100, which the Ecommerce capture charged 80 for order 93938, and the order's processed Cancelled entry
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5937', StoreCode, '5937777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5937', '93938', 80);
+        InsertProcessedOrderEntry(StoreCode, '93938', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] A Refund entry of refund 5938 of the order presented in QAX, refunding 10 QAX to the gift card, booked by Shopify as 10 QAX in its shop money too
+        InsertRefundEntry(StoreCode, '5938', '93938', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5938', '93938', 10, GiftCardRefundTxnJson('59382', 10, 'QAX', 10, 'QAX', '5937777'), 'QAX',
+            _RefundLib.OrderGiftCardTxnJson('SALE', 10, 'QAX', 10, 'QAX', '5937777') + ',' + _RefundLib.OrderGiftCardTxnJson('REFUND', 10, 'QAX', 10, 'QAX', '5937777'));
+
+        // [WHEN] The entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and 70 LCY went back on the voucher, which is at 90
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'A refund of a cancelled order builds no document: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5937');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(90, Voucher.Amount, 'The 10 QAX share must go back as 70 LCY.');
+    end;
+
+    [Test]
+    procedure EcomRefund_RefundToTwoGiftCardsAfterTheChargeWasPutBack_NothingToCredit()
+    var
+        FirstLogEntry: Record "NPR Spfy Event Log Entry";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        Voucher: Record "NPR NpRv Voucher";
+        FirstMockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Once the order's whole gift card charge is back on the voucher, a later refund of the cancelled order to two gift cards has nothing to put back and ends Nothing to Credit rather than failing for handling by hand.
+        // [GIVEN] A store and gift card voucher SPFYV5932 of 100, which the Ecommerce capture charged 30 for order 93932, and the order's processed Cancelled entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.CreateVoucherWithGiftCardId('SPFYV5932', StoreCode, '5932777', Voucher);
+        InsertCapturedEcomVoucherPayment('SPFYV5932', '93932', 30);
+        InsertProcessedOrderEntry(StoreCode, '93932', "NPR SpfyAPIDocumentStatus"::Cancelled);
+
+        // [GIVEN] Refund 5932 of the order, refunding 30 to that gift card, already imported, which put the 30 back
+        InsertRefundEntry(StoreCode, '5932', '93932', FirstLogEntry);
+        AddCancelledOrderRefundResponses(FirstMockClient, '5932', '93932', 30, 0, '5932777', 30, 0);
+        ProcessEntry(FirstLogEntry, FirstMockClient);
+        _Assert.AreEqual(1, CountVoucherReversals('SPFYV5932', '93932'), 'The first refund must put the charge back.');
+
+        // [GIVEN] Refund 5942 of the same order, refunding 20 to that gift card and 10 to another one
+        InsertRefundEntry(StoreCode, '5942', '93932', LogEntry);
+        AddCancelledOrderRefundResponse(MockClient, '5942', '93932', 30,
+            _ReturnLib.RefundTxnJson('59422', 'gift_card', 20, _ReturnLib.Lcy(), '5932777') + ',' + _ReturnLib.RefundTxnJson('59423', 'gift_card', 10, _ReturnLib.Lcy(), '5932888'));
+
+        // [WHEN] The second refund's entry is processed
+        ProcessEntry(LogEntry, MockClient);
+
+        // [THEN] The entry is Nothing to Credit and the voucher stays at 100
+        _Assert.AreEqual(LogEntry."Processing Status"::"Nothing to Credit", LogEntry."Processing Status", 'Nothing is left to put back, so nothing needs handling by hand: ' + LogEntry."Last Error Message");
+        Voucher.Get('SPFYV5932');
+        Voucher.CalcFields(Amount);
+        _Assert.AreEqual(100, Voucher.Amount, 'Nothing more may go back on the voucher.');
+    end;
+
+    [Test]
     procedure ProcessDocument_RefusedProcessedEntryBeforeAReadyEntry_ImportsTheReadyEntry()
     var
         Selection: Record "NPR Spfy Event Log Entry";
@@ -4916,6 +5694,128 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         // [THEN] The entry failed on the programming bug and was reported once
         _Assert.IsTrue(StrPos(LogEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The entry must fail on the programming bug: ' + LogEntry."Last Error Message");
         _Assert.AreEqual(1, ReportCount, 'The only attempt must be reported.');
+    end;
+
+    /// <summary>
+    /// The voucher entry the Ecommerce capture of an order's virtual items writes when it charges a gift card: a payment on the Shopify order id, before any invoice.
+    /// </summary>
+    local procedure InsertCapturedEcomVoucherPayment(VoucherNo: Code[20]; OrderId: Code[20]; Amount: Decimal)
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+    begin
+        Voucher.Get(VoucherNo);
+        VoucherEntry.Init();
+        VoucherEntry."Entry No." := 0;
+        VoucherEntry."Voucher No." := VoucherNo;
+        VoucherEntry."Voucher Type" := Voucher."Voucher Type";
+        VoucherEntry."Entry Type" := VoucherEntry."Entry Type"::Payment;
+        VoucherEntry."Document Type" := VoucherEntry."Document Type"::Invoice;
+        VoucherEntry."Document No." := OrderId;
+        VoucherEntry.Amount := -Amount;
+        VoucherEntry."Remaining Amount" := -Amount;
+        VoucherEntry.Positive := false;
+        VoucherEntry.Open := true;
+        VoucherEntry."Posting Date" := WorkDate();
+        VoucherEntry.Insert();
+    end;
+
+    /// <summary>
+    /// A refund of a cancelled order without refund lines: GiftCardAmount back to gift card GiftCardId and CardAmount back to the card.
+    /// The order paid GiftCardPaid with the gift card, and its earlier refunds gave GiftCardRefundedBefore back to it.
+    /// </summary>
+    local procedure AddCancelledOrderRefundResponses(var MockClient: Codeunit "NPR Spfy Mock GraphQL Client"; RefundId: Text; OrderId: Text; GiftCardAmount: Decimal; CardAmount: Decimal; GiftCardId: Text; GiftCardPaid: Decimal; GiftCardRefundedBefore: Decimal)
+    var
+        Transactions: Text;
+    begin
+        Transactions := _ReturnLib.RefundTxnJson(RefundId + '2', 'gift_card', GiftCardAmount, _ReturnLib.Lcy(), GiftCardId);
+        if CardAmount <> 0 then
+            Transactions += ',' + _ReturnLib.RefundTxnJson(RefundId + '1', 'shopify_payments', CardAmount, _ReturnLib.Lcy(), '');
+        AddCancelledOrderRefundResponse(MockClient, RefundId, OrderId, GiftCardAmount + CardAmount, Transactions, '', OrderGiftCardTxns(GiftCardId, GiftCardPaid, GiftCardRefundedBefore + GiftCardAmount));
+    end;
+
+    /// <summary>
+    /// The order's transactions on gift card GiftCardId in the LCY: a payment of Paid and, unless it is 0, the refunds that gave Refunded back to it.
+    /// </summary>
+    local procedure OrderGiftCardTxns(GiftCardId: Text; Paid: Decimal; Refunded: Decimal) Transactions: Text
+    begin
+        Transactions := _RefundLib.OrderGiftCardTxnJson('SALE', Paid, _ReturnLib.Lcy(), Paid, _ReturnLib.Lcy(), GiftCardId);
+        if Refunded <> 0 then
+            Transactions += ',' + _RefundLib.OrderGiftCardTxnJson('REFUND', Refunded, _ReturnLib.Lcy(), Refunded, _ReturnLib.Lcy(), GiftCardId);
+    end;
+
+    /// <summary>
+    /// A gift card refund transaction in Currency whose shop money is ShopAmount in ShopCurrency, naming its card in the receipt.
+    /// </summary>
+    local procedure GiftCardRefundTxnJson(TxnId: Text; Amount: Decimal; Currency: Text; ShopAmount: Decimal; ShopCurrency: Text; GiftCardId: Text): Text
+    var
+        GiftCardRefundTxnTok: Label '{"node":{"id":"gid://shopify/OrderTransaction/%1","kind":"REFUND","status":"SUCCESS","gateway":"gift_card","processedAt":"2026-09-20T10:00:00Z","createdAt":"2026-09-20T10:00:00Z","paymentId":"pay_%1","receiptJson":"{\"gift_card_id\":%6}","paymentDetails":null,"amountSet":{"presentmentMoney":{"amount":"%2","currencyCode":"%3"},"shopMoney":{"amount":"%4","currencyCode":"%5"}}}}', Locked = true;
+    begin
+        exit(StrSubstNo(GiftCardRefundTxnTok, TxnId, Format(Amount, 0, 9), Currency, Format(ShopAmount, 0, 9), ShopCurrency, GiftCardId));
+    end;
+
+    /// <summary>
+    /// A refund of a cancelled order without refund lines, paying RefundTotal back through the given refund transactions.
+    /// </summary>
+    local procedure AddCancelledOrderRefundResponse(var MockClient: Codeunit "NPR Spfy Mock GraphQL Client"; RefundId: Text; OrderId: Text; RefundTotal: Decimal; TransactionsJson: Text)
+    begin
+        AddCancelledOrderRefundResponse(MockClient, RefundId, OrderId, RefundTotal, TransactionsJson, '', '');
+    end;
+
+    /// <summary>
+    /// The same, for an order Shopify presents in PresentmentCurrency, blank for the LCY, whose transactions are OrderTransactionsJson, blank for none.
+    /// </summary>
+    local procedure AddCancelledOrderRefundResponse(var MockClient: Codeunit "NPR Spfy Mock GraphQL Client"; RefundId: Text; OrderId: Text; RefundTotal: Decimal; TransactionsJson: Text; PresentmentCurrency: Text; OrderTransactionsJson: Text)
+    var
+        RefundDetail: Text;
+    begin
+        RefundDetail := _RefundLib.RefundDetailResponse(RefundId, OrderId, '#' + OrderId, _RefundLib.RefundTimeAfterNow(), true, '', '', _ReturnLib.OrderAdjustmentJson(-RefundTotal, 0, 'REFUND_DISCREPANCY'), TransactionsJson);
+        if PresentmentCurrency <> '' then
+            RefundDetail := RefundDetail.Replace('"presentmentCurrencyCode":"' + _ReturnLib.Lcy() + '"', '"presentmentCurrencyCode":"' + PresentmentCurrency + '"');
+        if OrderTransactionsJson <> '' then
+            RefundDetail := _RefundLib.WithOrderTransactions(RefundDetail, OrderTransactionsJson);
+        MockClient.AddResponse('GetRefund', _RefundLib.OfCancelledOrder(RefundDetail));
+        MockClient.AddResponse('GetOrderRefunds', _RefundLib.OrderRefundsResponse(OrderId, _RefundLib.RefundListItemJson(RefundId, '2026-09-20T10:00:00Z', '')));
+    end;
+
+    /// <summary>
+    /// Closes a spent voucher's entries against each other, as the capture's application does, so the voucher can be archived.
+    /// </summary>
+    local procedure CloseVoucherEntries(VoucherNo: Code[20])
+    var
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+    begin
+        VoucherEntry.SetRange("Voucher No.", VoucherNo);
+        VoucherEntry.ModifyAll("Remaining Amount", 0);
+        VoucherEntry.ModifyAll(Open, false);
+    end;
+
+    local procedure CountVoucherReversals(VoucherNo: Code[20]; OrderId: Code[20]): Integer
+    var
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+    begin
+        VoucherEntry.SetRange("Voucher No.", VoucherNo);
+        VoucherEntry.SetRange("Entry Type", VoucherEntry."Entry Type"::Payment);
+        VoucherEntry.SetRange("Document Type", VoucherEntry."Document Type"::"Credit Memo");
+        VoucherEntry.SetRange("Document No.", OrderId);
+        VoucherEntry.SetFilter(Amount, '>0');
+        exit(VoucherEntry.Count());
+    end;
+
+    local procedure CountArchivedVoucherReversals(VoucherNo: Code[20]; OrderId: Code[20]): Integer
+    var
+        ArchVoucher: Record "NPR NpRv Arch. Voucher";
+        ArchVoucherEntry: Record "NPR NpRv Arch. Voucher Entry";
+        SpfyRefundPosting: Codeunit "NPR Spfy Refund Posting";
+    begin
+        if not SpfyRefundPosting.FindArchivedVoucher(VoucherNo, ArchVoucher) then
+            exit(0);
+        ArchVoucherEntry.SetRange("Arch. Voucher No.", ArchVoucher."No.");
+        ArchVoucherEntry.SetRange("Entry Type", ArchVoucherEntry."Entry Type"::Payment);
+        ArchVoucherEntry.SetRange("Document Type", ArchVoucherEntry."Document Type"::"Credit Memo");
+        ArchVoucherEntry.SetRange("Document No.", OrderId);
+        ArchVoucherEntry.SetFilter(Amount, '>0');
+        exit(ArchVoucherEntry.Count());
     end;
 
     local procedure SetOneRetryShortOfMaximum(var LogEntry: Record "NPR Spfy Event Log Entry")

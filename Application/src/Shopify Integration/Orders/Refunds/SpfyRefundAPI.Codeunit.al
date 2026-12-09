@@ -58,7 +58,7 @@ codeunit 6151148 "NPR Spfy Refund API"
     var
         ShopifyStore: Record "NPR Spfy Store";
         Response: JsonToken;
-        ReturnDetailRequest: Label 'query GetReturn($OrderId: ID!) { return(id: $OrderId) { id name status closedAt exchangeLineItems(first: 1) { edges { node { id } } } order { id name number cancelledAt closedAt email phone sourceName taxesIncluded currencyCode presentmentCurrencyCode lineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity originalUnitPriceSet { presentmentMoney { amount } } discountAllocations { allocatedAmountSet { presentmentMoney { amount } } } taxLines { ratePercentage } } } } customer { id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } defaultAddress { phone } } billingAddress { firstName lastName company countryCodeV2 zip address1 address2 city } shippingAddress { firstName lastName company address1 address2 zip city countryCodeV2 phone } } returnShippingFees { amountSet { presentmentMoney { amount } } } returnLineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity ... on ReturnLineItem { restockingFee { amountSet { presentmentMoney { amount } } } fulfillmentLineItem { id lineItem { id sku title isGiftCard customAttributes { key value } variant { id sku barcode inventoryItem { id } } } } } } } } reverseFulfillmentOrders(first: 50) { pageInfo { hasNextPage } edges { node { lineItems(first: 100) { pageInfo { hasNextPage } edges { node { fulfillmentLineItem { id } dispositions { type location { id } quantity } } } } } } } refunds(first: 50) { pageInfo { hasNextPage } edges { node { id transactions(first: 50) { pageInfo { hasNextPage } edges { node { id kind status gateway processedAt createdAt paymentId receiptJson paymentDetails { ... on CardPaymentDetails { company } } amountSet { presentmentMoney { amount currencyCode } shopMoney { amount currencyCode } } } } } refundLineItems(first: 100) { pageInfo { hasNextPage } edges { node { quantity subtotalSet { presentmentMoney { amount } } totalTaxSet { presentmentMoney { amount } } lineItem { id taxLines { ratePercentage } } } } } refundShippingLines(first: 20) { pageInfo { hasNextPage } edges { node { subtotalAmountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } } } } orderAdjustments(first: 50) { pageInfo { hasNextPage } edges { node { amountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } reason } } } } } } } }', Locked = true;
+        ReturnDetailRequest: Label 'query GetReturn($OrderId: ID!) { return(id: $OrderId) { id name status closedAt exchangeLineItems(first: 1) { edges { node { id } } } order { id name number cancelledAt closedAt transactions(first: 250) { kind status gateway receiptJson amountSet { presentmentMoney { amount } shopMoney { amount currencyCode } } } email phone sourceName taxesIncluded currencyCode presentmentCurrencyCode lineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity originalUnitPriceSet { presentmentMoney { amount } } discountAllocations { allocatedAmountSet { presentmentMoney { amount } } } taxLines { ratePercentage } } } } customer { id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } defaultAddress { phone } } billingAddress { firstName lastName company countryCodeV2 zip address1 address2 city } shippingAddress { firstName lastName company address1 address2 zip city countryCodeV2 phone } } returnShippingFees { amountSet { presentmentMoney { amount } } } returnLineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity ... on ReturnLineItem { restockingFee { amountSet { presentmentMoney { amount } } } fulfillmentLineItem { id lineItem { id sku title isGiftCard customAttributes { key value } variant { id sku barcode inventoryItem { id } } } } } } } } reverseFulfillmentOrders(first: 50) { pageInfo { hasNextPage } edges { node { lineItems(first: 100) { pageInfo { hasNextPage } edges { node { fulfillmentLineItem { id } dispositions { type location { id } quantity } } } } } } } refunds(first: 50) { pageInfo { hasNextPage } edges { node { id transactions(first: 50) { pageInfo { hasNextPage } edges { node { id kind status gateway processedAt createdAt paymentId receiptJson paymentDetails { ... on CardPaymentDetails { company } } amountSet { presentmentMoney { amount currencyCode } shopMoney { amount currencyCode } } } } } refundLineItems(first: 100) { pageInfo { hasNextPage } edges { node { quantity subtotalSet { presentmentMoney { amount } } totalTaxSet { presentmentMoney { amount } } lineItem { id taxLines { ratePercentage } } } } } refundShippingLines(first: 20) { pageInfo { hasNextPage } edges { node { subtotalAmountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } } } } orderAdjustments(first: 50) { pageInfo { hasNextPage } edges { node { amountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } reason } } } } } } } }', Locked = true;
         ReturnNotFoundErr: Label 'Shopify did not return any data for return %1 of %2 %3.', Comment = '%1 = Shopify return id, %2 = Shopify Store table caption, %3 = Shopify store code';
         ReturnGidTok: Label 'gid://shopify/Return/%1', Locked = true;
     begin
@@ -73,7 +73,7 @@ codeunit 6151148 "NPR Spfy Refund API"
         ShopifyStore: Record "NPR Spfy Store";
         Response: JsonToken;
         RefundNotFoundErr: Label 'Shopify did not return any data for refund %1 of %2 %3.', Comment = '%1 = Shopify refund id, %2 = Shopify Store table caption, %3 = Shopify store code';
-        RefundDetailRequest: Label 'query GetRefund($OrderId: ID!) { refund(id: $OrderId) { id createdAt processedAt return { id name closedAt } order { id name number cancelledAt closedAt fulfillments(first: 50) { status } returns(first: 10) { pageInfo { hasNextPage } edges { node { id name status closedAt refunds(first: 10) { pageInfo { hasNextPage } edges { node { id } } } } } } email phone sourceName taxesIncluded currencyCode presentmentCurrencyCode lineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity originalUnitPriceSet { presentmentMoney { amount } } discountAllocations { allocatedAmountSet { presentmentMoney { amount } } } taxLines { ratePercentage } } } } customer { id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } defaultAddress { phone } } billingAddress { firstName lastName company countryCodeV2 zip address1 address2 city } shippingAddress { firstName lastName company address1 address2 zip city countryCodeV2 phone } } refundLineItems(first: 100) { pageInfo { hasNextPage } edges { node { quantity restockType restocked location { id } subtotalSet { presentmentMoney { amount } } totalTaxSet { presentmentMoney { amount } } lineItem { id quantity sku title isGiftCard customAttributes { key value } variant { id sku barcode inventoryItem { id } } taxLines { ratePercentage } } } } } refundShippingLines(first: 20) { pageInfo { hasNextPage } edges { node { subtotalAmountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } } } } orderAdjustments(first: 50) { pageInfo { hasNextPage } edges { node { amountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } reason } } } transactions(first: 50) { pageInfo { hasNextPage } edges { node { id kind status gateway processedAt createdAt paymentId receiptJson paymentDetails { ... on CardPaymentDetails { company } } amountSet { presentmentMoney { amount currencyCode } shopMoney { amount currencyCode } } } } } } }', Locked = true;
+        RefundDetailRequest: Label 'query GetRefund($OrderId: ID!) { refund(id: $OrderId) { id createdAt processedAt return { id name closedAt } order { id name number cancelledAt closedAt transactions(first: 250) { kind status gateway receiptJson amountSet { presentmentMoney { amount } shopMoney { amount currencyCode } } } fulfillments(first: 50) { status } returns(first: 10) { pageInfo { hasNextPage } edges { node { id name status closedAt refunds(first: 10) { pageInfo { hasNextPage } edges { node { id } } } } } } email phone sourceName taxesIncluded currencyCode presentmentCurrencyCode lineItems(first: 100) { pageInfo { hasNextPage } edges { node { id quantity originalUnitPriceSet { presentmentMoney { amount } } discountAllocations { allocatedAmountSet { presentmentMoney { amount } } } taxLines { ratePercentage } } } } customer { id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } defaultAddress { phone } } billingAddress { firstName lastName company countryCodeV2 zip address1 address2 city } shippingAddress { firstName lastName company address1 address2 zip city countryCodeV2 phone } } refundLineItems(first: 100) { pageInfo { hasNextPage } edges { node { quantity restockType restocked location { id } subtotalSet { presentmentMoney { amount } } totalTaxSet { presentmentMoney { amount } } lineItem { id quantity sku title isGiftCard customAttributes { key value } variant { id sku barcode inventoryItem { id } } taxLines { ratePercentage } } } } } refundShippingLines(first: 20) { pageInfo { hasNextPage } edges { node { subtotalAmountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } } } } orderAdjustments(first: 50) { pageInfo { hasNextPage } edges { node { amountSet { presentmentMoney { amount } } taxAmountSet { presentmentMoney { amount } } reason } } } transactions(first: 50) { pageInfo { hasNextPage } edges { node { id kind status gateway processedAt createdAt paymentId receiptJson paymentDetails { ... on CardPaymentDetails { company } } amountSet { presentmentMoney { amount currencyCode } shopMoney { amount currencyCode } } } } } } }', Locked = true;
     begin
         Response := RunQuery(ShopifyStoreCode, RefundDetailRequest, StrSubstNo(_RefundGidTok, RefundId));
         ParseRefundDetail(ShopifyStoreCode, RefundId, Response, TempReturnBuffer, TempLineBuffer, TempRefundTxnBuffer);
@@ -223,6 +223,75 @@ codeunit 6151148 "NPR Spfy Refund API"
     local procedure OrderRefundListSize(): Integer
     begin
         exit(50);
+    end;
+
+    /// <summary>
+    /// What Shopify keeps of an order's payments with one gift card: its successful sales and captures less its successful refunds, all refunds of the order so far, in the order's currency and in the shop's.
+    /// A blank GiftCardId means the one gift card the order paid with. False when the order's transactions cannot tell: no payment with the card, a gift card transaction that names no card while GiftCardId does, several cards for a blank GiftCardId, or a cut-off list.
+    /// </summary>
+    internal procedure GiftCardKeptByShopify(DocId: Text[30]; OrderToken: JsonToken; GiftCardId: Text[30]; var Kept: Decimal; var KeptShopMoney: Decimal; var ShopCurrencyCode: Text): Boolean
+    var
+        SpfyRefundMgt: Codeunit "NPR Spfy Refund Mgt.";
+        TxnsToken: JsonToken;
+        TxnToken: JsonToken;
+        Kind: Text;
+        TxnCardId: Text[30];
+        OrderCardId: Text[30];
+        CardBlank: Boolean;
+        PaymentFound: Boolean;
+        Sign: Integer;
+    begin
+        Kept := 0;
+        KeptShopMoney := 0;
+        ShopCurrencyCode := '';
+        if not OrderToken.SelectToken('transactions', TxnsToken) then
+            exit(false);
+        if not TxnsToken.IsArray() then
+            exit(false);
+        if TxnsToken.AsArray().Count() >= OrderTransactionListSize() then
+            exit(false);
+        OrderCardId := GiftCardId;
+        foreach TxnToken in TxnsToken.AsArray() do begin
+            Kind := _JsonHelper.GetJText(TxnToken, 'kind', false).ToUpper();
+            TxnCardId := GiftCardIdFromReceipt(_JsonHelper.GetJText(TxnToken, 'receiptJson', false));
+            Sign := 0;
+            if (_JsonHelper.GetJText(TxnToken, 'status', false).ToUpper() = 'SUCCESS') and ((TxnCardId <> '') or SpfyRefundMgt.IsGiftCardGateway(_JsonHelper.GetJText(TxnToken, 'gateway', false))) then
+                case Kind of
+                    'SALE', 'CAPTURE':
+                        Sign := 1;
+                    'REFUND':
+                        Sign := -1;
+                end;
+            if Sign <> 0 then begin
+                if TxnCardId = '' then
+                    CardBlank := true
+                else
+                    if OrderCardId = '' then
+                        OrderCardId := TxnCardId
+                    else
+                        if TxnCardId <> OrderCardId then
+                            if GiftCardId = '' then
+                                exit(false)
+                            else
+                                Sign := 0;
+            end;
+            if Sign <> 0 then begin
+                if Sign = 1 then
+                    PaymentFound := true;
+                Kept += Sign * GetAmount(DocId, TxnToken, 'amountSet.presentmentMoney.amount');
+                KeptShopMoney += Sign * GetAmount(DocId, TxnToken, 'amountSet.shopMoney.amount');
+                ShopCurrencyCode := _JsonHelper.GetJText(TxnToken, 'amountSet.shopMoney.currencyCode', false);
+            end;
+        end;
+        // A transaction that names no card may belong to any card the order paid with.
+        if CardBlank and (GiftCardId <> '') then
+            exit(false);
+        exit(PaymentFound);
+    end;
+
+    local procedure OrderTransactionListSize(): Integer
+    begin
+        exit(250);
     end;
 
     internal procedure ParseRefundDetail(ShopifyStoreCode: Code[20]; RefundId: Text[30]; Response: JsonToken; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempLineBuffer: Record "NPR Spfy Refund Line Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary)

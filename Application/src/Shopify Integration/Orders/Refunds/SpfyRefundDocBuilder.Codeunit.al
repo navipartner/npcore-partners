@@ -62,7 +62,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             if OrderStillOpen(ShopifyStore.Code, TempReturnBuffer."Order Id", TempReturnBuffer."Order Name", OutcomeMessage) then
                 exit(Outcome::Waiting);
             CheckInvoicedThroughOrder(ShopifyStore.Code, DisplayName, TempReturnBuffer);
-            if OrderNeverInvoiced(ShopifyStore.Code, DisplayName, TempReturnBuffer, Outcome, OutcomeMessage) then
+            if OrderNeverInvoiced(ShopifyStore.Code, DisplayName, TempReturnBuffer, TempRefundTxnBuffer, Outcome, OutcomeMessage) then
                 exit(Outcome);
             HadLines := not TempLineBuffer.IsEmpty();
             DroppedAmount := AllocateDroppedUnits(ShopifyStore.Code, DisplayName, TempReturnBuffer, TempLineBuffer, TempOtherLineBuffer);
@@ -354,8 +354,9 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// An order BC never invoiced: not imported yet when BC has no Sales Order for it, or never to be invoiced when Shopify cancelled it, or when its Sales Order has nothing left to post and Shopify shipped nothing, so BC received nothing for it.
     /// A fulfilled order is shipped and invoiced by the legacy order import whatever was refunded since, so its refund waits for the invoice even while the Sales Order shows nothing to post.
     /// The Ecommerce import invoices only what is left, so once it has finished with the order a Sales Order with nothing to post is never invoiced.
+    /// A gift card the Ecommerce capture charged for the order is the exception to "BC received nothing": its share of the refund goes back on the voucher.
     /// </summary>
-    local procedure OrderNeverInvoiced(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var Outcome: Enum "NPR Spfy Refund Build Outcome"; var OutcomeMessage: Text): Boolean
+    local procedure OrderNeverInvoiced(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary; var Outcome: Enum "NPR Spfy Refund Build Outcome"; var OutcomeMessage: Text): Boolean
     var
         TempSalesInvoiceHeader: Record "Sales Invoice Header" temporary;
         SalesHeader: Record "Sales Header";
@@ -374,16 +375,246 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             end else begin
                 Outcome := Outcome::"Nothing to Credit";
                 OutcomeMessage := StrSubstNo(NothingLeftNeverInvoicedMsg, TempReturnBuffer."Order Name", Format(SalesHeader."Document Type"), SalesHeader."No.", DisplayName);
+                AppendSentence(OutcomeMessage, PutCapturedGiftCardPaymentBack(ShopifyStoreCode, DisplayName, TempReturnBuffer, TempRefundTxnBuffer));
             end;
         end else
             if TempReturnBuffer."Order Cancelled" then begin
                 Outcome := Outcome::"Nothing to Credit";
                 OutcomeMessage := StrSubstNo(CancelledNeverInvoicedMsg, TempReturnBuffer."Order Name", DisplayName);
+                AppendSentence(OutcomeMessage, PutCapturedGiftCardPaymentBack(ShopifyStoreCode, DisplayName, TempReturnBuffer, TempRefundTxnBuffer));
             end else begin
                 Outcome := Outcome::Waiting;
                 OutcomeMessage := StrSubstNo(WaitingForOrderImportMsg, TempReturnBuffer."Order Name", SalesHeader.TableCaption(), TempSalesInvoiceHeader.TableCaption(), DisplayName, _SpfyRefundMgt.CloseByHandAction());
             end;
         exit(true);
+    end;
+
+    /// <summary>
+    /// The Ecommerce capture of an order's virtual items charges a gift card before the order is invoiced: a voucher payment entry on the Shopify order id, with no G/L.
+    /// When the order is then never invoiced, the refund's share to that card goes back on the voucher, as a voucher entry only, or the balance sync would take Shopify's refund off the card again.
+    /// Puts back no more than the refund's share, and no more than leaves the voucher charged with what Shopify keeps of the card's payment for the order; a rerun of the same refund finds its own reversal and puts nothing back again. Returns the sentence for the outcome note, or '' when the card was not charged for the order.
+    /// </summary>
+    local procedure PutCapturedGiftCardPaymentBack(ShopifyStoreCode: Code[20]; DisplayName: Text[50]; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; var TempRefundTxnBuffer: Record "NPR Spfy Refund Txn Buffer" temporary): Text
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        SpfyRefundPosting: Codeunit "NPR Spfy Refund Posting";
+        GiftCardId: Text[30];
+        OrderDocNo: Code[20];
+        VoucherNo: Code[20];
+        RefundMarker: Code[50];
+        GiftCardRefundAmount: Decimal;
+        VoucherRefundAmount: Decimal;
+        VoucherRefundAmountLCY: Decimal;
+        TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary;
+        ChargedLCY: Decimal;
+        ChargeToKeepLCY: Decimal;
+        AmountLCY: Decimal;
+        MultipleGiftCards: Boolean;
+        VoucherAmbiguous: Boolean;
+        Archived: Boolean;
+        PutBackMsg: Label 'Only the gift card share is put back: Business Central had charged %1 %2 for the order when it captured its virtual items, so %3 of this refund goes back on it.', Comment = 'Follows a sentence saying the refund has nothing to credit. %1 = Voucher table caption, %2 = voucher no., %3 = amount put back (LCY)';
+        RefundMarkerTok: Label 'Shopify refund %1', Locked = true;
+        GiftCardsUnmatchedErr: Label 'Shopify %1 puts money back on gift cards that Business Central cannot match to the voucher it charged for order %2 before the order was invoiced. Put the gift card share back on the right voucher by hand and %3.', Comment = '%1 = Shopify document caption, %2 = Shopify order name, %3 = how to close it by hand on the active import';
+    begin
+        if (TempReturnBuffer."Order Id" = '') or (StrLen(TempReturnBuffer."Order Id") > MaxStrLen(OrderDocNo)) then
+            exit('');
+        OrderDocNo := CopyStr(TempReturnBuffer."Order Id", 1, MaxStrLen(OrderDocNo));
+        SummariseGiftCardRefund(TempRefundTxnBuffer, GiftCardId, GiftCardRefundAmount, VoucherRefundAmount, VoucherRefundAmountLCY, MultipleGiftCards);
+        if VoucherRefundAmount <= 0 then
+            exit('');
+        if not MultipleGiftCards then
+            VoucherNo := ResolveVoucherNo(ShopifyStoreCode, TempReturnBuffer."Order Id", GiftCardId, VoucherAmbiguous);
+        // Several cards, or a card the refund does not name, may be the charged one; a card id BC does not know is another card.
+        if MultipleGiftCards or VoucherAmbiguous or ((VoucherNo = '') and (GiftCardId = '')) then begin
+            if GiftCardChargeLeftForOrder(OrderDocNo) then
+                Error(GiftCardsUnmatchedErr, DisplayName, TempReturnBuffer."Order Name", _SpfyRefundMgt.CloseByHandAction());
+            exit('');
+        end;
+        if VoucherNo = '' then
+            exit('');
+        // Decided on the card's entries wherever they are, so a card archived since an earlier run is restored only when something goes back on it.
+        if not CollectOrderVoucherEntries(VoucherNo, OrderDocNo, Voucher, Archived, TempVoucherEntry) then
+            exit('');
+
+        // A locked token, not the translated caption, so a rerun in another language finds its own reversal.
+        RefundMarker := CopyStr(StrSubstNo(RefundMarkerTok, TempReturnBuffer."Return Id"), 1, MaxStrLen(RefundMarker));
+        AmountLCY := PutBackForRefund(TempVoucherEntry, RefundMarker);
+        if AmountLCY = 0 then begin
+            ChargedLCY := ChargedForOrderLCY(TempVoucherEntry);
+            if ChargedLCY <= 0 then
+                exit('');
+            // What Shopify keeps of the card's payment stays charged; part of a refund can give back money Business Central only reserved.
+            ChargeToKeepLCY := GiftCardKeptByShopifyLCY(DisplayName, VoucherNo, GiftCardId, ChargedLCY, TempReturnBuffer);
+            AmountLCY := GiftCardShareLCY(TempReturnBuffer, VoucherRefundAmount, VoucherRefundAmountLCY);
+            if AmountLCY > ChargedLCY - ChargeToKeepLCY then
+                AmountLCY := ChargedLCY - ChargeToKeepLCY;
+            if AmountLCY <= 0 then
+                exit('');
+            // The capture archives a card it spends to zero.
+            if Archived then
+                if not SpfyRefundPosting.RestoreArchivedVoucher(VoucherNo, DisplayName, Voucher) then
+                    exit('');
+            NpRvVoucherMgt.PostPaymentReversalForCreditMemo(Voucher, AmountLCY, WorkDate(), OrderDocNo, RefundMarker);
+        end;
+        exit(StrSubstNo(PutBackMsg, Voucher.TableCaption(), VoucherNo, Format(AmountLCY)));
+    end;
+
+    /// <summary>
+    /// What Shopify keeps of the order's payment with the gift card, in LCY, which stays charged on the voucher.
+    /// Fails for handling by hand when the order's transactions cannot tell, or when Shopify keeps more than Business Central charged, as then no put-back makes the voucher match the card.
+    /// </summary>
+    local procedure GiftCardKeptByShopifyLCY(DisplayName: Text[50]; VoucherNo: Code[20]; GiftCardId: Text[30]; ChargedLCY: Decimal; var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary) KeptLCY: Decimal
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        GLSetup: Record "General Ledger Setup";
+        OrderToken: JsonToken;
+        Kept: Decimal;
+        KeptShopMoney: Decimal;
+        ShopCurrencyCode: Text;
+        KeptUnknownErr: Label 'Business Central cannot tell from the transactions of Shopify order %1 how much of its payment with the gift card of %2 %3 Shopify keeps after %4, so it cannot tell how much to put back on the voucher. Put the gift card share back by hand and %5.', Comment = '%1 = Shopify order name, %2 = Voucher table caption, %3 = voucher no., %4 = Shopify document caption, %5 = how to close it by hand on the active import';
+        KeptBeyondChargeErr: Label 'Shopify keeps %1 of what the gift card of %2 %3 paid for order %4, more than the %5 Business Central charged the voucher for the order before it was invoiced, so no put-back makes the voucher match the card. If Shopify refunds more of the order to the gift card later, %6. Otherwise settle the voucher by hand and %7.', Comment = '%1 = amount Shopify keeps (LCY), %2 = Voucher table caption, %3 = voucher no., %4 = Shopify order name, %5 = amount charged (LCY), %6 = how to import it again on the active import, %7 = how to close it by hand on the active import';
+    begin
+        TempReturnBuffer.GetOrderJson(OrderToken);
+        if not _SpfyRefundAPI.GiftCardKeptByShopify(TempReturnBuffer."Return Id", OrderToken, GiftCardId, Kept, KeptShopMoney, ShopCurrencyCode) then
+            Error(KeptUnknownErr, TempReturnBuffer."Order Name", Voucher.TableCaption(), VoucherNo, DisplayName, _SpfyRefundMgt.CloseByHandAction());
+        GLSetup.Get();
+        if (ShopCurrencyCode = '') or (ShopCurrencyCode = GLSetup."LCY Code") then
+            KeptLCY := KeptShopMoney
+        else
+            KeptLCY := GiftCardShareLCY(TempReturnBuffer, Kept, 0);
+        if KeptLCY < 0 then
+            KeptLCY := 0;
+        if KeptLCY > ChargedLCY then
+            Error(KeptBeyondChargeErr, Format(KeptLCY), Voucher.TableCaption(), VoucherNo, TempReturnBuffer."Order Name", Format(ChargedLCY), _SpfyRefundMgt.ImportAgainAction(), _SpfyRefundMgt.CloseByHandAction());
+    end;
+
+    local procedure AppendSentence(var Message: Text; Sentence: Text)
+    begin
+        if Sentence <> '' then
+            Message += ' ' + Sentence;
+    end;
+
+    /// <summary>
+    /// The voucher's payment entries on the order, from the voucher or, for a card archived since, from the archive, which leaves the card where it is.
+    /// </summary>
+    local procedure CollectOrderVoucherEntries(VoucherNo: Code[20]; OrderDocNo: Code[20]; var Voucher: Record "NPR NpRv Voucher"; var Archived: Boolean; var TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary): Boolean
+    var
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+        ArchVoucher: Record "NPR NpRv Arch. Voucher";
+        ArchVoucherEntry: Record "NPR NpRv Arch. Voucher Entry";
+        SpfyRefundPosting: Codeunit "NPR Spfy Refund Posting";
+    begin
+        Archived := false;
+        TempVoucherEntry.Reset();
+        TempVoucherEntry.DeleteAll();
+        // Locked, so a refund of the same order imported in another session waits and then sees this one's reversal.
+        Voucher.ReadIsolation := IsolationLevel::UpdLock;
+        ArchVoucher.ReadIsolation := IsolationLevel::UpdLock;
+        if Voucher.Get(VoucherNo) then begin
+            VoucherEntry.SetRange("Voucher No.", VoucherNo);
+            AddOrderVoucherEntries(VoucherEntry, OrderDocNo, TempVoucherEntry);
+            exit(true);
+        end;
+        if not SpfyRefundPosting.FindArchivedVoucher(VoucherNo, ArchVoucher) then
+            exit(false);
+        Archived := true;
+        ArchVoucherEntry.SetRange("Arch. Voucher No.", ArchVoucher."No.");
+        AddOrderArchVoucherEntries(ArchVoucherEntry, OrderDocNo, TempVoucherEntry);
+        exit(true);
+    end;
+
+    /// <summary>
+    /// Whether any gift card, archived cards included, still carries a charge of the order that no refund has put back.
+    /// </summary>
+    local procedure GiftCardChargeLeftForOrder(OrderDocNo: Code[20]): Boolean
+    var
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+        ArchVoucherEntry: Record "NPR NpRv Arch. Voucher Entry";
+        TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary;
+    begin
+        AddOrderVoucherEntries(VoucherEntry, OrderDocNo, TempVoucherEntry);
+        AddOrderArchVoucherEntries(ArchVoucherEntry, OrderDocNo, TempVoucherEntry);
+        exit(ChargedForOrderLCY(TempVoucherEntry) > 0);
+    end;
+
+    /// <summary>
+    /// Adds the payment entries on the order to the buffer, numbered in the buffer, so live and archived entries can sit side by side.
+    /// </summary>
+    local procedure AddOrderVoucherEntries(var VoucherEntry: Record "NPR NpRv Voucher Entry"; OrderDocNo: Code[20]; var TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary)
+    begin
+        VoucherEntry.SetRange("Entry Type", VoucherEntry."Entry Type"::Payment);
+        VoucherEntry.SetFilter("Document Type", '%1|%2', VoucherEntry."Document Type"::Invoice, VoucherEntry."Document Type"::"Credit Memo");
+        VoucherEntry.SetRange("Document No.", OrderDocNo);
+        if VoucherEntry.FindSet() then
+            repeat
+                TempVoucherEntry := VoucherEntry;
+                TempVoucherEntry."Entry No." := TempVoucherEntry.Count() + 1;
+                TempVoucherEntry.Insert();
+            until VoucherEntry.Next() = 0;
+    end;
+
+    local procedure AddOrderArchVoucherEntries(var ArchVoucherEntry: Record "NPR NpRv Arch. Voucher Entry"; OrderDocNo: Code[20]; var TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary)
+    begin
+        ArchVoucherEntry.SetRange("Entry Type", ArchVoucherEntry."Entry Type"::Payment);
+        ArchVoucherEntry.SetFilter("Document Type", '%1|%2', ArchVoucherEntry."Document Type"::Invoice, ArchVoucherEntry."Document Type"::"Credit Memo");
+        ArchVoucherEntry.SetRange("Document No.", OrderDocNo);
+        if ArchVoucherEntry.FindSet() then
+            repeat
+                TempVoucherEntry.Init();
+                TempVoucherEntry.TransferFields(ArchVoucherEntry);
+                TempVoucherEntry."Entry No." := TempVoucherEntry.Count() + 1;
+                TempVoucherEntry.Insert();
+            until ArchVoucherEntry.Next() = 0;
+    end;
+
+    /// <summary>
+    /// What the voucher was charged for the order and not yet given back, in LCY: the capture's payments less the reversals of earlier refunds of the order.
+    /// </summary>
+    local procedure ChargedForOrderLCY(var TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary) Charged: Decimal
+    begin
+        TempVoucherEntry.Reset();
+        if TempVoucherEntry.FindSet() then
+            repeat
+                if TempVoucherEntry."Document Type" in [TempVoucherEntry."Document Type"::Invoice, TempVoucherEntry."Document Type"::"Credit Memo"] then
+                    Charged -= TempVoucherEntry.Amount;
+            until TempVoucherEntry.Next() = 0;
+    end;
+
+    /// <summary>
+    /// What an earlier run of the same refund already put back; its reversal carries the refund's caption.
+    /// </summary>
+    local procedure PutBackForRefund(var TempVoucherEntry: Record "NPR NpRv Voucher Entry" temporary; RefundMarker: Code[50]) PutBack: Decimal
+    begin
+        TempVoucherEntry.Reset();
+        TempVoucherEntry.SetRange("Document Type", TempVoucherEntry."Document Type"::"Credit Memo");
+        TempVoucherEntry.SetRange("External Document No.", RefundMarker);
+        if TempVoucherEntry.FindSet() then
+            repeat
+                PutBack += TempVoucherEntry.Amount;
+            until TempVoucherEntry.Next() = 0;
+        TempVoucherEntry.Reset();
+    end;
+
+    /// <summary>
+    /// The gift card share in LCY: as Shopify booked it in its shop money when that is the LCY, else converted from the order's currency.
+    /// </summary>
+    local procedure GiftCardShareLCY(var TempReturnBuffer: Record "NPR Spfy Refund Buffer" temporary; VoucherRefundAmount: Decimal; VoucherRefundAmountLCY: Decimal): Decimal
+    var
+        GLSetup: Record "General Ledger Setup";
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
+        CurrencyCode: Code[10];
+        CurrencyIsLCY: Boolean;
+    begin
+        if VoucherRefundAmountLCY <> 0 then
+            exit(VoucherRefundAmountLCY);
+        // Shopify's ISO code, mapped to the Business Central currency as the Return Order's header does.
+        CurrencyCode := SpfyPaymentGatewayHdlr.TranslateCurrencyCode(TempReturnBuffer."Presentment Currency Code", true, CurrencyIsLCY);
+        if CurrencyIsLCY or (CurrencyCode = '') then
+            exit(VoucherRefundAmount);
+        GLSetup.Get();
+        exit(Round(CurrencyExchangeRate.ExchangeAmtFCYToLCY(WorkDate(), CurrencyCode, VoucherRefundAmount, CurrencyExchangeRate.ExchangeRate(WorkDate(), CurrencyCode)), GLSetup."Amount Rounding Precision"));
     end;
 
     /// <summary>
