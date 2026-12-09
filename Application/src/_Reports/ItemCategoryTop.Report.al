@@ -66,6 +66,8 @@ report 6014420 "NPR Item Category Top"
                 Index: Integer;
                 Ascending: Boolean;
             begin
+                ItemCategoryBuffer.Reset();
+                ItemCategoryBuffer.DeleteAll();
 
                 TotalQuantity := 0;
                 TotalSalesLCY := 0;

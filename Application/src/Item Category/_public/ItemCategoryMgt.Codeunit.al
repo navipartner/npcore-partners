@@ -660,6 +660,9 @@
     internal procedure AddItemCategoryParentsToBuffer(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary)
     var
         TempItemCategoryBuffer: Record "NPR Item Category Buffer" temporary;
+        ExistingKeys: Dictionary of [Text, Boolean];
+        WalkedKeys: Dictionary of [Text, Boolean];
+        RowKey: Text;
     begin
         if ItemCategoryBuffer.IsEmpty() then
             exit;
@@ -671,13 +674,20 @@
                 TempItemCategoryBuffer.Init();
                 TempItemCategoryBuffer := ItemCategoryBuffer;
                 TempItemCategoryBuffer.Insert();
+                RowKey := BuildCategoryBufferKey(
+                    ItemCategoryBuffer.Code,
+                    ItemCategoryBuffer."Salesperson Code",
+                    ItemCategoryBuffer."Global Dimension 1 Code",
+                    ItemCategoryBuffer."Global Dimension 2 Code");
+                if not ExistingKeys.ContainsKey(RowKey) then
+                    ExistingKeys.Add(RowKey, true);
             until ItemCategoryBuffer.Next() = 0;
 
         TempItemCategoryBuffer.SetFilter("Parent Category", '<>%1', '');
 
         if TempItemCategoryBuffer.FindSet() then
             repeat
-                InsertItemCategoryParentsToBuffer(ItemCategoryBuffer, TempItemCategoryBuffer);
+                InsertItemCategoryParentsToBuffer(ItemCategoryBuffer, TempItemCategoryBuffer, ExistingKeys, WalkedKeys);
             until TempItemCategoryBuffer.Next() = 0;
 
         UpdateParentsCalcFieldsValues(ItemCategoryBuffer);
@@ -707,39 +717,44 @@
             until TempItemCategoryBuffer.Next() = 0;
     end;
 
-    local procedure InsertItemCategoryParentsToBuffer(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; CurrItemCategoryBuffer: Record "NPR Item Category Buffer" temporary)
+    local procedure InsertItemCategoryParentsToBuffer(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; CurrItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; var ExistingKeys: Dictionary of [Text, Boolean]; var WalkedKeys: Dictionary of [Text, Boolean])
     var
         ItemCategory: Record "Item Category";
-        TempItemCategoryBuffer: Record "NPR Item Category Buffer" temporary;
         ItemCategoryCode: Code[20];
         CalcFieldsDict: Dictionary of [Integer, Decimal];
         DetailFieldsDict: Dictionary of [Integer, Text[100]];
+        ParentKey: Text;
     begin
         ItemCategoryCode := CurrItemCategoryBuffer."Parent Category";
 
-        ItemCategoryBuffer.Reset();
-        if ItemCategoryBuffer.FindSet() then
-            repeat
-                TempItemCategoryBuffer.Init();
-                TempItemCategoryBuffer := ItemCategoryBuffer;
-                TempItemCategoryBuffer.Insert();
-            until ItemCategoryBuffer.Next() = 0;
+        while ItemCategoryCode <> '' do begin
+            ParentKey := BuildCategoryBufferKey(
+                ItemCategoryCode,
+                CurrItemCategoryBuffer."Salesperson Code",
+                CurrItemCategoryBuffer."Global Dimension 1 Code",
+                CurrItemCategoryBuffer."Global Dimension 2 Code");
+            if WalkedKeys.ContainsKey(ParentKey) then
+                break;
+            WalkedKeys.Add(ParentKey, true);
 
-        repeat
-            if ItemCategory.Get(ItemCategoryCode) then;
+            if not ItemCategory.Get(ItemCategoryCode) then
+                break;
 
-            TempItemCategoryBuffer.SetRange(Code, ItemCategoryCode);
-            TempItemCategoryBuffer.SetRange("Salesperson Code", CurrItemCategoryBuffer."Salesperson Code");
-            TempItemCategoryBuffer.SetRange("Global Dimension 1 Code", CurrItemCategoryBuffer."Global Dimension 1 Code");
-            TempItemCategoryBuffer.SetRange("Global Dimension 2 Code", CurrItemCategoryBuffer."Global Dimension 2 Code");
-
-            if not TempItemCategoryBuffer.FindFirst() then begin
+            if not ExistingKeys.ContainsKey(ParentKey) then begin
                 ItemCategoryBuffer.Reset();
-                InsertItemCategoryToBuffer(ItemCategoryCode, ItemCategoryBuffer, CurrItemCategoryBuffer."Salesperson Code", CurrItemCategoryBuffer."Global Dimension 1 Code", CurrItemCategoryBuffer."Global Dimension 2 Code", CalcFieldsDict, DetailFieldsDict);
+                InsertItemCategoryToBuffer(
+                    ItemCategoryCode,
+                    ItemCategoryBuffer,
+                    CurrItemCategoryBuffer."Salesperson Code",
+                    CurrItemCategoryBuffer."Global Dimension 1 Code",
+                    CurrItemCategoryBuffer."Global Dimension 2 Code",
+                    CalcFieldsDict,
+                    DetailFieldsDict);
+                ExistingKeys.Add(ParentKey, true);
             end;
 
             ItemCategoryCode := ItemCategory."Parent Category";
-        until ItemCategoryCode = '';
+        end;
     end;
 
     local procedure InsertItemCategoryParentsToBuffer(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; CurrItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; DetailFieldKeys: List of [Integer])
@@ -1139,35 +1154,6 @@
         end;
     end;
 
-    local procedure GetCalcFieldValue(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; FieldNo: Integer): Decimal
-    begin
-        if CheckIfCalcFieldExistsInItemCategoryBuffer(FieldNo) = 0 then
-            Error('Codeunit:''NPR Item Category Mgt.''\Procedure:''GetCalcFieldValue''\Field with id %1 does not exists in table Item Category Buffer.', FieldNo);
-
-        case FieldNo of
-            ItemCategoryBuffer.FieldNo("Calc Field 1"):
-                exit(ItemCategoryBuffer."Calc Field 1");
-            ItemCategoryBuffer.FieldNo("Calc Field 2"):
-                exit(ItemCategoryBuffer."Calc Field 2");
-            ItemCategoryBuffer.FieldNo("Calc Field 3"):
-                exit(ItemCategoryBuffer."Calc Field 3");
-            ItemCategoryBuffer.FieldNo("Calc Field 4"):
-                exit(ItemCategoryBuffer."Calc Field 4");
-            ItemCategoryBuffer.FieldNo("Calc Field 5"):
-                exit(ItemCategoryBuffer."Calc Field 5");
-            ItemCategoryBuffer.FieldNo("Calc Field 6"):
-                exit(ItemCategoryBuffer."Calc Field 6");
-            ItemCategoryBuffer.FieldNo("Calc Field 7"):
-                exit(ItemCategoryBuffer."Calc Field 7");
-            ItemCategoryBuffer.FieldNo("Calc Field 8"):
-                exit(ItemCategoryBuffer."Calc Field 8");
-            ItemCategoryBuffer.FieldNo("Calc Field 9"):
-                exit(ItemCategoryBuffer."Calc Field 9");
-            ItemCategoryBuffer.FieldNo("Calc Field 10"):
-                exit(ItemCategoryBuffer."Calc Field 10");
-        end;
-    end;
-
     local procedure InsertCalcFieldsInItemCategoryBuffer(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; CalcFieldsDictionary: Dictionary of [Integer, Decimal])
     var
         DictKey: Integer;
@@ -1234,67 +1220,127 @@
 
     internal procedure UpdateParentsCalcFieldsValues(var ItemCategoryBuffer: Record "NPR Item Category Buffer" temporary)
     var
-        TempItemCategoryBuffer: Record "NPR Item Category Buffer" temporary;
-        CalcFields: Array[10] of Decimal;
+        TempInitialBuffer: Record "NPR Item Category Buffer" temporary;
+        TempTotalsBuffer: Record "NPR Item Category Buffer" temporary;
+        ChildrenByParentKey: Dictionary of [Text, List of [Integer]];
+        ChildEntryNos: List of [Integer];
+        Computed: Dictionary of [Integer, Boolean];
+        Visiting: Dictionary of [Integer, Boolean];
+        ParentKey: Text;
     begin
         ItemCategoryBuffer.Reset();
-        if ItemCategoryBuffer.FindSet() then
-            repeat
-                TempItemCategoryBuffer.Init();
-                TempItemCategoryBuffer := ItemCategoryBuffer;
-                TempItemCategoryBuffer.Insert();
-            until ItemCategoryBuffer.Next() = 0;
+        if not ItemCategoryBuffer.FindSet() then
+            exit;
+
+        repeat
+            TempInitialBuffer.Init();
+            TempInitialBuffer := ItemCategoryBuffer;
+            TempInitialBuffer.Insert();
+
+            if ItemCategoryBuffer."Parent Category" <> '' then begin
+                ParentKey := BuildCategoryBufferKey(
+                    ItemCategoryBuffer."Parent Category",
+                    ItemCategoryBuffer."Salesperson Code",
+                    ItemCategoryBuffer."Global Dimension 1 Code",
+                    ItemCategoryBuffer."Global Dimension 2 Code");
+                if not ChildrenByParentKey.Get(ParentKey, ChildEntryNos) then begin
+                    Clear(ChildEntryNos);
+                    ChildEntryNos.Add(ItemCategoryBuffer."Entry No.");
+                    ChildrenByParentKey.Add(ParentKey, ChildEntryNos);
+                end else begin
+                    ChildEntryNos.Add(ItemCategoryBuffer."Entry No.");
+                    ChildrenByParentKey.Set(ParentKey, ChildEntryNos);
+                end;
+            end;
+        until ItemCategoryBuffer.Next() = 0;
 
         ItemCategoryBuffer.Reset();
-        if ItemCategoryBuffer.FindSet() then
+        if ItemCategoryBuffer.FindSet(true) then
             repeat
-                CalcFields[1] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 1"));
-                CalcFields[2] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 2"));
-                CalcFields[3] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 3"));
-                CalcFields[4] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 4"));
-                CalcFields[5] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 5"));
-                CalcFields[6] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 6"));
-                CalcFields[7] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 7"));
-                CalcFields[8] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 8"));
-                CalcFields[9] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 9"));
-                CalcFields[10] := GetTotalCalcFieldValuesDict(ItemCategoryBuffer, TempItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 10"));
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 1"), CalcFields[1]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 2"), CalcFields[2]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 3"), CalcFields[3]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 4"), CalcFields[4]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 5"), CalcFields[5]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 6"), CalcFields[6]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 7"), CalcFields[7]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 8"), CalcFields[8]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 9"), CalcFields[9]);
-                InsertCalcFieldValue(ItemCategoryBuffer, ItemCategoryBuffer.FieldNo("Calc Field 10"), CalcFields[10]);
+                ComputeRolledUpTotals(
+                    ItemCategoryBuffer."Entry No.",
+                    TempInitialBuffer,
+                    TempTotalsBuffer,
+                    ChildrenByParentKey,
+                    Computed,
+                    Visiting);
+                TempTotalsBuffer.Get(ItemCategoryBuffer."Entry No.");
+                ItemCategoryBuffer."Calc Field 1" := TempTotalsBuffer."Calc Field 1";
+                ItemCategoryBuffer."Calc Field 2" := TempTotalsBuffer."Calc Field 2";
+                ItemCategoryBuffer."Calc Field 3" := TempTotalsBuffer."Calc Field 3";
+                ItemCategoryBuffer."Calc Field 4" := TempTotalsBuffer."Calc Field 4";
+                ItemCategoryBuffer."Calc Field 5" := TempTotalsBuffer."Calc Field 5";
+                ItemCategoryBuffer."Calc Field 6" := TempTotalsBuffer."Calc Field 6";
+                ItemCategoryBuffer."Calc Field 7" := TempTotalsBuffer."Calc Field 7";
+                ItemCategoryBuffer."Calc Field 8" := TempTotalsBuffer."Calc Field 8";
+                ItemCategoryBuffer."Calc Field 9" := TempTotalsBuffer."Calc Field 9";
+                ItemCategoryBuffer."Calc Field 10" := TempTotalsBuffer."Calc Field 10";
+                ItemCategoryBuffer.Modify();
             until ItemCategoryBuffer.Next() = 0;
     end;
 
-    local procedure GetTotalCalcFieldValuesDict(var CurrItemCategoryBuffer: Record "NPR Item Category Buffer" temporary; var ItemCategoryBufferFull: Record "NPR Item Category Buffer" temporary; FieldNo: Integer) Amount: Decimal
+    local procedure ComputeRolledUpTotals(
+        EntryNo: Integer;
+        var TempInitialBuffer: Record "NPR Item Category Buffer" temporary;
+        var TempTotalsBuffer: Record "NPR Item Category Buffer" temporary;
+        var ChildrenByParentKey: Dictionary of [Text, List of [Integer]];
+        var Computed: Dictionary of [Integer, Boolean];
+        var Visiting: Dictionary of [Integer, Boolean])
     var
-        TempItemCategoryBuffer: Record "NPR Item Category Buffer" temporary;
+        TempCurrRow: Record "NPR Item Category Buffer" temporary;
+        TempChildTotals: Record "NPR Item Category Buffer" temporary;
+        ChildEntryNos: List of [Integer];
+        ChildEntryNo: Integer;
+        NodeKey: Text;
     begin
+        if Computed.ContainsKey(EntryNo) then
+            exit;
 
-        if ItemCategoryBufferFull.FindSet() then
-            repeat
-                TempItemCategoryBuffer.Init();
-                TempItemCategoryBuffer := ItemCategoryBufferFull;
-                TempItemCategoryBuffer.Insert();
-            until ItemCategoryBufferFull.Next() = 0;
+        Visiting.Add(EntryNo, true);
+        TempInitialBuffer.Get(EntryNo);
+        TempCurrRow := TempInitialBuffer;
 
-        TempItemCategoryBuffer.SetRange("Parent Category", CurrItemCategoryBuffer.Code);
-        TempItemCategoryBuffer.SetRange("Salesperson Code", CurrItemCategoryBuffer."Salesperson Code");
-        TempItemCategoryBuffer.SetRange("Global Dimension 1 Code", CurrItemCategoryBuffer."Global Dimension 1 Code");
-        TempItemCategoryBuffer.SetRange("Global Dimension 2 Code", CurrItemCategoryBuffer."Global Dimension 2 Code");
+        if TempCurrRow.Code <> '' then begin
+            NodeKey := BuildCategoryBufferKey(
+                TempCurrRow.Code,
+                TempCurrRow."Salesperson Code",
+                TempCurrRow."Global Dimension 1 Code",
+                TempCurrRow."Global Dimension 2 Code");
+            if ChildrenByParentKey.Get(NodeKey, ChildEntryNos) then
+                foreach ChildEntryNo in ChildEntryNos do
+                    if not Visiting.ContainsKey(ChildEntryNo) then begin
+                        ComputeRolledUpTotals(
+                            ChildEntryNo,
+                            TempInitialBuffer,
+                            TempTotalsBuffer,
+                            ChildrenByParentKey,
+                            Computed,
+                            Visiting);
+                        TempTotalsBuffer.Get(ChildEntryNo);
+                        TempChildTotals := TempTotalsBuffer;
+                        TempCurrRow."Calc Field 1" += TempChildTotals."Calc Field 1";
+                        TempCurrRow."Calc Field 2" += TempChildTotals."Calc Field 2";
+                        TempCurrRow."Calc Field 3" += TempChildTotals."Calc Field 3";
+                        TempCurrRow."Calc Field 4" += TempChildTotals."Calc Field 4";
+                        TempCurrRow."Calc Field 5" += TempChildTotals."Calc Field 5";
+                        TempCurrRow."Calc Field 6" += TempChildTotals."Calc Field 6";
+                        TempCurrRow."Calc Field 7" += TempChildTotals."Calc Field 7";
+                        TempCurrRow."Calc Field 8" += TempChildTotals."Calc Field 8";
+                        TempCurrRow."Calc Field 9" += TempChildTotals."Calc Field 9";
+                        TempCurrRow."Calc Field 10" += TempChildTotals."Calc Field 10";
+                    end;
+        end;
 
-        Amount := GetCalcFieldValue(CurrItemCategoryBuffer, FieldNo);
+        TempTotalsBuffer.Init();
+        TempTotalsBuffer := TempCurrRow;
+        TempTotalsBuffer.Insert();
+        Visiting.Remove(EntryNo);
+        Computed.Add(EntryNo, true);
+    end;
 
-        if TempItemCategoryBuffer.FindSet() then
-            repeat
-                Amount += GetTotalCalcFieldValuesDict(TempItemCategoryBuffer, ItemCategoryBufferFull, FieldNo);
-            until TempItemCategoryBuffer.Next() = 0;
-        exit(Amount);
+    local procedure BuildCategoryBufferKey(CategoryCode: Code[20]; SalespersonCode: Code[20]; GlobalDim1Code: Code[20]; GlobalDim2Code: Code[20]): Text
+    begin
+        exit(PadStr(CategoryCode, 20) + PadStr(SalespersonCode, 20) + PadStr(GlobalDim1Code, 20) + PadStr(GlobalDim2Code, 20));
     end;
 
 

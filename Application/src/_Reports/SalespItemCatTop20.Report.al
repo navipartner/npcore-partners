@@ -61,6 +61,9 @@
                 ProfitPercentage: Decimal;
                 Index: Integer;
             begin
+                ItemCategoryBuffer.Reset();
+                ItemCategoryBuffer.DeleteAll();
+
                 Turnover := 0;
                 ProfitTotal := 0;
                 ProfitPercentageTotal := 0;
