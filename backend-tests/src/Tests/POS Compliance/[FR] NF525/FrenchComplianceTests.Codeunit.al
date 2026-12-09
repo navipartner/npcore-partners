@@ -114,6 +114,43 @@ codeunit 85039 "NPR French Compliance Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure RunningSetupCheckCodeunitKeepsFiscalData()
+    var
+        Assert: Codeunit "Assert";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        NoSeriesLine: Record "No. Series Line";
+        AuditLogCount: Integer;
+        EntryNo: Integer;
+        LastNoUsed: Code[20];
+    begin
+        // [Scenario] Running the FR setup check codeunit directly must not delete or reset any fiscal data
+
+        // [Given] POS and FR audit setup, initialized JET and two signed sales
+        InitializeData();
+        DoItemSale();
+        EntryNo := DoItemSale();
+        AuditLogCount := POSAuditLog.Count();
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        NoSeriesLine.SetRange("Series Code", POSAuditProfile."Sale Fiscal No. Series");
+        NoSeriesLine.FindFirst();
+        LastNoUsed := NoSeriesLine."Last No. Used";
+        Assert.AreNotEqual(NoSeriesLine."Starting No.", LastNoUsed, 'Fiscal no. series must have moved past its starting number');
+
+        // [When] The codeunit is run by its ID
+        Codeunit.Run(Codeunit::"NPR FR Setup Check");
+
+        // [Then] POS entries, the audit log and the fiscal no. series are unchanged
+        Assert.IsTrue(POSEntry.Get(EntryNo), 'POS entry must not be deleted');
+        Assert.AreEqual(AuditLogCount, POSAuditLog.Count(), 'POS audit log must not be deleted');
+        NoSeriesLine.Find();
+        Assert.AreEqual(LastNoUsed, NoSeriesLine."Last No. Used", 'Fiscal no. series must not be reset');
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure ReprintSignature()
     var
         NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";

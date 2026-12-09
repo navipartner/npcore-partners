@@ -2,32 +2,6 @@ codeunit 6184889 "NPR FR Setup Check"
 {
     Access = Internal;
 
-    trigger OnRun()
-    var
-        POSEntry: Record "NPR POS Entry";
-        POSAuditLog: Record "NPR POS Audit Log";
-        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
-        POSEntryPaymentLine: Record "NPR POS Entry Payment Line";
-        POSWorkshiftCheckpoint: Record "NPR POS Workshift Checkpoint";
-        NoSeriesLine: Record "No. Series Line";
-    begin
-        //Cleanup
-        POSEntry.DeleteAll();
-        POSAuditLog.DeleteAll();
-        POSEntrySalesLine.DeleteAll();
-        POSEntryPaymentLine.DeleteAll();
-        POSWorkshiftCheckpoint.DeleteAll();
-
-        //No. Series initial value
-        NoSeriesLine.SetFilter("Starting No.", '<>%1', '');
-        if not NoSeriesLine.FindSet() then
-            exit;
-        repeat
-            NoSeriesLine."Last No. Used" := NoSeriesLine."Starting No.";
-            NoSeriesLine.Modify();
-        until NoSeriesLine.Next() = 0;
-    end;
-
     procedure RunCheck()
     var
         POSUnit: Record "NPR POS Unit";
