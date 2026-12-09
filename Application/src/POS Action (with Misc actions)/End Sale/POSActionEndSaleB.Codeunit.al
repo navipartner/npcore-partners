@@ -15,7 +15,7 @@ codeunit 6184625 "NPR POS Action End Sale B"
         end else begin
             Success := POSSale.TryEndSale(POSSession, StartNewSale);
 
-            if not StartNewSale and SelectViewForEndOfSale then
+            if Success and (not StartNewSale) and SelectViewForEndOfSale then
                 POSSale.SelectViewForEndOfSale();
         end;
     end;
