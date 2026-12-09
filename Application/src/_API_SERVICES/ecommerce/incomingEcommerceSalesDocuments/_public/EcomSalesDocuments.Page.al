@@ -159,6 +159,16 @@ page 6248189 "NPR Ecom Sales Documents"
                         EcomPostingResult.ShowPostingError(Rec);
                     end;
                 }
+                field("Posting Retry Count"; Rec."Posting Retry Count")
+                {
+                    ApplicationArea = NPRRetail;
+                    ToolTip = 'Specifies how many times the retry job has tried to post the sales order of this ecommerce document after its automatic posting failed.';
+                }
+                field("Last Posting Retry At"; Rec."Last Posting Retry At")
+                {
+                    ApplicationArea = NPRRetail;
+                    ToolTip = 'Specifies when the retry job last tried to post the sales order of this ecommerce document.';
+                }
                 field(Amount; Rec.Amount)
                 {
                     ApplicationArea = NPRRetail;

@@ -429,6 +429,17 @@ table 6151258 "NPR Ecom Sales Header"
             DataClassification = CustomerContent;
             Caption = 'Last Posting Error Message';
         }
+        field(4; "Posting Retry Count"; Integer)
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Posting Retry Count';
+            BlankZero = true;
+        }
+        field(5; "Last Posting Retry At"; DateTime)
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Last Posting Retry At';
+        }
         field(5160; "Virtual Items Process Status"; Enum "NPR EcomVirtualItemDocStatus")
         {
             DataClassification = CustomerContent;

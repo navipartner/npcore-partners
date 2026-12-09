@@ -71,15 +71,19 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
     local procedure PostSalesOrder(var SalesHeader: Record "Sales Header") Success: Boolean
     var
         SalesPost: Codeunit "Sales-Post";
+        SalesPostLineGuard: Codeunit "NPR Sales Post Line Guard";
     begin
         if SalesHeader."Document Type" <> SalesHeader."Document Type"::Order then
             exit;
 
         SalesHeader.Ship := true;
         SalesHeader.Invoice := true;
+        SalesPostLineGuard.RememberPreparedLines(SalesHeader);
+        BindSubscription(SalesPostLineGuard);
         Commit();
         Clear(SalesPost);
         Success := SalesPost.Run(SalesHeader);
+        UnbindSubscription(SalesPostLineGuard);
         // Read the last error only after a failed run: a successful post can leave a stale last error behind.
         if not Success then begin
             _SalesPostFailed := true;
@@ -93,6 +97,7 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
     var
         SalesHeader: Record "Sales Header";
         EcomSalesDocImplEvents: Codeunit "NPR EcomSalesDocImplEvents";
+        EcomPostingResult: Codeunit "NPR Ecom Posting Result";
     begin
         EcomSalesHeader.ReadIsolation := EcomSalesHeader.ReadIsolation::UpdLock;
         EcomSalesHeader.Get(EcomSalesHeader.RecordId);
@@ -110,6 +115,9 @@ codeunit 6248657 "NPR Ecom Sales Doc Post"
             _SalesOrderNotFound := true;
             exit;
         end;
+
+        if EcomPostingResult.CountPostedDocuments(SalesHeader) <> 0 then
+            exit;
 
         ResetPostingQuantityOnSalesOrders(SalesHeader);
         SalesOrderPrepareVirtualItemsForPosting(EcomSalesHeader, SalesHeader);

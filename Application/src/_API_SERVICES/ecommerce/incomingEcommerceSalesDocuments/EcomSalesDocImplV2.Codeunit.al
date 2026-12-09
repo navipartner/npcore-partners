@@ -23,6 +23,10 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
 
         CheckIfDocumentCanBeProcessed(EcomSalesHeader);
         EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Created;
+        EcomSalesHeader."Created Date" := 0D;
+        EcomSalesHeader."Created Time" := 0T;
+        EcomSalesHeader."Posting Retry Count" := 0;
+        EcomSalesHeader."Last Posting Retry At" := 0DT;
         EcomSalesHeader.Modify();
 
         InsertSalesDocument(EcomSalesHeader, SalesHeader);

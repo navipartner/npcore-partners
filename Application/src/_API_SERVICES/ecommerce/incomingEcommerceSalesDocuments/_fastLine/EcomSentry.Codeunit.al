@@ -73,6 +73,7 @@ codeunit 6184688 "NPR Ecom Sentry"
         CouponTitleTok: Label 'E-com coupon run failed', Locked = true;
         TicketTitleTok: Label 'E-com ticket run failed', Locked = true;
         CaptureTitleTok: Label 'E-com payment capture run failed', Locked = true;
+        PostRetryTitleTok: Label 'E-com posting retry run failed', Locked = true;
         OtherTitleTok: Label 'E-com run failed', Locked = true;
     begin
         case Stage of
@@ -88,6 +89,8 @@ codeunit 6184688 "NPR Ecom Sentry"
                 exit(TicketTitleTok);
             CaptureProcessStage():
                 exit(CaptureTitleTok);
+            PostRetryStage():
+                exit(PostRetryTitleTok);
         end;
         exit(OtherTitleTok);
     end;
@@ -155,6 +158,7 @@ codeunit 6184688 "NPR Ecom Sentry"
         TicketTitleTok: Label 'E-com ticket creation gave up after retries', Locked = true;
         CaptureTitleTok: Label 'E-com payment capture gave up after retries', Locked = true;
         WalletTitleTok: Label 'E-com wallet creation gave up after retries', Locked = true;
+        PostRetryTitleTok: Label 'E-com posting retry gave up after retries', Locked = true;
         OtherTitleTok: Label 'E-com processing gave up after retries', Locked = true;
     begin
         case Stage of
@@ -172,6 +176,8 @@ codeunit 6184688 "NPR Ecom Sentry"
                 exit(CaptureTitleTok);
             WalletProcessStage():
                 exit(WalletTitleTok);
+            PostRetryStage():
+                exit(PostRetryTitleTok);
         end;
         exit(OtherTitleTok);
     end;
@@ -970,6 +976,11 @@ codeunit 6184688 "NPR Ecom Sentry"
     internal procedure WalletProcessStage(): Text
     begin
         exit('wallet.process');
+    end;
+
+    internal procedure PostRetryStage(): Text
+    begin
+        exit('salesdoc.postretry');
     end;
 
     local procedure PostingStage(): Text

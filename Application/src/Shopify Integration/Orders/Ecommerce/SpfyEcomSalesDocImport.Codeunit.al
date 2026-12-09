@@ -2109,6 +2109,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
     local procedure PostAndDeleteDocument(var LogEntry: Record "NPR Spfy Event Log Entry"; var SalesHeader: Record "Sales Header")
     var
+        SalesPostLineGuard: Codeunit "NPR Sales Post Line Guard";
         PostErrorText: Text;
         Posted: Boolean;
     begin
@@ -2117,9 +2118,12 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
         if LogEntry."Posting Status" <> LogEntry."Posting Status"::Invoiced then
             if OrderMgt.CheckThereAreLinesToPost(SalesHeader) then begin
+                SalesPostLineGuard.RememberPreparedLines(SalesHeader);
+                BindSubscription(SalesPostLineGuard);
                 Commit();
                 if not PostSalesDocument(SalesHeader, PostErrorText) then
                     Error(PostErrorText);
+                UnbindSubscription(SalesPostLineGuard);
                 Posted := true;
             end;
 
