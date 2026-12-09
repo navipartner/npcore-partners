@@ -2123,9 +2123,10 @@
         JWTResponseJson: JsonToken;
         AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
+        ConnectionFingerprint: Text;
         RefreshToken: Text;
     begin
-        if FiskalyJWT.GetToken(ConnectionParameters.SystemId, AccessToken, RefreshToken) then
+        if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
         if RefreshToken <> '' then
@@ -2136,7 +2137,7 @@
         end;
         ClearLastError();
         if Refresh_signDE_V2_JwtToken(RefreshTokenJson, JWTResponseJson, ConnectionParameters) then begin
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, JWTResponseJson, AccessToken);
+            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
             exit(AccessToken);
         end else
             Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
@@ -2193,9 +2194,10 @@
         JWTResponseJson: JsonToken;
         AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
+        ConnectionFingerprint: Text;
         RefreshToken: Text;
     begin
-        if FiskalyJWT.GetToken(ConnectionParameters.SystemId, AccessToken, RefreshToken) then
+        if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
         if RefreshToken <> '' then
@@ -2206,7 +2208,7 @@
         end;
         ClearLastError();
         if Refresh_DSFinV_K_JwtToken(RefreshTokenJson, JWTResponseJson, ConnectionParameters) then begin
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, JWTResponseJson, AccessToken);
+            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
             exit(AccessToken);
         end else
             Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
@@ -2297,10 +2299,11 @@
         JWTResponseJson: JsonToken;
         AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
+        ConnectionFingerprint: Text;
         JWTResponseText: Text;
         RefreshToken: Text;
     begin
-        if FiskalyJWT.GetToken(ConnectionParameters.SystemId, AccessToken, RefreshToken) then
+        if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
         if RefreshToken <> '' then
@@ -2312,7 +2315,7 @@
         ClearLastError();
         if Refresh_SIGNDE_Submission_JwtToken(RefreshTokenJson, JWTResponseText, ConnectionParameters) then begin
             JWTResponseJson.ReadFrom(JWTResponseText);
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, JWTResponseJson, AccessToken);
+            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
             exit(AccessToken);
         end else
             Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
