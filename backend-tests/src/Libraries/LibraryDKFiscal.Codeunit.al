@@ -27,12 +27,9 @@ codeunit 85489 "NPR Library DK Fiscal"
 
     procedure CreateDKAuditSetupWithoutCertificate(var POSUnit: Record "NPR POS Unit")
     var
-        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
-        POSAuditProfile: Record "NPR POS Audit Profile";
         POSPostingProfile: Record "NPR POS Posting Profile";
         POSSetup: Record "NPR POS Setup";
         POSStore: Record "NPR POS Store";
-        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
         LibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
     begin
         LibraryPOSMasterData.CreatePOSSetup(POSSetup);
@@ -40,6 +37,24 @@ codeunit 85489 "NPR Library DK Fiscal"
         LibraryPOSMasterData.CreatePOSStore(POSStore, POSPostingProfile.Code);
         LibraryPOSMasterData.CreatePOSUnit(POSUnit, POSStore.Code, POSPostingProfile.Code);
 
+        EnableDKAuditWithoutCertificate(POSUnit);
+    end;
+
+    procedure EnableDKAudit(var POSUnit: Record "NPR POS Unit")
+    var
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+    begin
+        EnableDKAuditWithoutCertificate(POSUnit);
+        DKAuditMgt.SetSigningCertificate(GetRSA3072TestCert());
+    end;
+
+    procedure EnableDKAuditWithoutCertificate(var POSUnit: Record "NPR POS Unit")
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+    begin
+        POSUnit.Get(POSUnit."No.");
         POSAuditProfile.Get(POSUnit."POS Audit Profile");
         POSAuditProfile."Audit Handler" := DKAuditMgt.HandlerCode();
         POSAuditProfile."Audit Log Enabled" := true;

@@ -682,7 +682,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] A sale dated on an earlier day whose audit log entry was signed now
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-SIGNDAY');
 
         // [WHEN] The SAF-T file is exported for the sale's date
@@ -882,7 +882,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] DK fiscalization with a signing certificate and a signed sale
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-SIGN');
 
         // [WHEN] The SAF-T file is exported
@@ -918,7 +918,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] DK fiscalization with a signing certificate and a credit sale whose end was logged on the DK POS unit
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-CREDSIGN', POSAuditLog."Action Type"::CREDIT_SALE_END);
 
         // [WHEN] The SAF-T file is exported, and no unsigned-transaction warning is expected before it
@@ -957,7 +957,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Initialize();
 
         // [GIVEN] A signed cash sale with an item line and a cash payment
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         _LibraryPOSMasterData.CreateSalespersonForPOSUsage(Salesperson);
         CreatePaymentMethod(CashPaymentMethod, Enum::"NPR Payment Processing Type"::CASH);
         CreateVATPostingSetup(VATPostingSetup, 25);
@@ -1371,7 +1371,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [GIVEN] A fiscal sale on a DK fiscal POS unit that was never signed, on a day no other test uses
         ExportDate := CalcDate('<-40D>', WorkDate());
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateFiscalPOSEntry(POSUnit."POS Store Code", POSUnit."No.", ExportDate, 'DKCT-NOSIGN', 125);
 
         // [WHEN] The export is started for that day and the user declines to export a file that will not pass SKAT's validation
@@ -1409,7 +1409,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         DKPOSPaymMethMapping."POS Payment Method Code" := DankortPaymentMethod.Code;
         DKPOSPaymMethMapping."SAF-T Payment Type" := DKPOSPaymMethMapping."SAF-T Payment Type"::"Debit Card";
         DKPOSPaymMethMapping.Insert();
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-NOREF');
         AddPaymentLine(POSEntry, 10000, DankortPaymentMethod.Code, 125);
 
@@ -1441,7 +1441,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         // [GIVEN] A sale signed on a DK fiscal POS unit, after which the signing certificate is replaced, on a day no other test uses
         ExportDate := CalcDate('<-60D>', WorkDate());
         _TestDate := ExportDate;
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-OLDCERT');
         _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
 
@@ -1482,7 +1482,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under each setup, on a day no other test uses
         ExportDate := CalcDate('<-70D>', WorkDate());
         _TestDate := ExportDate;
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-MIXEDVAT');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, StandardVATPostingSetup);
@@ -1560,7 +1560,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under that setup, on a day no other test uses
         ExportDate := CalcDate('<-90D>', WorkDate());
         _TestDate := ExportDate;
-        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-NOVATID');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, VATPostingSetup);
@@ -2298,7 +2298,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     [TestPermissions(TestPermissions::Disabled)]
     procedure DeletedSaleLineIsLoggedWithItsAmount()
     var
-        DKPOSUnit: Record "NPR POS Unit";
         Item: Record Item;
         POSAuditLog: Record "NPR POS Audit Log";
         POSStore: Record "NPR POS Store";
@@ -2331,10 +2330,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSSession.GetSaleLine(POSSaleLine);
         POSSaleLine.GetCurrentSaleLine(SaleLinePOS);
         LineAmount := SaleLinePOS."Amount Including VAT";
-        _LibraryDKFiscal.CreateDKAuditSetup(DKPOSUnit);
-        POSUnit.Get(POSUnit."No.");
-        POSUnit."POS Audit Profile" := DKPOSUnit."POS Audit Profile";
-        POSUnit.Modify();
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
         POSSession.ChangeViewSale();
 
         // [WHEN] The Delete POS Line workflow deletes the line
@@ -2381,9 +2377,9 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [GIVEN] A DK POS unit balanced by a master POS unit, with a sale on a day no other test uses
         ExportDate := CalcDate('<-100D>', WorkDate());
-        _LibraryDKFiscal.CreateDKAuditSetup(SlavePOSUnit);
+        CreateDKAuditSetup(SlavePOSUnit);
         POSStore.Get(SlavePOSUnit."POS Store Code");
-        _LibraryPOSMasterData.CreatePOSUnit(MasterPOSUnit, POSStore.Code, POSStore."POS Posting Profile");
+        CreatePOSUnitInStore(POSStore, MasterPOSUnit);
         POSEndOfDayProfile.Init();
         POSEndOfDayProfile.Code := _LibraryUtility.GenerateRandomCode20(POSEndOfDayProfile.FieldNo(Code), Database::"NPR POS End of Day Profile");
         POSEndOfDayProfile."End of Day Type" := POSEndOfDayProfile."End of Day Type"::MASTER_SLAVE;
@@ -3384,13 +3380,47 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
     local procedure CreatePOSStoreAndUnit(var POSStore: Record "NPR POS Store"; var POSUnit: Record "NPR POS Unit")
     var
-        POSPostingProfile: Record "NPR POS Posting Profile";
         POSSetup: Record "NPR POS Setup";
     begin
+        // Insert minimal store/unit records directly to avoid LibraryPOSMasterData's Cartesian
+        // store x payment-method posting setup (bank accounts, customers, G/L accounts, and
+        // contacts that accumulate across tests under codeunit test isolation).
         _LibraryPOSMasterData.CreatePOSSetup(POSSetup);
-        _LibraryPOSMasterData.CreateDefaultPostingSetup(POSPostingProfile);
-        _LibraryPOSMasterData.CreatePOSStore(POSStore, POSPostingProfile.Code);
-        _LibraryPOSMasterData.CreatePOSUnit(POSUnit, POSStore.Code, POSPostingProfile.Code);
+        POSStore.Init();
+        POSStore.Code := CopyStr(
+            _LibraryUtility.GenerateRandomCode(POSStore.FieldNo(Code), Database::"NPR POS Store"),
+            1, MaxStrLen(POSStore.Code));
+        POSStore.Insert(true);
+        CreatePOSUnitInStore(POSStore, POSUnit);
+    end;
+
+    local procedure CreatePOSUnitInStore(POSStore: Record "NPR POS Store"; var POSUnit: Record "NPR POS Unit")
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+    begin
+        // Give every unit its own bare audit profile (blank handler) so non-DK tests still
+        // exercise the handler check in DKAuditMgt.IsDKAuditEnabled, matching production units.
+        POSAuditProfile.Init();
+        POSAuditProfile.Code := CopyStr(
+            _LibraryUtility.GenerateRandomCode(POSAuditProfile.FieldNo(Code), Database::"NPR POS Audit Profile"),
+            1, MaxStrLen(POSAuditProfile.Code));
+        POSAuditProfile.Insert(true);
+
+        POSUnit.Init();
+        POSUnit."No." := CopyStr(
+            _LibraryUtility.GenerateRandomCode(POSUnit.FieldNo("No."), Database::"NPR POS Unit"),
+            1, MaxStrLen(POSUnit."No."));
+        POSUnit."POS Store Code" := POSStore.Code;
+        POSUnit."POS Audit Profile" := POSAuditProfile.Code;
+        POSUnit.Insert(true);
+    end;
+
+    local procedure CreateDKAuditSetup(var POSUnit: Record "NPR POS Unit")
+    var
+        POSStore: Record "NPR POS Store";
+    begin
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
     end;
 
     local procedure CreateFiscalPOSEntry(POSStoreCode: Code[10]; POSUnitNo: Code[10]; EntryDate: Date; FiscalNo: Code[20]; AmountInclTax: Decimal)
