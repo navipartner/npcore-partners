@@ -132,6 +132,50 @@ describe(`POS Action: ITEM (POSActionInsertItem.js) [features=${getFeatureMode()
     });
   });
 
+  it('runs schedule selection for tickets inserted by the second addSalesLine round-trip and deletes that line on cancel', async () => {
+    let callCount = 0;
+
+    const result = await executePosAction({
+      actionName: 'ITEM',
+      parameters: { itemNo: 'GROUP-TICKET' },
+      popup: createPopupMock({ numpad: [150] }),
+      respondHandler: async (step) => {
+        if (step === 'addSalesLine') {
+          callCount += 1;
+          if (callCount === 1) {
+            return {
+              requiresAdditionalInformationCollection: true,
+              requiresUnitPriceInputPrompt: true,
+              itemNoId: 'GROUP-TICKET',
+              itemReferenceId: 'REF-1',
+            };
+          }
+          return {
+            addItemAddOn: true,
+            baseLineNo: 10000,
+            postAddWorkflows: { POST_CUSTOM: {} },
+            tokensRequiringScheduleSelection: ['TOKEN-1'],
+            tokensRequiringTicketHolder: ['TOKEN-2'],
+          };
+        }
+        return {};
+      },
+      nestedWorkflows: {
+        TM_SCHEDULE_SELECT: () => ({ cancel: true }),
+        RUN_ITEM_ADDONS: () => ({}),
+        POST_CUSTOM: () => ({}),
+      },
+    });
+
+    expect(result.runCalls.map((c) => c.name)).toEqual(['TM_SCHEDULE_SELECT']);
+    expect(result.runCalls[0].options.context).toEqual({
+      tokensRequiringScheduleSelection: ['TOKEN-1'],
+      tokensRequiringTicketHolder: ['TOKEN-2'],
+    });
+    expect(result.respondCalls.map((c) => c.step)).toEqual(['addSalesLine', 'addSalesLine', 'cancelTicketItemLine']);
+    expect(result.respondCalls[2].payload).toEqual({ baseLineNo: 10000 });
+  });
+
   it('runs checkAvailability after RUN_ITEM_ADDONS unless SkipItemAvailabilityCheck is enabled', async () => {
     const steps = [];
     await executePosAction({

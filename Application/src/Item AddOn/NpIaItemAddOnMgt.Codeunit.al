@@ -36,11 +36,14 @@
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POSAction: Delete POS Line", 'OnBeforeDeleteSaleLinePOS', '', true, false)]
-    local procedure OnBeforeManualDeletePOSSaleLine(POSSaleLine: Codeunit "NPR POS Sale Line")
+    local procedure OnBeforeManualDeletePOSSaleLine(POSSaleLine: Codeunit "NPR POS Sale Line"; SuppressConfirmation: Boolean)
     var
         SaleLinePOS: Record "NPR POS Sale Line";
         ConfirmDeleteAllDependentLinesQst: Label 'There are one or more Item AddOn dependent lines, linked with the current line. Those will be deleted as well. Are you sure you want to continue?';
     begin
+        if (SuppressConfirmation) then
+            exit;
+
         POSSaleLine.GetCurrentSaleLine(SaleLinePOS);
         if AttachedIteamAddonLinesExist(SaleLinePOS) then
             if not Confirm(ConfirmDeleteAllDependentLinesQst, true) then

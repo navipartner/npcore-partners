@@ -140,6 +140,8 @@
     // Guards the sale's ticket lines before any tender is captured, so reservation problems surface while
     // the cashier can still fix them (delete line and register again) instead of after payment.
     // - Sale lines must have a reservation, and it must not be expired.
+    // - The tickets of a sale line must have been created. End of sale confirms only REGISTERED or RESERVED
+    //   rows, so a line whose rows are still WIP fails there (-1203) after the payment is taken.
     // - A live reservation whose binding time slot has passed is refused as well, even before the expiry
     //   sweep has caught up with it (the cashier would otherwise pay for a ride that has departed).
     // - Refund lines must not have an expired revoke request. A missing request is only an error when the
@@ -152,10 +154,14 @@
     // Two modes, per tenant via feature flag 'enforceTicketPrePaymentReservationCheck': ENFORCE raises the
     // errors; OBSERVE (flag off or missing - the safe default) only logs what would have been refused and lets
     // the payment through exactly as before this check existed. The expiry floor applies in both modes.
+    // A line whose tickets were never created is refused in both modes, also after a tender is captured: letting it
+    // through cannot complete the sale, it only moves the error to the end of the sale.
     internal procedure CheckAndExtendTicketReservationsBeforePayment(SalePOS: Record "NPR POS Sale")
     var
         TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
         ExpiredReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        WipReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        ReservedReservationRequest: Record "NPR TM Ticket Reservation Req.";
         TicketType: Record "NPR TM Ticket Type";
         SaleLinePOS: Record "NPR POS Sale Line";
         TicketRetailManager: Codeunit "NPR TM Ticket Retail Mgt.";
@@ -183,6 +189,7 @@
         SlotGone: Label '%1 is no longer available, so %2 (line %3) cannot be sold for it. Delete the line and add the ticket again to get the next available time.', Comment = '%1 = admission description (and slot start when known), %2 = sale line description, %3 = sale line number';
         ReservationExpired: Label 'The reservation for %1 (line %2) has expired and its tickets were released. Delete the line and add the ticket again.', Comment = '%1 = sale line description followed by its time slot text, %2 = sale line number';
         ReservationGone: Label 'No tickets are linked to %1 (line %2) - the reservation was removed before payment. Delete the line and add the ticket again.', Comment = '%1 = sale line description followed by its time slot text, %2 = sale line number';
+        ReservationIncomplete: Label 'The tickets for %1 (line %2) were never created. Delete the line and add the ticket again.', Comment = '%1 = sale line description followed by its time slot text, %2 = sale line number';
         RefundExpired: Label 'The return for %1 (line %2) has timed out. Delete the line and scan the ticket again to return it.', Comment = '%1 = sale line description, %2 = sale line number';
         RefundGone: Label 'The return for %1 (line %2) is no longer registered. Delete the line and scan the ticket again to return it.', Comment = '%1 = sale line description, %2 = sale line number';
     begin
@@ -259,9 +266,15 @@
         ExpiredReservationRequest.SetCurrentKey("Receipt No.", "Line No.");
         ExpiredReservationRequest.SetFilter("Receipt No.", '=%1', SalePOS."Sales Ticket No.");
         ExpiredReservationRequest.SetFilter("Request Status", '=%1', ExpiredReservationRequest."Request Status"::EXPIRED);
+        WipReservationRequest.SetCurrentKey("Receipt No.", "Line No.");
+        WipReservationRequest.SetFilter("Receipt No.", '=%1', SalePOS."Sales Ticket No.");
+        WipReservationRequest.SetFilter("Request Status", '=%1', WipReservationRequest."Request Status"::WIP);
+        ReservedReservationRequest.SetCurrentKey("Receipt No.", "Line No.");
+        ReservedReservationRequest.SetFilter("Receipt No.", '=%1', SalePOS."Sales Ticket No.");
+        ReservedReservationRequest.SetFilter("Request Status", '=%1', ReservedReservationRequest."Request Status"::RESERVED);
 
-        // Only the lines that had no live reservation above: each must be either gone (no rows) or already
-        // swept (EXPIRED rows) - refuse so nothing is paid for a reservation that is no longer valid.
+        // Only the lines that had no live reservation above: each must be either gone (no rows), already
+        // swept (EXPIRED rows) or never issued (WIP rows) - refuse so nothing is paid for tickets that do not exist.
         foreach TicketLineNo in NonLiveTicketLineNos do begin
             TicketReservationRequest.SetFilter("Line No.", '=%1', TicketLineNo);
             if (TicketReservationRequest.IsEmpty()) then
@@ -270,7 +283,15 @@
             ExpiredReservationRequest.SetFilter("Line No.", '=%1', TicketLineNo);
             if (ExpiredReservationRequest.FindFirst()) then
                 Refuse('RESERVATION_EXPIRED', StrSubstNo(ReservationExpired, LineDisplayTexts.Get(TicketLineNo), TicketLineNo), EnforceRefusals, HasPayment, SalePOS, TicketLineNo,
-                    ExpiredReservationRequest."Session Token ID", ExpiredReservationRequest."Admission Code", ExpiredReservationRequest."External Adm. Sch. Entry No.");
+                    ExpiredReservationRequest."Session Token ID", ExpiredReservationRequest."Admission Code", ExpiredReservationRequest."External Adm. Sch. Entry No.")
+            else begin
+                WipReservationRequest.SetFilter("Line No.", '=%1', TicketLineNo);
+                ReservedReservationRequest.SetFilter("Line No.", '=%1', TicketLineNo);
+                if (ReservedReservationRequest.IsEmpty()) then
+                    if (WipReservationRequest.FindFirst()) then
+                        Refuse('RESERVATION_INCOMPLETE', StrSubstNo(ReservationIncomplete, LineDisplayTexts.Get(TicketLineNo), TicketLineNo), true, HasPayment, SalePOS, TicketLineNo,
+                            WipReservationRequest."Session Token ID", WipReservationRequest."Admission Code", WipReservationRequest."External Adm. Sch. Entry No.");
+            end;
         end;
 
         // Refund lines must not have expired revoke requests when created by RevokeTicketSales. Their remedy is to

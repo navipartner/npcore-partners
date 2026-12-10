@@ -44,21 +44,6 @@ let main = async ({
     itemReferenceId,
   } = await workflow.respond("addSalesLine");
 
-  if (!tokensRequiringScheduleSelection) tokensRequiringScheduleSelection = [];
-  if (!tokensRequiringTicketHolder) tokensRequiringTicketHolder = [];
-  if (tokensRequiringScheduleSelection.length > 0 || tokensRequiringTicketHolder.length > 0) {
-    const scheduleSelection = await workflow.run("TM_SCHEDULE_SELECT", {
-      context: {
-        tokensRequiringScheduleSelection: tokensRequiringScheduleSelection,
-        tokensRequiringTicketHolder: tokensRequiringTicketHolder,
-      },
-    });
-    if (scheduleSelection.cancel) {
-      await workflow.respond("cancelTicketItemLine");
-      return;
-    }
-  }
-
   if (requiresAdditionalInformationCollection) {
     if (requiresUnitPriceInputPrompt) {
       context.unitPriceInput = await popup.numpad({
@@ -91,7 +76,24 @@ let main = async ({
       addItemAddOn,
       baseLineNo,
       postAddWorkflows,
+      tokensRequiringScheduleSelection,
+      tokensRequiringTicketHolder,
     } = await workflow.respond("addSalesLine");
+  }
+
+  if (!tokensRequiringScheduleSelection) tokensRequiringScheduleSelection = [];
+  if (!tokensRequiringTicketHolder) tokensRequiringTicketHolder = [];
+  if (tokensRequiringScheduleSelection.length > 0 || tokensRequiringTicketHolder.length > 0) {
+    const scheduleSelection = await workflow.run("TM_SCHEDULE_SELECT", {
+      context: {
+        tokensRequiringScheduleSelection: tokensRequiringScheduleSelection,
+        tokensRequiringTicketHolder: tokensRequiringTicketHolder,
+      },
+    });
+    if (scheduleSelection.cancel) {
+      await workflow.respond("cancelTicketItemLine", { baseLineNo });
+      return;
+    }
   }
 
   await processBomComponentLinesWithoutSerialNoLotNo(

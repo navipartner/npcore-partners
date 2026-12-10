@@ -685,7 +685,7 @@ codeunit 85071 "NPR POS Act. Insert Com. Tests"
     begin
         POSSession.GetSaleLine(POSSaleLine);
         POSSaleLine.SetPosition(SaleLinePOS.GetPosition());
-        POSActionDeleteLine.OnBeforeDeleteSaleLinePOS(POSSaleLine);
+        POSActionDeleteLine.OnBeforeDeleteSaleLinePOS(POSSaleLine, false);
         DeletePOSLineB.DeleteSaleLine(POSSaleLine);
     end;
 

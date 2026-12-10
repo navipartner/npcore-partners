@@ -51,7 +51,7 @@ codeunit 6151128 "NPR POS Action: Run Item AddOn" implements "NPR IPOS Workflow"
     begin
         POSSession.GetSaleLine(POSSaleLine);
         POSActionDeleteLine.SetPositionForPOSSaleLine(Context, POSSaleLine);
-        POSActionDeleteLine.OnBeforeDeleteSaleLinePOS(POSSaleLine);
+        POSActionDeleteLine.OnBeforeDeleteSaleLinePOS(POSSaleLine, true);
         DeletePOSLineB.DeleteSaleLine(POSSaleLine);
     end;
 

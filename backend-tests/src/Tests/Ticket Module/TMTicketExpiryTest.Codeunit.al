@@ -244,6 +244,56 @@ codeunit 85392 "NPR TM TicketExpiryTest"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure PrePayment_EveryRequestStatusIsClassified()
+    var
+        TicketManagement: Codeunit "NPR TM Ticket Management";
+        SalePOS: Record "NPR POS Sale";
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        AdmissionScheduleEntry: Record "NPR TM Admis. Schedule Entry";
+        RequestRecRef: RecordRef;
+        StatusFieldRef: FieldRef;
+        Token: Text[100];
+        ReceiptNo: Code[20];
+        LineDescription: Text;
+        StatusNames: Text;
+        StatusName: Text;
+        StatusCount: Integer;
+        StatusOrdinal: Integer;
+    begin
+        // [SCENARIO] Every request status has a decided pre-payment outcome for a ticket line whose rows all carry it:
+        // payable, or refused with the sale line named. A status added to the option later fails the test until it is
+        // classified in ExpectPrePaymentRefusal.
+        Initialize();
+
+        Token := CreateRegisteredSlotToken(AdmissionScheduleEntry);
+        ReceiptNo := 'EXPTEST-14';
+        StampReceiptWithOpenSale(Token, ReceiptNo);
+        LineDescription := 'Expiry test status ticket';
+        StampSaleLine(ReceiptNo, _SlotItemNo, LineDescription, Token);
+        SalePOS.Get('EXPTEST', ReceiptNo);
+
+        TicketReservationRequest.SetFilter("Session Token ID", '=%1', Token);
+        TicketReservationRequest.FindFirst();
+        RequestRecRef.GetTable(TicketReservationRequest);
+        StatusFieldRef := RequestRecRef.Field(TicketReservationRequest.FieldNo("Request Status"));
+        StatusNames := StatusFieldRef.OptionMembers();
+        StatusCount := StrLen(StatusNames) - StrLen(DelChr(StatusNames, '=', ',')) + 1;
+
+        for StatusOrdinal := 0 to StatusCount - 1 do begin
+            StatusName := SelectStr(StatusOrdinal + 1, StatusNames);
+            SetAllRowsStatus(Token, StatusOrdinal);
+            if (ExpectPrePaymentRefusal(StatusOrdinal, StatusName)) then
+                AssertPrePaymentRefuses(SalePOS, LineDescription, '', StrSubstNo('all rows %1', StatusName))
+            else
+                TicketManagement.CheckAndExtendTicketReservationsBeforePayment(SalePOS);
+        end;
+
+        TicketReservationRequest.DeleteAll();
+        RemoveOpenSale(ReceiptNo);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure KeepAlive_ArrivalAndSalesWindowMatrix()
     var
         SlotClosedReason: Label 'can no longer be sold for that time', Locked = true;
@@ -1181,6 +1231,47 @@ codeunit 85392 "NPR TM TicketExpiryTest"
     begin
         TicketReservationRequest.SetFilter("Session Token ID", '=%1', Token);
         exit(not TicketReservationRequest.IsEmpty());
+    end;
+
+    local procedure SetAllRowsStatus(Token: Text[100]; StatusOrdinal: Integer)
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+    begin
+        TicketReservationRequest.SetFilter("Session Token ID", '=%1', Token);
+        TicketReservationRequest.FindSet(true);
+        repeat
+            TicketReservationRequest."Request Status" := StatusOrdinal;
+            TicketReservationRequest.Modify();
+        until (TicketReservationRequest.Next() = 0);
+    end;
+
+    // The pre-payment outcome per request status. A status missing here fails the test, so a new option value forces
+    // the decision whether the pre-payment check must refuse it.
+    local procedure ExpectPrePaymentRefusal(StatusOrdinal: Integer; StatusName: Text): Boolean
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+    begin
+        TicketReservationRequest."Request Status" := StatusOrdinal;
+        case TicketReservationRequest."Request Status" of
+            // End of sale confirms these, or accepts them as confirmed already
+            TicketReservationRequest."Request Status"::REGISTERED,
+            TicketReservationRequest."Request Status"::RESERVED,
+            TicketReservationRequest."Request Status"::CONFIRMED:
+                exit(false);
+
+            // Payable here, although POS end of sale fails them (-1203). The check need not refuse them because no unconfirmed
+            // POS ticket line carries them
+            TicketReservationRequest."Request Status"::CANCELED,
+            TicketReservationRequest."Request Status"::WAITINGLIST,
+            TicketReservationRequest."Request Status"::OPTIONAL:
+                exit(false);
+
+            TicketReservationRequest."Request Status"::EXPIRED,
+            TicketReservationRequest."Request Status"::WIP:
+                exit(true);
+            else
+                Error('Request status %1 has no pre-payment outcome. Decide whether the pre-payment check must refuse a ticket line in it and classify it in ExpectPrePaymentRefusal.', StatusName);
+        end;
     end;
 
     local procedure AssertAllRowsHaveStatus(Token: Text[100]; StatusName: Text; Context: Text)

@@ -6,7 +6,7 @@ codeunit 6151371 "NPR POSAct. SS Delete POSLineB"
     var
         POSActionDeletePOSLine: Codeunit "NPR POSAction: Delete POS Line";
     begin
-        POSActionDeletePOSLine.OnBeforeDeleteSaleLinePOS(POSSaleLine);
+        POSActionDeletePOSLine.OnBeforeDeleteSaleLinePOS(POSSaleLine, false);
         DeleteAccessories(POSSaleLine);
         POSSaleLine.DeleteLine();
     end;

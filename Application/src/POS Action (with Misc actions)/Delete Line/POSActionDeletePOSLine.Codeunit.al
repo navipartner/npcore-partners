@@ -70,7 +70,7 @@ codeunit 6150796 "NPR POSAction: Delete POS Line" implements "NPR IPOS Workflow"
             if (not SaleLine.RefreshCurrent()) then
                 exit;
 
-            OnBeforeDeleteSaleLinePOS(SaleLine);
+            OnBeforeDeleteSaleLinePOS(SaleLine, false);
             DeletePOSLineB.DeleteSaleLine(SaleLine);
         end;
 
@@ -115,7 +115,7 @@ codeunit 6150796 "NPR POSAction: Delete POS Line" implements "NPR IPOS Workflow"
     end;
 
     [IntegrationEvent(false, false)]
-    internal procedure OnBeforeDeleteSaleLinePOS(POSSaleLine: Codeunit "NPR POS Sale Line")
+    internal procedure OnBeforeDeleteSaleLinePOS(POSSaleLine: Codeunit "NPR POS Sale Line"; SuppressConfirmation: Boolean)
     begin
     end;
 }
