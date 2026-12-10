@@ -29,20 +29,71 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
     procedure RegistrationBodyCarriesPrefill()
     var
         AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
         CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
         RequestJson: JsonObject;
     begin
         Initialize();
         AzureRegistrationSetup.Get(_SetupCodeTok);
+        CreateNotificationEntry(MemberNotificationEntry);
 
-        RequestJson := CFMemberRegistration.BuildSignupRequestBody(AzureRegistrationSetup, _DataSubjectIdTok, 'Anna', '+4512345678');
+        RequestJson := CFMemberRegistration.BuildSignupRequestBody(AzureRegistrationSetup, MemberNotificationEntry);
 
         _Assert.AreEqual(_QueueNameTok, GetText(RequestJson, 'queueName'), 'queueName must be the setup partition key.');
         _Assert.AreEqual(_DataSubjectIdTok, GetText(RequestJson, 'dataSubjectId'), 'dataSubjectId must be the entry data subject id.');
         _Assert.AreEqual(CompanyName(), GetText(RequestJson, 'companyName'), 'companyName must be the current company.');
-        _Assert.AreEqual('Anna', GetText(RequestJson, 'prefill.firstName'), 'prefill.firstName must be the entry first name.');
-        _Assert.AreEqual('+4512345678', GetText(RequestJson, 'prefill.phoneNumber'), 'prefill.phoneNumber must be the entry phone number.');
+        _Assert.AreEqual('Anna', GetText(RequestJson, 'prefill.firstName'), 'prefill.firstName must be the member first name.');
+        _Assert.AreEqual('Hansen', GetText(RequestJson, 'prefill.lastName'), 'prefill.lastName must be the member last name.');
+        _Assert.AreEqual('anna@example.com', GetText(RequestJson, 'prefill.email'), 'prefill.email must be the member e-mail address.');
+        _Assert.AreEqual('+4512345678', GetText(RequestJson, 'prefill.phoneNumber'), 'prefill.phoneNumber must be the member phone number.');
+        _Assert.AreEqual('Bredgade 10, 2.tv', GetText(RequestJson, 'prefill.address'), 'prefill.address must be the member street address, not the entry notification address.');
+        _Assert.AreEqual('1260', GetText(RequestJson, 'prefill.postalCode'), 'prefill.postalCode must be the member current post code, not the entry snapshot.');
+        _Assert.AreEqual('Copenhagen', GetText(RequestJson, 'prefill.city'), 'prefill.city must be the member current city, not the entry snapshot.');
+        _Assert.AreEqual('DK', GetText(RequestJson, 'prefill.country'), 'prefill.country must be the member country code.');
+        _Assert.AreEqual('1985-06-15', GetText(RequestJson, 'prefill.birthdate'), 'prefill.birthdate must be the member birthday in ISO 8601 format.');
         _Assert.IsFalse(HasKey(RequestJson, 'prefill', 'tos'), 'prefill must not carry a terms of service url; the signup app takes it from the instance config.');
+    end;
+
+    [Test]
+    procedure RegistrationBodyFallsBackToEntryWithoutMember()
+    var
+        AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+        RequestJson: JsonObject;
+    begin
+        Initialize();
+        AzureRegistrationSetup.Get(_SetupCodeTok);
+        CreateNotificationEntry(MemberNotificationEntry);
+        MemberNotificationEntry."Member Entry No." := 0;
+
+        RequestJson := CFMemberRegistration.BuildSignupRequestBody(AzureRegistrationSetup, MemberNotificationEntry);
+
+        _Assert.AreEqual('Anna', GetText(RequestJson, 'prefill.firstName'), 'Without a member the prefill must fall back to the entry first name.');
+        _Assert.AreEqual('8000', GetText(RequestJson, 'prefill.postalCode'), 'Without a member the prefill must fall back to the entry post code.');
+        _Assert.AreEqual('Aarhus', GetText(RequestJson, 'prefill.city'), 'Without a member the prefill must fall back to the entry city.');
+        _Assert.AreEqual('', GetText(RequestJson, 'prefill.address'), 'Without a member the address must be blank, never the entry notification address.');
+    end;
+
+    [Test]
+    procedure RegistrationBodyLeavesUnknownBirthdayBlank()
+    var
+        AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        Member: Record "NPR MM Member";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+        RequestJson: JsonObject;
+    begin
+        Initialize();
+        AzureRegistrationSetup.Get(_SetupCodeTok);
+        CreateNotificationEntry(MemberNotificationEntry);
+        Member.Get(MemberNotificationEntry."Member Entry No.");
+        Member.Birthday := 0D;
+        Member.Modify();
+
+        RequestJson := CFMemberRegistration.BuildSignupRequestBody(AzureRegistrationSetup, MemberNotificationEntry);
+
+        _Assert.AreEqual('', GetText(RequestJson, 'prefill.birthdate'), 'prefill.birthdate must be blank when the member has no birthday.');
     end;
 
     [Test]
@@ -248,15 +299,17 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
     procedure RegistrationRejectsShortLinkOnForeignHost()
     var
         AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
         CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
         SignupUrl: Text;
     begin
         Initialize();
         PrepareResponse(201, StrSubstNo('{"url":"%1","code":"%2"}', _ForeignUrlTok, _ShortCodeTok));
         AzureRegistrationSetup.Get(_SetupCodeTok);
+        CreateNotificationEntry(MemberNotificationEntry);
 
         ClearLastError();
-        _Assert.IsFalse(CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, _DataSubjectIdTok, 'Anna', '+4512345678', SignupUrl), 'A short link outside the Worker host must be rejected.');
+        _Assert.IsFalse(CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry, SignupUrl), 'A short link outside the Worker host must be rejected.');
 
         _Assert.IsTrue(GetLastErrorText().Contains('attacker.example.com'), StrSubstNo('The error must name the rejected link. Got: %1', GetLastErrorText()));
         _Assert.AreEqual('', SignupUrl, 'A rejected link must not be returned.');
@@ -267,15 +320,17 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
     procedure RegistrationFailureCarriesWorkerError()
     var
         AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
         CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
         SignupUrl: Text;
     begin
         Initialize();
         PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
         AzureRegistrationSetup.Get(_SetupCodeTok);
+        CreateNotificationEntry(MemberNotificationEntry);
 
         ClearLastError();
-        _Assert.IsFalse(CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, _DataSubjectIdTok, 'Anna', '+4512345678', SignupUrl), 'A non-2xx answer must fail the registration.');
+        _Assert.IsFalse(CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry, SignupUrl), 'A non-2xx answer must fail the registration.');
 
         _Assert.IsTrue(GetLastErrorText().Contains('422'), StrSubstNo('The error must carry the status code. Got: %1', GetLastErrorText()));
         _Assert.IsTrue(GetLastErrorText().Contains(_WorkerErrorTok), StrSubstNo('The error must carry the Worker error text. Got: %1', GetLastErrorText()));
@@ -442,8 +497,34 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         MemberNotificationEntry.Init();
         MemberNotificationEntry.AzureRegistrationSetupCode := _SetupCodeTok;
         MemberNotificationEntry.DataSubjectId := _DataSubjectIdTok;
+        MemberNotificationEntry."Member Entry No." := CreateMember();
         MemberNotificationEntry."First Name" := 'Anna';
+        MemberNotificationEntry."Last Name" := 'Hansen';
+        MemberNotificationEntry."E-Mail Address" := 'anna@example.com';
         MemberNotificationEntry."Phone No." := '+4512345678';
+        MemberNotificationEntry.Address := 'anna@example.com';
+        MemberNotificationEntry."Post Code Code" := '8000';
+        MemberNotificationEntry.City := 'Aarhus';
+        MemberNotificationEntry."Country Code" := 'DK';
+        MemberNotificationEntry.Birthday := DMY2Date(15, 6, 1985);
+    end;
+
+    local procedure CreateMember(): Integer
+    var
+        Member: Record "NPR MM Member";
+    begin
+        Member.Init();
+        Member."First Name" := 'Anna';
+        Member."Last Name" := 'Hansen';
+        Member."E-Mail Address" := 'anna@example.com';
+        Member."Phone No." := '+4512345678';
+        Member.Address := 'Bredgade 10, 2.tv';
+        Member."Post Code Code" := '1260';
+        Member.City := 'Copenhagen';
+        Member."Country Code" := 'DK';
+        Member.Birthday := DMY2Date(15, 6, 1985);
+        Member.Insert();
+        exit(Member."Entry No.");
     end;
 
     local procedure CreateSignupWelcomeNotification(var MembershipNotification: Record "NPR MM Membership Notific."; var MemberEntryNo: Integer)

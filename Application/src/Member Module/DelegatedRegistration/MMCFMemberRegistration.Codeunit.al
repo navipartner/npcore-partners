@@ -11,7 +11,7 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
         _HttpsSchemeTok: Label 'https://', Locked = true;
 
     [TryFunction]
-    internal procedure CreateSignupReference(RegistrationSetup: Record "NPR MM AzureMemberRegSetup"; DataSubjectId: Text[64]; FirstName: Text; PhoneNo: Text; var SignupUrl: Text)
+    internal procedure CreateSignupReference(RegistrationSetup: Record "NPR MM AzureMemberRegSetup"; MemberNotificationEntry: Record "NPR MM Member Notific. Entry"; var SignupUrl: Text)
     var
         Client: HttpClient;
         Request: HttpRequestMessage;
@@ -26,7 +26,7 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
     begin
         SignupUrl := '';
 
-        RequestBody := BuildSignupRequestBody(RegistrationSetup, DataSubjectId, FirstName, PhoneNo);
+        RequestBody := BuildSignupRequestBody(RegistrationSetup, MemberNotificationEntry);
         RequestBody.WriteTo(PayloadText);
 
         Content.WriteFrom(PayloadText);
@@ -52,21 +52,50 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
         SignupUrl := GetSignupUrlFromResponse(RegistrationSetup, ResponseText);
     end;
 
-    internal procedure BuildSignupRequestBody(RegistrationSetup: Record "NPR MM AzureMemberRegSetup"; DataSubjectId: Text[64]; FirstName: Text; PhoneNo: Text) RequestBody: JsonObject
+    internal procedure BuildSignupRequestBody(RegistrationSetup: Record "NPR MM AzureMemberRegSetup"; MemberNotificationEntry: Record "NPR MM Member Notific. Entry") RequestBody: JsonObject
     var
         EnvironmentInformation: Codeunit "Environment Information";
-        Prefill: JsonObject;
     begin
-        Prefill.Add('firstName', FirstName);
-        Prefill.Add('phoneNumber', PhoneNo);
-
         RequestBody.Add('queueName', RegistrationSetup.QueueName);
-        RequestBody.Add('dataSubjectId', DataSubjectId);
+        RequestBody.Add('dataSubjectId', MemberNotificationEntry.DataSubjectId);
         RequestBody.Add('tenantId', TenantId());
         RequestBody.Add('companyName', CompanyName());
         RequestBody.Add('environmentName', EnvironmentInformation.GetEnvironmentName());
         RequestBody.Add('aadTenantId', GetAadTenantId());
-        RequestBody.Add('prefill', Prefill);
+        RequestBody.Add('prefill', BuildPrefill(MemberNotificationEntry));
+    end;
+
+    local procedure BuildPrefill(MemberNotificationEntry: Record "NPR MM Member Notific. Entry") Prefill: JsonObject
+    var
+        Member: Record "NPR MM Member";
+    begin
+        GetPrefillMember(MemberNotificationEntry, Member);
+
+        Prefill.Add('firstName', Member."First Name");
+        Prefill.Add('lastName', Member."Last Name");
+        Prefill.Add('email', Member."E-Mail Address");
+        Prefill.Add('phoneNumber', Member."Phone No.");
+        Prefill.Add('address', Member.Address);
+        Prefill.Add('postalCode', Member."Post Code Code");
+        Prefill.Add('city', Member.City);
+        Prefill.Add('country', Member."Country Code");
+        Prefill.Add('birthdate', Format(Member.Birthday, 0, 9));
+    end;
+
+    local procedure GetPrefillMember(MemberNotificationEntry: Record "NPR MM Member Notific. Entry"; var Member: Record "NPR MM Member")
+    begin
+        if (Member.Get(MemberNotificationEntry."Member Entry No.")) then
+            exit;
+
+        Member.Init();
+        Member."First Name" := MemberNotificationEntry."First Name";
+        Member."Last Name" := MemberNotificationEntry."Last Name";
+        Member."E-Mail Address" := MemberNotificationEntry."E-Mail Address";
+        Member."Phone No." := MemberNotificationEntry."Phone No.";
+        Member."Post Code Code" := MemberNotificationEntry."Post Code Code";
+        Member.City := MemberNotificationEntry.City;
+        Member."Country Code" := MemberNotificationEntry."Country Code";
+        Member.Birthday := MemberNotificationEntry.Birthday;
     end;
 
     local procedure GetResponseErrorText(ResponseText: Text): Text

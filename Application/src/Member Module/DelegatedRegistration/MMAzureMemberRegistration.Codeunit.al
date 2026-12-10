@@ -328,9 +328,9 @@ codeunit 6151383 "NPR MM AzureMemberRegistration"
 
         if (AzureRegistrationSetup.Provider = AzureRegistrationSetup.Provider::Cloudflare) then begin
             if (GuiAllowed()) then
-                CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry.DataSubjectId, MemberNotificationEntry."First Name", MemberNotificationEntry."Phone No.", SignupUrl)
+                CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry, SignupUrl)
             else
-                if (not CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry.DataSubjectId, MemberNotificationEntry."First Name", MemberNotificationEntry."Phone No.", SignupUrl)) then
+                if (not CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry, SignupUrl)) then
                     exit(false);
 
             MemberNotificationEntry.ClientSignUpUrl := CopyStr(SignupUrl, 1, MaxStrLen(MemberNotificationEntry.ClientSignUpUrl));
