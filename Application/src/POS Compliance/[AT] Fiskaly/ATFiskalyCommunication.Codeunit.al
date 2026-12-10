@@ -931,9 +931,8 @@ codeunit 6184861 "NPR AT Fiskaly Communication"
         POSEntryTaxLine.SetRange("POS Entry No.", POSEntryNo);
         if POSEntryTaxLine.FindSet() then
             repeat
-                ATVATPostingSetupMap.SetRange("VAT Identifier", POSEntryTaxLine."VAT Identifier");
-                ATVATPostingSetupMap.FindFirst();
-                ATVATPostingSetupMap.CheckIsATVATRatePopulated();
+                if not FindATVATPostingSetupMapForSalesLines(POSEntryTaxLine, ATVATPostingSetupMap) then
+                    FindATVATPostingSetupMapForVATIdentifier(POSEntryTaxLine, ATVATPostingSetupMap);
 
                 JsonTextWriter.WriteStartObject('');
                 JsonTextWriter.WriteStringProperty('vat_rate', Enum::"NPR AT VAT Rate".Names().Get(Enum::"NPR AT VAT Rate".Ordinals().IndexOf(ATVATPostingSetupMap."AT VAT Rate".AsInteger())));
@@ -942,6 +941,62 @@ codeunit 6184861 "NPR AT Fiskaly Communication"
             until POSEntryTaxLine.Next() = 0;
 
         JsonTextWriter.WriteEndArray();
+    end;
+
+    local procedure FindATVATPostingSetupMapForSalesLines(POSEntryTaxLine: Record "NPR POS Entry Tax Line"; var ATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map"): Boolean
+    var
+        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
+    begin
+        POSEntrySalesLine.SetRange("POS Entry No.", POSEntryTaxLine."POS Entry No.");
+        POSEntrySalesLine.SetRange("VAT Identifier", POSEntryTaxLine."VAT Identifier");
+        POSEntrySalesLine.SetRange("VAT %", POSEntryTaxLine."Tax %");
+        if POSEntrySalesLine.FindSet() then
+            repeat
+                if IsATVATRateMapped(POSEntrySalesLine."VAT Bus. Posting Group", POSEntrySalesLine."VAT Prod. Posting Group", ATVATPostingSetupMap) then
+                    exit(true);
+            until POSEntrySalesLine.Next() = 0;
+        exit(false);
+    end;
+
+    local procedure FindATVATPostingSetupMapForVATIdentifier(POSEntryTaxLine: Record "NPR POS Entry Tax Line"; var ATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map")
+    var
+        BlankRateATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map";
+        VATPostingSetup: Record "VAT Posting Setup";
+        BlankRateFound: Boolean;
+        NoATVATPostingSetupMapErr: Label 'There is no %1 for %2 ''%3'' with %4 %5.', Comment = '%1 - AT VAT Posting Setup Mapping table caption, %2 - VAT Identifier field caption, %3 - VAT Identifier value, %4 - VAT % field caption, %5 - VAT % value';
+    begin
+        ATVATPostingSetupMap.Reset();
+        ATVATPostingSetupMap.SetRange("VAT Identifier", POSEntryTaxLine."VAT Identifier");
+        if ATVATPostingSetupMap.FindSet() then
+            repeat
+                if VATPostingSetup.Get(ATVATPostingSetupMap."VAT Bus. Posting Group", ATVATPostingSetupMap."VAT Prod. Posting Group") then
+                    if GetPOSTaxPct(VATPostingSetup) = POSEntryTaxLine."Tax %" then begin
+                        if ATVATPostingSetupMap."AT VAT Rate" <> ATVATPostingSetupMap."AT VAT Rate"::" " then
+                            exit;
+                        if not BlankRateFound then begin
+                            BlankRateATVATPostingSetupMap := ATVATPostingSetupMap;
+                            BlankRateFound := true;
+                        end;
+                    end;
+            until ATVATPostingSetupMap.Next() = 0;
+
+        if BlankRateFound then
+            BlankRateATVATPostingSetupMap.CheckIsATVATRatePopulated();
+        Error(NoATVATPostingSetupMapErr, ATVATPostingSetupMap.TableCaption(), POSEntryTaxLine.FieldCaption("VAT Identifier"), POSEntryTaxLine."VAT Identifier", VATPostingSetup.FieldCaption("VAT %"), POSEntryTaxLine."Tax %");
+    end;
+
+    local procedure GetPOSTaxPct(VATPostingSetup: Record "VAT Posting Setup"): Decimal
+    begin
+        if VATPostingSetup."VAT Calculation Type" = VATPostingSetup."VAT Calculation Type"::"Reverse Charge VAT" then
+            exit(0);
+        exit(VATPostingSetup."VAT %");
+    end;
+
+    local procedure IsATVATRateMapped(VATBusPostingGroup: Code[20]; VATProdPostingGroup: Code[20]; var ATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map"): Boolean
+    begin
+        if not ATVATPostingSetupMap.Get(VATBusPostingGroup, VATProdPostingGroup) then
+            exit(false);
+        exit(ATVATPostingSetupMap."AT VAT Rate" <> ATVATPostingSetupMap."AT VAT Rate"::" ");
     end;
 
     local procedure AddAmountsPerPaymentTypeJSONArrayForSignReceipt(var JsonTextWriter: Codeunit "Json Text Reader/Writer"; POSEntryNo: Integer)

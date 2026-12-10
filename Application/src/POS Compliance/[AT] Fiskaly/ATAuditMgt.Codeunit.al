@@ -694,21 +694,24 @@ codeunit 6184848 "NPR AT Audit Mgt."
     local procedure CheckAreMandatoryMappingsPopulated(SaleHeader: Record "NPR POS Sale")
     var
         ATPOSPaymentMethodMap: Record "NPR AT POS Payment Method Map";
-        ATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map";
         POSSaleLine: Record "NPR POS Sale Line";
     begin
         POSSaleLine.SetCurrentKey("Register No.", "Sales Ticket No.", "Line Type");
         POSSaleLine.SetRange("Register No.", SaleHeader."Register No.");
         POSSaleLine.SetRange("Sales Ticket No.", SaleHeader."Sales Ticket No.");
-        POSSaleLine.SetFilter("Line Type", '%1|%2', POSSaleLine."Line Type"::Item, POSSaleLine."Line Type"::"POS Payment");
+        POSSaleLine.SetFilter("Line Type", '<>%1', POSSaleLine."Line Type"::Comment);
         if POSSaleLine.FindSet() then
             repeat
                 case POSSaleLine."Line Type" of
                     POSSaleLine."Line Type"::Item:
-                        begin
-                            ATVATPostingSetupMap.Get(POSSaleLine."VAT Bus. Posting Group", POSSaleLine."VAT Prod. Posting Group");
-                            ATVATPostingSetupMap.CheckIsATVATRatePopulated();
-                        end;
+                        CheckATVATPostingSetupMap(POSSaleLine);
+                    POSSaleLine."Line Type"::"Item Category",
+                    POSSaleLine."Line Type"::"BOM List",
+                    POSSaleLine."Line Type"::"Customer Deposit",
+                    POSSaleLine."Line Type"::"Issue Voucher",
+                    POSSaleLine."Line Type"::"GL Payment":
+                        if IsTaxedSaleLine(POSSaleLine) then
+                            CheckATVATPostingSetupMap(POSSaleLine);
                     POSSaleLine."Line Type"::"POS Payment":
                         begin
                             ATPOSPaymentMethodMap.Get(POSSaleLine."No.");
@@ -716,6 +719,28 @@ codeunit 6184848 "NPR AT Audit Mgt."
                         end;
                 end;
             until POSSaleLine.Next() = 0;
+    end;
+
+    local procedure CheckATVATPostingSetupMap(POSSaleLine: Record "NPR POS Sale Line")
+    var
+        ATVATPostingSetupMap: Record "NPR AT VAT Posting Setup Map";
+        MissingATVATPostingSetupMapErr: Label '%1 for %2 ''%3'' and %4 ''%5'' does not exist. It is needed for the %6 line ''%7''. Add it and set the %8.', Comment = '%1 - AT VAT Posting Setup Mapping table caption, %2 - VAT Bus. Posting Group field caption, %3 - VAT Bus. Posting Group value, %4 - VAT Prod. Posting Group field caption, %5 - VAT Prod. Posting Group value, %6 - POS Sale Line Line Type value, %7 - POS Sale Line No. value, %8 - AT VAT Rate field caption';
+    begin
+        if not ATVATPostingSetupMap.Get(POSSaleLine."VAT Bus. Posting Group", POSSaleLine."VAT Prod. Posting Group") then
+            Error(MissingATVATPostingSetupMapErr,
+                ATVATPostingSetupMap.TableCaption(),
+                POSSaleLine.FieldCaption("VAT Bus. Posting Group"), POSSaleLine."VAT Bus. Posting Group",
+                POSSaleLine.FieldCaption("VAT Prod. Posting Group"), POSSaleLine."VAT Prod. Posting Group",
+                POSSaleLine."Line Type", POSSaleLine."No.",
+                ATVATPostingSetupMap.FieldCaption("AT VAT Rate"));
+        ATVATPostingSetupMap.CheckIsATVATRatePopulated();
+    end;
+
+    local procedure IsTaxedSaleLine(POSSaleLine: Record "NPR POS Sale Line"): Boolean
+    begin
+        if (POSSaleLine.Quantity = 0) or (POSSaleLine."Unit Price" = 0) then
+            exit(false);
+        exit((POSSaleLine."VAT Identifier" <> '') or (POSSaleLine."Amount Including VAT" <> POSSaleLine.Amount));
     end;
 
     local procedure DoNotAllowHavingBlankItemDescriptions(SaleHeader: Record "NPR POS Sale")

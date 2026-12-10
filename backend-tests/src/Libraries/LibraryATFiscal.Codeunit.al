@@ -4,6 +4,7 @@ codeunit 85193 "NPR Library AT Fiscal"
 
     var
         SignedAsText: Text;
+        _LastSignReceiptBody: Text;
 
     internal procedure CreateAuditProfileAndATSetups(var POSAuditProfile: Record "NPR POS Audit Profile"; var VATPostingSetup: Record "VAT Posting Setup"; var POSUnit: Record "NPR POS Unit")
     begin
@@ -184,6 +185,11 @@ codeunit 85193 "NPR Library AT Fiscal"
         LibraryUtility.CreateNoSeries(NoSeries, true, false, false);
         LibraryUtility.CreateNoSeriesLine(NoSeriesLine, NoSeries.Code, 'TEST_1', 'TEST_99999999');
         exit(NoSeries.Code);
+    end;
+
+    internal procedure GetLastSignReceiptBody(): Text
+    begin
+        exit(_LastSignReceiptBody);
     end;
 
     internal procedure SetSigned(Signed: Boolean)
@@ -427,8 +433,9 @@ codeunit 85193 "NPR Library AT Fiscal"
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR AT Fiskaly Communication", 'OnBeforeSendHttpRequestForSignReceipt', '', false, false)]
-    local procedure HandleOnBeforeSendHttpRequestForSignReceipt(sender: Codeunit "NPR AT Fiskaly Communication"; var ResponseText: Text; var ATPOSAuditLogAuxInfo: Record "NPR AT POS Audit Log Aux. Info"; var IsHandled: Boolean)
+    local procedure HandleOnBeforeSendHttpRequestForSignReceipt(sender: Codeunit "NPR AT Fiskaly Communication"; var RequestMessage: HttpRequestMessage; var ResponseText: Text; var ATPOSAuditLogAuxInfo: Record "NPR AT POS Audit Log Aux. Info"; var IsHandled: Boolean)
     begin
+        RequestMessage.Content.ReadAs(_LastSignReceiptBody);
         ResponseText :=
             '{' +
             '   "_id": "a1c66ed2-a263-4774-8acc-8eb69782e4d3",' +
