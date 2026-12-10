@@ -333,8 +333,6 @@ codeunit 6151383 "NPR MM AzureMemberRegistration"
                 if (not CFMemberRegistration.CreateSignupReference(AzureRegistrationSetup, MemberNotificationEntry.DataSubjectId, MemberNotificationEntry."First Name", MemberNotificationEntry."Phone No.", SignupUrl)) then
                     exit(false);
 
-            if (SignupUrl = '') then
-                SignupUrl := BuildSignUpUrl(AzureRegistrationSetup, MemberNotificationEntry.DataSubjectId, MemberNotificationEntry."First Name", MemberNotificationEntry."Phone No.");
             MemberNotificationEntry.ClientSignUpUrl := CopyStr(SignupUrl, 1, MaxStrLen(MemberNotificationEntry.ClientSignUpUrl));
             exit(true);
         end;

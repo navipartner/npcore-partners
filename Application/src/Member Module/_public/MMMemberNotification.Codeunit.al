@@ -716,9 +716,11 @@
                         begin
                             if (MemberNotificationEntry2."Include NP Pass") then
                                 NpPassIssued := CreateNpPass(MemberNotificationEntry2);
-                            SendDataSubjectIdToAzure(MemberNotificationEntry2);
-                            if (NpPassIssued) then
-                                SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
+                            if (not SendDataSubjectIdToAzure(MemberNotificationEntry2)) then
+                                ResponseMessage := MemberNotificationEntry2."Failed With Message"
+                            else
+                                if (NpPassIssued) then
+                                    SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
                         end;
 
                     else

@@ -79,12 +79,14 @@ page 6151109 "NPR MM AzureMemberRegSetup"
                 field(MemberRegistrationUrl; Rec.MemberRegistrationUrl)
                 {
                     ApplicationArea = NPRMembershipAdvanced;
-                    ToolTip = 'Specifies the URL of the signup app the member is directed to. The Azure provider builds the signup link from it. The Cloudflare provider receives the short signup link from the Worker and only falls back to this URL when the Worker does not return one.';
+                    ToolTip = 'Specifies the URL of the signup app the Azure provider builds the signup link from. The Cloudflare provider does not use it; it sends the short link returned by the Worker at the Cloudflare Worker Base Url.';
+                    Visible = _IsAzureProvider;
                 }
                 field(TermsOfServiceUrl; Rec.TermsOfServiceUrl)
                 {
                     ApplicationArea = NPRMembershipAdvanced;
-                    ToolTip = 'Specifies the value of the Terms of Service URL.';
+                    ToolTip = 'Specifies the terms of service URL the Azure provider puts in the signup link. The Cloudflare provider does not use it; the signup app takes its terms link from the app settings in the customer portal.';
+                    Visible = _IsAzureProvider;
                 }
                 field(EmailTemplate; Rec.EmailTemplate)
                 {

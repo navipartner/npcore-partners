@@ -8,8 +8,6 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _Assert: Codeunit Assert;
         _SetupCodeTok: Label 'CFLINKTEST', Locked = true;
         _WorkerBaseUrlTok: Label 'https://member-signup.npretail-prelive.app', Locked = true;
-        _LegacyUrlTok: Label 'https://legacy-signup.example.com', Locked = true;
-        _TermsUrlTok: Label 'https://example.com/terms', Locked = true;
         _QueueNameTok: Label 'test-slug', Locked = true;
         _DataSubjectIdTok: Label '59C202B21F6A41AFBEC569D7DBDC8A2E', Locked = true;
         _ShortCodeTok: Label 'AbCdEfGhIjKlMnOp', Locked = true;
@@ -22,6 +20,7 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _UpgSignupTok: Label 'UPGSIGNUP', Locked = true;
         _UpgOtherTok: Label 'UPGOTHER', Locked = true;
         _WorkerErrorTok: Label 'Tenant or company does not match the instance', Locked = true;
+        _NoLinkErrTok: Label 'did not return a signup link', Locked = true;
         _CapturedPath: Text;
         _ResponseStatusCode: Integer;
         _ResponseBody: Text;
@@ -43,7 +42,7 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _Assert.AreEqual(CompanyName(), GetText(RequestJson, 'companyName'), 'companyName must be the current company.');
         _Assert.AreEqual('Anna', GetText(RequestJson, 'prefill.firstName'), 'prefill.firstName must be the entry first name.');
         _Assert.AreEqual('+4512345678', GetText(RequestJson, 'prefill.phoneNumber'), 'prefill.phoneNumber must be the entry phone number.');
-        _Assert.AreEqual(_TermsUrlTok, GetText(RequestJson, 'prefill.tos'), 'prefill.tos must be the setup terms of service url.');
+        _Assert.IsFalse(HasKey(RequestJson, 'prefill', 'tos'), 'prefill must not carry a terms of service url; the signup app takes it from the instance config.');
     end;
 
     [Test]
@@ -181,7 +180,7 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
 
     [Test]
     [HandlerFunctions('AnswerSignupRequest')]
-    procedure RegistrationWithNullLinkFallsBackToLegacyLink()
+    procedure RegistrationWithNullLinkFails()
     var
         MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
         AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
@@ -190,28 +189,58 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         PrepareResponse(200, '{"url":null,"code":null}');
         CreateNotificationEntry(MemberNotificationEntry);
 
-        _Assert.IsTrue(AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry), 'A null url must not fail the registration.');
+        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of returning false.');
+        asserterror AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry);
 
-        _Assert.IsTrue(MemberNotificationEntry.ClientSignUpUrl.StartsWith(_LegacyUrlTok), StrSubstNo('A null url must fall back to the legacy link. Got %1', MemberNotificationEntry.ClientSignUpUrl));
+        _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('A null url must fail the registration instead of building a link without the Worker. Got: %1', GetLastErrorText()));
+        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
     end;
 
     [Test]
     [HandlerFunctions('AnswerSignupRequest')]
-    procedure RegistrationWithoutShortLinkFallsBackToLegacyLink()
+    procedure RegistrationWithoutBodyFails()
     var
         MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
         AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
-        ExpectedPrefix: Text;
     begin
         Initialize();
         PrepareResponse(200, '');
         CreateNotificationEntry(MemberNotificationEntry);
 
-        _Assert.IsTrue(AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry), 'Registration must succeed when an older Worker answers without a body.');
+        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of returning false.');
+        asserterror AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry);
 
-        ExpectedPrefix := StrSubstNo('%1?PartitionKey=%2&RowKey=%3&data=', _LegacyUrlTok, _QueueNameTok, _DataSubjectIdTok);
-        _Assert.IsTrue(MemberNotificationEntry.ClientSignUpUrl.StartsWith(ExpectedPrefix), StrSubstNo('Without a short link the entry must fall back to the legacy link. Got %1', MemberNotificationEntry.ClientSignUpUrl));
-        _Assert.IsTrue(StrLen(MemberNotificationEntry.ClientSignUpUrl) > StrLen(ExpectedPrefix), 'The legacy link must carry the base64 member data.');
+        _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('An empty answer must fail the registration instead of building a link without the Worker. Got: %1', GetLastErrorText()));
+        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure ExternalNotificationStaysPendingWhenWorkerReturnsNoLink()
+    var
+        MembershipNotification: Record "NPR MM Membership Notific.";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        MemberNotification: Codeunit "NPR MM Member Notification";
+        MemberEntryNo: Integer;
+    begin
+        Initialize();
+        PrepareResponse(200, '{"url":null,"code":null}');
+        CreateSignupWelcomeNotification(MembershipNotification, MemberEntryNo);
+        MembershipNotification."Notification Method Source" := MembershipNotification."Notification Method Source"::EXTERNAL;
+        MembershipNotification.Modify();
+
+        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of recording it.');
+        asserterror MemberNotification.HandleMembershipNotification(MembershipNotification);
+
+        _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('The user must see that the Worker returned no link. Got: %1', GetLastErrorText()));
+        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
+
+        MembershipNotification.Get(MembershipNotification."Entry No.");
+        _Assert.AreEqual(MembershipNotification."Notification Status"::PENDING, MembershipNotification."Notification Status", 'A notification handed to an external system must stay pending when the Worker returns no link, so it can be sent again.');
+
+        MemberNotificationEntry.Get(MembershipNotification."Entry No.", MemberEntryNo);
+        _Assert.AreNotEqual(MemberNotificationEntry."Notification Send Status"::SENT, MemberNotificationEntry."Notification Send Status", 'The entry must not be marked sent without a link.');
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'No link must be stored when the Worker returns none.');
     end;
 
     [Test]
@@ -404,8 +433,6 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         AzureRegistrationSetup.Provider := AzureRegistrationSetup.Provider::Cloudflare;
         AzureRegistrationSetup.QueueName := _QueueNameTok;
         AzureRegistrationSetup.CFWorkerBaseUrl := _WorkerBaseUrlTok;
-        AzureRegistrationSetup.MemberRegistrationUrl := _LegacyUrlTok;
-        AzureRegistrationSetup.TermsOfServiceUrl := _TermsUrlTok;
         AzureRegistrationSetup.Enabled := true;
         AzureRegistrationSetup.Insert();
     end;
@@ -499,5 +526,14 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         if (not Json.SelectToken(Path, Token)) then
             exit('');
         exit(Token.AsValue().AsText());
+    end;
+
+    local procedure HasKey(Json: JsonObject; ObjectPath: Text; KeyName: Text): Boolean
+    var
+        Token: JsonToken;
+    begin
+        if (not Json.SelectToken(ObjectPath, Token)) then
+            exit(false);
+        exit(Token.AsObject().Contains(KeyName));
     end;
 }

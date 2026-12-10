@@ -59,7 +59,6 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
     begin
         Prefill.Add('firstName', FirstName);
         Prefill.Add('phoneNumber', PhoneNo);
-        Prefill.Add('tos', RegistrationSetup.TermsOfServiceUrl);
 
         RequestBody.Add('queueName', RegistrationSetup.QueueName);
         RequestBody.Add('dataSubjectId', DataSubjectId);
@@ -103,13 +102,14 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
         SignupUrl: Text;
         ExpectedPrefix: Text;
         SignupUrlNotTrustedErr: Label 'The Worker returned the signup link %1, which is not under %2.', Comment = '%1 = returned signup link, %2 = expected link prefix';
+        SignupUrlMissingErr: Label 'The Worker at %1 did not return a signup link.', Comment = '%1 = Worker signup request url';
     begin
         if (not ResponseJson.ReadFrom(ResponseText)) then
-            exit('');
+            Error(SignupUrlMissingErr, GetSignupRequestUrl(RegistrationSetup));
         if (not TryGetTextValue(ResponseJson, 'url', SignupUrl)) then
-            exit('');
+            Error(SignupUrlMissingErr, GetSignupRequestUrl(RegistrationSetup));
         if (SignupUrl = '') then
-            exit('');
+            Error(SignupUrlMissingErr, GetSignupRequestUrl(RegistrationSetup));
 
         ExpectedPrefix := StrSubstNo(_ShortLinkPrefixTok, GetWorkerBaseUrl(RegistrationSetup));
         if (not LowerCase(SignupUrl).StartsWith(LowerCase(ExpectedPrefix))) then
