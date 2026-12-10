@@ -25,6 +25,8 @@ codeunit 6059817 "NPR BE Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddWrite(Database::"NPR BE POS Audit Log Aux. Info");
     end;
 

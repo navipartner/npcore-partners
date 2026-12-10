@@ -15,6 +15,104 @@ codeunit 85226 "NPR POS Act HU L Receipt Tests"
         SalesMustBeFiscalizedErr: Label 'Sales must be fiscalized by the fiscal control unit.', Locked = true;
 
     [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleCannotStartWhenAuditLogDisabled()
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSMockLibrary: Codeunit "NPR Library - POS Mock";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        AuditLogRequiredErr: Label 'You cannot start a sale on POS unit %1 because %2 %3 has %4 %5, which requires %6 to be turned on.', Locked = true;
+    begin
+        // [SCENARIO] A POS unit whose HU Laurel audit profile has audit logging turned off cannot start a sale, because the Laurel receipt would fail after the customer has paid.
+        // [GIVEN] POS and HU Laurel audit setup with Audit Log Enabled turned off
+        InitializeData();
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := false;
+        POSAuditProfile.Modify();
+
+        // [WHEN] Starting a sale
+        asserterror POSMockLibrary.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+
+        // [THEN] The sale is refused before it starts
+        _Assert.ExpectedError(StrSubstNo(AuditLogRequiredErr, _POSUnit."No.", POSAuditProfile.TableCaption(), POSAuditProfile.Code, POSAuditProfile.FieldCaption("Audit Handler"), POSAuditProfile."Audit Handler", POSAuditProfile.FieldCaption("Audit Log Enabled")));
+
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := true;
+        POSAuditProfile.Modify();
+        Commit();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UnfinishedSaleCannotResumeWhenAuditLogDisabled()
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        POSMockLibrary: Codeunit "NPR Library - POS Mock";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        AuditLogRequiredErr: Label 'You cannot start a sale on POS unit %1 because %2 %3 has %4 %5, which requires %6 to be turned on.', Locked = true;
+    begin
+        // [SCENARIO] A sale left unfinished on a HU Laurel POS unit cannot be resumed after Audit Log Enabled is turned off, because the Laurel receipt would fail after the customer has paid.
+        // [GIVEN] An unfinished sale started while Audit Log Enabled was turned on
+        InitializeData();
+        POSMockLibrary.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        _POSSession.ClearAll();
+        Clear(_POSSession);
+
+        // [GIVEN] Audit Log Enabled is turned off afterwards
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := false;
+        POSAuditProfile.Modify();
+
+        // [WHEN] Resuming the unfinished sale
+        asserterror POSMockLibrary.InitializePOSSessionAndResumeSale(_POSSession, _POSUnit, SalePOS, POSSaleWrapper);
+
+        // [THEN] The sale is refused before it resumes
+        _Assert.ExpectedError(StrSubstNo(AuditLogRequiredErr, _POSUnit."No.", POSAuditProfile.TableCaption(), POSAuditProfile.Code, POSAuditProfile.FieldCaption("Audit Handler"), POSAuditProfile."Audit Handler", POSAuditProfile.FieldCaption("Audit Log Enabled")));
+
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := true;
+        POSAuditProfile.Modify();
+        SalePOS.Delete(true);
+        Commit();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OpenSaleCanBeCancelledWhenAuditLogDisabled()
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        POSMockLibrary: Codeunit "NPR Library - POS Mock";
+        POSResumeSaleMgt: Codeunit "NPR POS Resume Sale Mgt.";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        // [SCENARIO] An open sale can still be cancelled, for example when the cashier logs out, after Audit Log Enabled is turned off, so the POS is not left stuck in the sale.
+        // [GIVEN] An open sale started while Audit Log Enabled was turned on
+        InitializeData();
+        POSMockLibrary.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+
+        // [GIVEN] Audit Log Enabled is turned off afterwards
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := false;
+        POSAuditProfile.Modify();
+        Commit();
+
+        // [WHEN] Cancelling the open sale
+        POSResumeSaleMgt.DoCancelSale(SalePOS, _POSSession);
+
+        // [THEN] The sale is gone
+        _Assert.IsFalse(SalePOS.Find(), 'The open sale was not cancelled.');
+
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := true;
+        POSAuditProfile.Modify();
+        Commit();
+    end;
+
+    [Test]
     [HandlerFunctions('CustomerDataInputHandlerFalse')]
     [TestPermissions(TestPermissions::Disabled)]
     procedure NormalFiscalSales()

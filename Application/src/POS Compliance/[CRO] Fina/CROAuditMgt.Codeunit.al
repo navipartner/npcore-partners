@@ -77,6 +77,8 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR CRO Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR CRO Aux Salesperson/Purch.");
         POSFiscalPermCheck.AddRead(Database::"NPR CRO POS Paym. Method Mapp.");

@@ -54,6 +54,8 @@ codeunit 6184647 "NPR IT Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR IT Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR IT POS Sale");
         POSFiscalPermCheck.AddWrite(Database::"NPR IT POS Audit Log Aux Info");

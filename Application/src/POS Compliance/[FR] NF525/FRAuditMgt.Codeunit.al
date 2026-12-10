@@ -55,6 +55,8 @@ codeunit 6184850 "NPR FR Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR FR Audit Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR FR Audit No. Series");
         POSFiscalPermCheck.AddWrite(Database::"NPR FR POS Audit Log Add. Info");

@@ -820,6 +820,8 @@ codeunit 6151548 "NPR NO Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR NO Fiscalization Setup");
         POSFiscalPermCheck.AddWrite(Database::"NPR NO POS Audit Log Aux. Info");
     end;

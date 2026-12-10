@@ -426,6 +426,8 @@
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR DE Audit Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR DE POS Unit Aux. Info");
         POSFiscalPermCheck.AddRead(Database::"NPR DE TSS");

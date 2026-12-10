@@ -427,18 +427,18 @@ codeunit 85490 "NPR DK Signature Tests"
     begin
         // [SCENARIO] COM-1863: nothing is signed when "Audit Log Enabled" is off on the POS audit profile, so the certificate check must not block the export either.
 
-        // [GIVEN] DK fiscalization whose signing certificate is missing, on a POS audit profile with the audit log switched off
+        // [GIVEN] DK fiscalization whose signing certificate is missing
         _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
         DKFiscalizationSetup.Get();
         Clear(DKFiscalizationSetup."Signing Certificate");
         DKFiscalizationSetup."Signing Certificate Thumbprint" := '';
         DKFiscalizationSetup.Modify();
+
+        // [GIVEN] A POS sale with a customer, after which the audit log is switched off on the POS audit profile (a sale cannot start while it is off)
+        StartSaleWithCustomer(POSUnit, POSSale, SalePOS);
         POSAuditProfile.Get(POSUnit."POS Audit Profile");
         POSAuditProfile."Audit Log Enabled" := false;
         POSAuditProfile.Modify();
-
-        // [GIVEN] A POS sale with a customer
-        StartSaleWithCustomer(POSUnit, POSSale, SalePOS);
 
         // [WHEN] The POS sale is exported to a sales order
         SalesDocExpMgt.SetDocumentTypeOrder();

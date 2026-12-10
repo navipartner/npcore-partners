@@ -822,6 +822,8 @@ codeunit 6184669 "NPR DK Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR DK Fiscalization Setup");
         POSFiscalPermCheck.AddWrite(Database::"NPR DK POS Audit Log Aux. Info");
     end;

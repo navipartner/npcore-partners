@@ -75,6 +75,13 @@
         {
             Caption = 'Audit Log Enabled';
             DataClassification = CustomerContent;
+
+            trigger OnValidate()
+            var
+                POSFiscalPermCheck: Codeunit "NPR POS Fiscal Perm. Check";
+            begin
+                POSFiscalPermCheck.CheckAuditLogCanBeTurnedOff(Rec);
+            end;
         }
         field(60; "Audit Handler"; Code[20])
         {

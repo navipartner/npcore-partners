@@ -241,6 +241,8 @@ codeunit 6151610 "NPR BG SIS Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR BG Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR BG SIS POS Paym. Meth. Map");
         POSFiscalPermCheck.AddRead(Database::"NPR BG SIS Return Reason Map");

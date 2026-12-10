@@ -229,6 +229,8 @@ codeunit 6184866 "NPR ES Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR ES Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR ES Client");
         POSFiscalPermCheck.AddRead(Database::"NPR ES Organization");

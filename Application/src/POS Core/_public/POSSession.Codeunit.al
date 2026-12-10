@@ -302,7 +302,11 @@
     end;
 
     internal procedure ResumeTransaction(SalePOS: Record "NPR POS Sale")
+    var
+        POSUnit: Record "NPR POS Unit";
     begin
+        _Setup.GetPOSUnit(POSUnit);
+        OnBeforeResumeTransaction(POSUnit);
         ClearSale();
         _Sale.ResumeExistingSale(SalePOS, _POSUnit, _FrontEnd, _Setup, _Sale);
     end;
@@ -853,6 +857,11 @@
 
     [IntegrationEvent(false, false)]
     local procedure OnInitializeDataSource(DataStore: Codeunit "NPR Data Store")
+    begin
+    end;
+
+    [InternalEvent(false)]
+    local procedure OnBeforeResumeTransaction(POSUnit: Record "NPR POS Unit")
     begin
     end;
     //#endregion

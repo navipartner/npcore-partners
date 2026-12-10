@@ -4,11 +4,11 @@ codeunit 6184621 "NPR POS Fiscal Perm. Check"
 
     var
         _Requirements: Dictionary of [Integer, Boolean];
+        _AuditLogRequired: Boolean;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale", 'OnBeforeInitSale', '', false, false)]
     local procedure OnBeforeInitSale(SaleHeader: Record "NPR POS Sale"; FrontEnd: Codeunit "NPR POS Front End Management")
     var
-        POSAuditProfile: Record "NPR POS Audit Profile";
         POSUnit: Record "NPR POS Unit";
         POSSession: Codeunit "NPR POS Session";
         POSSetup: Codeunit "NPR POS Setup";
@@ -16,21 +16,67 @@ codeunit 6184621 "NPR POS Fiscal Perm. Check"
         FrontEnd.GetSession(POSSession);
         POSSession.GetSetup(POSSetup);
         POSSetup.GetPOSUnit(POSUnit);
+        CheckSaleRequirements(POSUnit);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Session", 'OnBeforeResumeTransaction', '', false, false)]
+    local procedure OnBeforeResumeTransaction(POSUnit: Record "NPR POS Unit")
+    begin
+        CheckSaleRequirements(POSUnit);
+    end;
+
+    internal procedure CheckSaleRequirements(POSUnit: Record "NPR POS Unit")
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSFiscalPermCheck: Codeunit "NPR POS Fiscal Perm. Check";
+    begin
         if not POSAuditProfile.Get(POSUnit."POS Audit Profile") then
             exit;
         if POSAuditProfile."Audit Handler" = '' then
             exit;
 
-        CheckSalePermissions(POSUnit."No.", POSAuditProfile."Audit Handler");
+        OnAddSaleRequiredPermissions(POSAuditProfile."Audit Handler", POSFiscalPermCheck);
+        POSFiscalPermCheck.CheckAuditLogRequirement(POSUnit."No.", POSAuditProfile);
+        POSFiscalPermCheck.CheckRequirements(POSUnit."No.");
     end;
 
-    local procedure CheckSalePermissions(POSUnitNo: Code[10]; AuditHandler: Code[20])
+    internal procedure RequireAuditLog()
+    begin
+        _AuditLogRequired := true;
+    end;
+
+    internal procedure CheckAuditLogCanBeTurnedOff(POSAuditProfile: Record "NPR POS Audit Profile")
     var
         POSFiscalPermCheck: Codeunit "NPR POS Fiscal Perm. Check";
+        CannotTurnOffErr: Label 'You cannot turn off %1 on %2 %3 because %4 %5 needs it to fiscalize sales.', Comment = '%1 = Audit Log Enabled field caption, %2 = POS Audit Profile table caption, %3 = POS Audit Profile code, %4 = Audit Handler field caption, %5 = Audit Handler';
     begin
-        // The fiscal steps run after the customer has paid, so stop the sale before it starts if any of them would fail on permissions
-        OnAddSaleRequiredPermissions(AuditHandler, POSFiscalPermCheck);
-        POSFiscalPermCheck.CheckRequirements(POSUnitNo);
+        if POSAuditProfile."Audit Log Enabled" then
+            exit;
+        if POSAuditProfile."Audit Handler" = '' then
+            exit;
+
+        OnAddSaleRequiredPermissions(POSAuditProfile."Audit Handler", POSFiscalPermCheck);
+        if not POSFiscalPermCheck.IsAuditLogRequired() then
+            exit;
+
+        Error(CannotTurnOffErr, POSAuditProfile.FieldCaption("Audit Log Enabled"), POSAuditProfile.TableCaption(), POSAuditProfile.Code, POSAuditProfile.FieldCaption("Audit Handler"), POSAuditProfile."Audit Handler");
+    end;
+
+    internal procedure IsAuditLogRequired(): Boolean
+    begin
+        exit(_AuditLogRequired);
+    end;
+
+    internal procedure CheckAuditLogRequirement(POSUnitNo: Code[10]; POSAuditProfile: Record "NPR POS Audit Profile")
+    var
+        AuditLogRequiredErr: Label 'You cannot start a sale on POS unit %1 because %2 %3 has %4 %5, which requires %6 to be turned on.', Comment = '%1 = POS Unit No., %2 = POS Audit Profile table caption, %3 = POS Audit Profile code, %4 = Audit Handler field caption, %5 = Audit Handler, %6 = Audit Log Enabled field caption';
+    begin
+        if not _AuditLogRequired then
+            exit;
+        if POSAuditProfile."Audit Log Enabled" then
+            exit;
+
+        Error(AuditLogRequiredErr, POSUnitNo, POSAuditProfile.TableCaption(), POSAuditProfile.Code, POSAuditProfile.FieldCaption("Audit Handler"), POSAuditProfile."Audit Handler", POSAuditProfile.FieldCaption("Audit Log Enabled"));
     end;
 
     internal procedure AddRead(TableNo: Integer)

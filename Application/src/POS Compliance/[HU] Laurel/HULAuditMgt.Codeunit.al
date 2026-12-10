@@ -259,6 +259,8 @@ codeunit 6185037 "NPR HU L Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR HU L Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR HU L POS Paym. Meth. Mapp.");
         POSFiscalPermCheck.AddRead(Database::"NPR HU L POS Unit Mapping");

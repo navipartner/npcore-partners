@@ -147,6 +147,8 @@ codeunit 6059942 "NPR RS Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR RS Fiscalisation Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR RS Allowed Tax Rates");
         POSFiscalPermCheck.AddRead(Database::"NPR RS POS Paym. Meth. Mapping");

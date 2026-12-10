@@ -280,6 +280,8 @@ codeunit 6184848 "NPR AT Audit Mgt."
         if AuditHandler <> HandlerCode() then
             exit;
 
+        POSFiscalPermCheck.RequireAuditLog();
+
         POSFiscalPermCheck.AddRead(Database::"NPR AT Fiscalization Setup");
         POSFiscalPermCheck.AddRead(Database::"NPR AT Cash Register");
         POSFiscalPermCheck.AddRead(Database::"NPR AT Organization");
