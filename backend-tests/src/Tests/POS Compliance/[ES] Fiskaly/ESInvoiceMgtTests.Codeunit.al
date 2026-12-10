@@ -622,6 +622,146 @@ codeunit 85212 "NPR ES Invoice Mgt. Tests"
         Assert.RecordIsEmpty(ESPOSAuditLogAuxInfo);
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('GeneralConfirmHandler')]
+    procedure SellItemsWithDifferentVATRates()
+    var
+        POSEntry: Record "NPR POS Entry";
+        ESFiscalLibrary: Codeunit "NPR Library ES Fiscal";
+        InvoiceBody: JsonObject;
+    begin
+        // [SCENARIO] Each invoice item is sent to Fiskaly with the VAT rate of its line, since Fiskaly registers an item without a rate at 21%
+        // [GIVEN] POS and ES audit setup
+        InitializeData();
+
+        // [WHEN] Selling items at 21%, 10%, 4% and 0% VAT in one sale
+        POSEntry.Get(DoSaleOfItems(CreateItemsWithDifferentVATRates(), ESFiscalLibrary));
+
+        // [THEN] Every invoice item at Fiskaly carries the VAT rate of its line
+        InvoiceBody.ReadFrom(ESFiscalLibrary.GetLastCreateInvoiceBody());
+        AssertVATRatesOfInvoiceItems(InvoiceBody, '$.content.items', POSEntry."Entry No.");
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('GeneralConfirmHandler')]
+    procedure ReturnItemsWithDifferentVATRates()
+    var
+        ESPOSAuditLogAuxInfo: Record "NPR ES POS Audit Log Aux. Info";
+        OriginalPOSEntry: Record "NPR POS Entry";
+        POSEntry: Record "NPR POS Entry";
+        ESFiscalLibrary: Codeunit "NPR Library ES Fiscal";
+        InvoiceBody: JsonObject;
+    begin
+        // [SCENARIO] Items of a correcting invoice are sent to Fiskaly with the VAT rate of their line, as a positive rate although the amounts are negative
+        // [GIVEN] POS and ES audit setup
+        InitializeData();
+
+        // [GIVEN] Sale of items at 21%, 10%, 4% and 0% VAT
+        OriginalPOSEntry.Get(DoSaleOfItems(CreateItemsWithDifferentVATRates(), ESFiscalLibrary));
+
+        // [WHEN] Returning the sale
+        POSEntry.Get(DoReturnSale(OriginalPOSEntry."Document No.", ESFiscalLibrary));
+
+        // [THEN] Every item of the correcting invoice at Fiskaly carries the VAT rate of its line
+        ESPOSAuditLogAuxInfo.FindAuditLog(POSEntry."Entry No.");
+        Assert.AreEqual(ESPOSAuditLogAuxInfo."Invoice Type"::CORRECTING, ESPOSAuditLogAuxInfo."Invoice Type", ESPOSAuditLogAuxInfo.FieldCaption("Invoice Type"));
+        InvoiceBody.ReadFrom(ESFiscalLibrary.GetLastCreateInvoiceBody());
+        AssertVATRatesOfInvoiceItems(InvoiceBody, '$.content.invoice.items', POSEntry."Entry No.");
+    end;
+
+    local procedure CreateItemsWithDifferentVATRates() ItemNos: List of [Code[20]]
+    begin
+        ItemNos.Add(Item."No.");
+        ItemNos.Add(CreateItemWithVATRate(10));
+        ItemNos.Add(CreateItemWithVATRate(4));
+        ItemNos.Add(CreateItemWithVATRate(0));
+    end;
+
+    local procedure CreateItemWithVATRate(VATPct: Decimal): Code[20]
+    var
+        ItemWithVATRate: Record Item;
+        POSStore: Record "NPR POS Store";
+        VATPostingSetup: Record "VAT Posting Setup";
+        VATProductPostingGroup: Record "VAT Product Posting Group";
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        LibraryERM: Codeunit "Library - ERM";
+        POSMasterDataLibrary: Codeunit "NPR Library - POS Master Data";
+    begin
+        POSStore.Get(POSUnit."POS Store Code");
+        POSStore.GetProfile(POSPostingProfile);
+        LibraryERM.CreateVATProductPostingGroup(VATProductPostingGroup);
+        POSMasterDataLibrary.CreateItemForPOSSaleUsage(ItemWithVATRate, POSUnit, POSStore, VATProductPostingGroup);
+        ItemWithVATRate."Unit Price" := 10;
+        ItemWithVATRate.Modify();
+
+        VATPostingSetup.Get(POSPostingProfile."VAT Bus. Posting Group", VATProductPostingGroup.Code);
+        VATPostingSetup."VAT %" := VATPct;
+        VATPostingSetup.Modify();
+        exit(ItemWithVATRate."No.");
+    end;
+
+    local procedure DoSaleOfItems(ItemNos: List of [Code[20]]; var ESFiscalLibrary: Codeunit "NPR Library ES Fiscal"): Integer
+    var
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        POSMockLibrary: Codeunit "NPR Library - POS Mock";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        ItemNo: Code[20];
+        ChangeAmount: Decimal;
+        PaidAmount: Decimal;
+        RoundingAmount: Decimal;
+        SalesAmount: Decimal;
+        SaleShouldEndErr: Label 'Sale of items should end.', Locked = true;
+    begin
+        POSMockLibrary.InitializePOSSessionAndStartSale(POSSession, POSUnit, Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        foreach ItemNo in ItemNos do
+            POSMockLibrary.CreateItemLine(POSSession, ItemNo, 1);
+        POSSaleWrapper.GetTotals(SalesAmount, PaidAmount, ChangeAmount, RoundingAmount);
+        ESFiscalLibrary.SetInvoiceRegistrationState(Enum::"NPR ES Inv. Registration State"::REGISTERED);
+        BindSubscription(ESFiscalLibrary);
+        if not POSMockLibrary.PayAndTryEndSaleAndStartNew(POSSession, POSPaymentMethod.Code, SalesAmount, '') then
+            Error(SaleShouldEndErr);
+        UnbindSubscription(ESFiscalLibrary);
+
+        POSEntry.SetRange("Document No.", SalePOS."Sales Ticket No.");
+        POSEntry.FindFirst();
+        POSSession.ClearAll();
+        Clear(POSSession);
+        exit(POSEntry."Entry No.");
+    end;
+
+    local procedure AssertVATRatesOfInvoiceItems(InvoiceBody: JsonObject; ItemsPath: Text; POSEntryNo: Integer)
+    var
+        POSEntrySalesLine: Record "NPR POS Entry Sales Line";
+        ItemToken: JsonToken;
+        ItemsToken: JsonToken;
+        RateToken: JsonToken;
+        ExpectedRates: List of [Text];
+        Index: Integer;
+    begin
+        ExpectedRates.Add('21.00');
+        ExpectedRates.Add('10.00');
+        ExpectedRates.Add('4.00');
+        ExpectedRates.Add('0.00');
+
+        Assert.IsTrue(InvoiceBody.SelectToken(ItemsPath, ItemsToken), ItemsPath);
+        Assert.AreEqual(ExpectedRates.Count(), ItemsToken.AsArray().Count(), ItemsPath);
+
+        POSEntrySalesLine.SetRange("POS Entry No.", POSEntryNo);
+        POSEntrySalesLine.SetRange(Type, POSEntrySalesLine.Type::Item);
+        POSEntrySalesLine.FindSet();
+        for Index := 1 to ExpectedRates.Count() do begin
+            Assert.AreEqual(ExpectedRates.Get(Index), Format(Abs(POSEntrySalesLine."VAT %"), 0, '<Precision,2:2><Standard Format,2>'), POSEntrySalesLine.FieldCaption("VAT %"));
+            ItemsToken.AsArray().Get(Index - 1, ItemToken);
+            Assert.IsTrue(ItemToken.SelectToken('system.category.rate', RateToken), 'system.category.rate');
+            Assert.AreEqual(ExpectedRates.Get(Index), RateToken.AsValue().AsText(), 'system.category.rate');
+            POSEntrySalesLine.Next();
+        end;
+    end;
+
     local procedure EnableSalesDocumentPostingWithJobQueue()
     var
         POSSalesDocumentSetup: Record "NPR POS Sales Document Setup";

@@ -1294,23 +1294,29 @@ codeunit 6184937 "NPR ES Fiskaly Communication"
                     end;
                 end;
 
-                AddInvoiceSystemJSONObjectForCreateInvoice(JsonTextWriter);
+                AddInvoiceSystemJSONObjectForCreateInvoice(POSEntrySalesLine, JsonTextWriter);
                 JsonTextWriter.WriteEndObject();
             until POSEntrySalesLine.Next() = 0;
 
         JsonTextWriter.WriteEndArray();
     end;
 
-    local procedure AddInvoiceSystemJSONObjectForCreateInvoice(var JsonTextWriter: Codeunit "Json Text Reader/Writer")
+    local procedure AddInvoiceSystemJSONObjectForCreateInvoice(var POSEntrySalesLine: Record "NPR POS Entry Sales Line"; var JsonTextWriter: Codeunit "Json Text Reader/Writer")
     begin
         JsonTextWriter.WriteStartObject('system');
         JsonTextWriter.WriteStringProperty('type', 'REGULAR');
 
         JsonTextWriter.WriteStartObject('category');
         JsonTextWriter.WriteStringProperty('type', 'VAT');
+        JsonTextWriter.WriteStringProperty('rate', FormatVATRateForCreateInvoice(POSEntrySalesLine."VAT %"));
         JsonTextWriter.WriteEndObject(); // category
 
         JsonTextWriter.WriteEndObject(); // system
+    end;
+
+    local procedure FormatVATRateForCreateInvoice(VATPct: Decimal): Text
+    begin
+        exit(Format(Round(Abs(VATPct), 0.01), 0, '<Precision,2:2><Standard Format,2>'));
     end;
 
     local procedure AddRecipientsJSONArrayForCreateInvoice(ESPOSAuditLogAuxInfo: Record "NPR ES POS Audit Log Aux. Info"; var JsonTextWriter: Codeunit "Json Text Reader/Writer")
