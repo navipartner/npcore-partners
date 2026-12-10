@@ -2,10 +2,17 @@
 codeunit 85235 "NPR Library - NPRetail API"
 {
     procedure CallApi(Method: Text; Path: Text; Body: JsonObject; QueryParameters: Dictionary of [Text, Text]; Headers: Dictionary of [Text, Text]) Response: JsonObject
+    begin
+        exit(CallApi(Method, Path, Body.AsToken(), QueryParameters, Headers));
+    end;
+
+    /// <summary>
+    /// Same as CallApi with a JSON object body, for tests that send a body of another JSON type.
+    /// </summary>
+    procedure CallApi(Method: Text; Path: Text; Body: JsonToken; QueryParameters: Dictionary of [Text, Text]; Headers: Dictionary of [Text, Text]) Response: JsonObject
     var
         APIRequestProcessor: Codeunit "NPR API Request Processor";
         Request: JsonObject;
-        JHeaders: JsonObject;
         RequestText: Text;
         TenantEnvCompanyLbl: label 'Tenant/Environment/Company', Locked = true;
     begin

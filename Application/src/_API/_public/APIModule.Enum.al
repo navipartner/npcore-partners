@@ -132,5 +132,10 @@ enum 6059812 "NPR API Module" implements "NPR API Module Resolver"
         Implementation = "NPR API Module Resolver" = "NPR ApiCompanyResolver";
     }
 
+    value(6014400; shopify)
+    {
+        Implementation = "NPR API Module Resolver" = "NPR API Shopify Resolver";
+    }
+
 }
 #endif

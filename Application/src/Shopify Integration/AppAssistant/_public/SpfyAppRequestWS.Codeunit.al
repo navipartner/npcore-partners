@@ -19,19 +19,31 @@ codeunit 6248241 "NPR Spfy App Request WS"
 
     internal procedure ProcessAppRequest(var SpfyAppRequest: Record "NPR Spfy App Request")
     begin
+        if not TryProcessAppRequest(SpfyAppRequest) then
+            Error(SpfyAppRequest.GetErrorMessage());
+    end;
+
+    /// <summary>
+    /// Processes a committed app request and stores any failure on it. Returns false when the request ends in Error.
+    /// </summary>
+    internal procedure TryProcessAppRequest(var SpfyAppRequest: Record "NPR Spfy App Request"): Boolean
+    var
+        Sentry: Codeunit "NPR Sentry";
+    begin
         ClearLastError();
         SpfyAppRequest.SetRecFilter();
-        if not Codeunit.Run(Codeunit::"NPR Spfy App Request Handler", SpfyAppRequest) then begin
-            SpfyAppRequest.Find();
-            if SpfyAppRequest.Status = SpfyAppRequest.Status::New then begin
-                SpfyAppRequest.Status := SpfyAppRequest.Status::Error;
-                SpfyAppRequest.SetErrorMessage(GetLastErrorText());
-                SpfyAppRequest.Modify(true);
-                Commit();
-            end;
-            if SpfyAppRequest.Status = SpfyAppRequest.Status::Error then
-                Error(SpfyAppRequest.GetErrorMessage());
+        if Codeunit.Run(Codeunit::"NPR Spfy App Request Handler", SpfyAppRequest) then
+            exit(true);
+
+        Sentry.AddLastErrorIfProgrammingBug();
+        SpfyAppRequest.Find();
+        if SpfyAppRequest.Status = SpfyAppRequest.Status::New then begin
+            SpfyAppRequest.Status := SpfyAppRequest.Status::Error;
+            SpfyAppRequest.SetErrorMessage(GetLastErrorText());
+            SpfyAppRequest.Modify(true);
+            Commit();
         end;
+        exit(SpfyAppRequest.Status <> SpfyAppRequest.Status::Error);
     end;
 
     internal procedure RegisterShopifyAppRequestListenerWebservice()
