@@ -503,22 +503,64 @@ function pickBestDotnetTarget(entries, installedMajors) {
   })[0];
 }
 
-function selectCompilerEntry(allEntries, isWin) {
-  const installedMajors = getInstalledDotnetMajors();
-  const nativeBin = isWin ? 'alc.exe' : 'alc';
-  const libNative = allEntries.filter(
-    (e) => e.name.startsWith('lib/') && path.posix.basename(e.name) === nativeBin
-  );
-  if (libNative.length > 0) {
-    return { entry: pickBestDotnetTarget(libNative, installedMajors), binName: nativeBin, useDotnet: false };
+function getCachedRuntimeMajor(alcPath) {
+  const cfgPath = path.join(path.dirname(alcPath), 'alc.runtimeconfig.json');
+  if (!fs.existsSync(cfgPath)) return null;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    const frameworks = cfg.runtimeOptions?.frameworks || (cfg.runtimeOptions?.framework ? [cfg.runtimeOptions.framework] : []);
+    const netCore = frameworks.find((f) => f?.name === 'Microsoft.NETCore.App') || frameworks[0];
+    const ver = String(netCore?.version || '');
+    const m = /^(\d+)\./.exec(ver);
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
   }
-  const anyNative = allEntries.filter((e) => path.posix.basename(e.name) === nativeBin);
-  if (anyNative.length > 0) {
-    return { entry: pickBestDotnetTarget(anyNative, installedMajors), binName: nativeBin, useDotnet: false };
+}
+
+function canUseNativeCompiler() {
+  return (process.platform === 'win32' || process.platform === 'linux') && process.arch === 'x64';
+}
+
+function isCachedCompilerCompatible(meta) {
+  if (!meta?.alcPath || !fs.existsSync(meta.alcPath)) return false;
+  if (!meta.useDotnet && !canUseNativeCompiler()) return false;
+  // Framework-dependent builds (portable alc.dll and Windows tools/net*.0/any/alc.exe) declare
+  // `framework`/`frameworks` in alc.runtimeconfig.json; self-contained lib/ builds use `includedFrameworks`.
+  const requiredMajor = getCachedRuntimeMajor(meta.alcPath);
+  if (requiredMajor !== null) {
+    const installedMajors = getInstalledDotnetMajors();
+    if (!installedMajors.includes(requiredMajor)) return false;
+  }
+  return true;
+}
+
+function selectCompilerEntry(allEntries) {
+  const installedMajors = getInstalledDotnetMajors();
+  const isWin = process.platform === 'win32';
+  if (canUseNativeCompiler()) {
+    const nativeBin = isWin ? 'alc.exe' : 'alc';
+    const libNative = allEntries.filter(
+      (e) => e.name.startsWith('lib/') && path.posix.basename(e.name) === nativeBin
+    );
+    if (libNative.length > 0) {
+      return { entry: pickBestDotnetTarget(libNative, installedMajors), binName: nativeBin, useDotnet: false };
+    }
+    const anyNative = allEntries.filter((e) => path.posix.basename(e.name) === nativeBin);
+    if (anyNative.length > 0) {
+      return { entry: pickBestDotnetTarget(anyNative, installedMajors), binName: nativeBin, useDotnet: false };
+    }
   }
 
-  // BC29+ (18.x+) ships alc as a cross-platform .NET tool (`tools/net10.0/any/alc.dll`, `tools/net8.0/any/alc.dll`).
-  const dllEntries = allEntries.filter((e) => path.posix.basename(e.name) === 'alc.dll');
+  // Portable cross-platform .NET tool (`tools/net8.0/any/alc.dll`, `tools/net10.0/any/alc.dll`).
+  // Prefer `tools/` over `lib/` because BC27 also ships `lib/net8.0/win-x64/alc.dll`.
+  const toolsDllEntries = allEntries.filter(
+    (e) => e.name.startsWith('tools/') && path.posix.basename(e.name) === 'alc.dll'
+  );
+  const dllEntries =
+    toolsDllEntries.length > 0
+      ? toolsDllEntries
+      : allEntries.filter((e) => path.posix.basename(e.name) === 'alc.dll');
   if (dllEntries.length === 0) return null;
 
   return { entry: pickBestDotnetTarget(dllEntries, installedMajors), binName: 'alc.dll', useDotnet: true };
@@ -527,27 +569,30 @@ function selectCompilerEntry(allEntries, isWin) {
 async function ensureCompiler(bcMajor, cacheDir) {
   const runtimeMajor = bcMajor - 11;
   const isWin = process.platform === 'win32';
-  // BC29+ (runtime >= 18) moved the cross-platform CLI compiler into the unified
-  // `Microsoft.Dynamics.BusinessCentral.Development.Tools` package; BC27/BC28 on Linux
-  // ship the native `alc` binary in `.Development.Tools.Linux`.
+  const isLinux = process.platform === 'linux';
+  // `.Development.Tools.Linux` ships x86-64 Linux ELF binaries (BC27/BC28). Everywhere else
+  // (Windows, macOS, ARM64, and BC29+ runtime >= 18), use the portable `Development.Tools` package.
   const candidatePkgIds =
-    isWin || runtimeMajor >= 18
-      ? ['microsoft.dynamics.businesscentral.development.tools']
-      : [
+    isLinux && process.arch === 'x64' && runtimeMajor < 18
+      ? [
           'microsoft.dynamics.businesscentral.development.tools.linux',
           'microsoft.dynamics.businesscentral.development.tools',
-        ];
+        ]
+      : ['microsoft.dynamics.businesscentral.development.tools'];
 
   const compilerBaseDir = path.join(cacheDir, 'compiler', `bc${bcMajor}`);
   const metaPath = path.join(compilerBaseDir, 'compiler-meta.json');
   if (fs.existsSync(metaPath)) {
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-    if (meta.alcPath && fs.existsSync(meta.alcPath)) {
+    if (isCachedCompilerCompatible(meta)) {
       console.log(
         `[al-compile] Using cached official AL compiler ${meta.version} (${meta.useDotnet ? 'dotnet ' : ''}${meta.alcPath})`
       );
       return meta;
     }
+    console.log(
+      `[al-compile] Cached BC${bcMajor} compiler is incompatible with current host (${process.platform}/${process.arch}) or .NET runtimes; re-extracting...`
+    );
   }
 
   let chosen = null;
@@ -557,7 +602,7 @@ async function ensureCompiler(bcMajor, cacheDir) {
     const url = `${NUGET_ORG_FLAT}/${pkgId}/${version}/${pkgId}.${version}.nupkg`;
     const buf = await fetchBuffer(url);
     const allEntries = extractZipEntries(buf, (name) => name.startsWith('lib/') || name.startsWith('tools/'));
-    const selected = selectCompilerEntry(allEntries, isWin);
+    const selected = selectCompilerEntry(allEntries);
     if (selected) {
       chosen = { pkgId, version, allEntries, ...selected };
       break;

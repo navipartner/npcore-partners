@@ -47,17 +47,21 @@ function findChromeBinary() {
   if (fs.existsSync(pwCache)) {
     const dirs = fs.readdirSync(pwCache).filter((d) => d.startsWith('chromium')).sort().reverse();
     // Prefer full Chromium (`chrome --headless=new`) over `chrome-headless-shell` for CDP stability.
+    const fullSubdirs =
+      process.arch === 'arm64' ? ['chrome-linux-arm64', 'chrome-linux'] : ['chrome-linux64', 'chrome-linux'];
+    const shellSubdirs =
+      process.arch === 'arm64' ? ['chrome-headless-shell-linux-arm64'] : ['chrome-headless-shell-linux64'];
     for (const d of dirs) {
-      for (const c of [
-        path.join(pwCache, d, 'chrome-linux64', 'chrome'),
-        path.join(pwCache, d, 'chrome-linux', 'chrome'),
-      ]) {
+      for (const sub of fullSubdirs) {
+        const c = path.join(pwCache, d, sub, 'chrome');
         if (fs.existsSync(c)) return c;
       }
     }
     for (const d of dirs) {
-      const shell = path.join(pwCache, d, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
-      if (fs.existsSync(shell)) return shell;
+      for (const sub of shellSubdirs) {
+        const shell = path.join(pwCache, d, sub, 'chrome-headless-shell');
+        if (fs.existsSync(shell)) return shell;
+      }
     }
   }
   for (const fallback of ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']) {
