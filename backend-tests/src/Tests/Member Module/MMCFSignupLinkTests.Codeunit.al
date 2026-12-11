@@ -20,10 +20,16 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _UpgSignupTok: Label 'UPGSIGNUP', Locked = true;
         _UpgOtherTok: Label 'UPGOTHER', Locked = true;
         _WorkerErrorTok: Label 'Tenant or company does not match the instance', Locked = true;
+        _ImageTokenSecretNameTok: Label 'MM-CFSignUpImage-Token', Locked = true;
+        _WebpDataUrlTok: Label 'data:image/webp;base64,UklGRoARAQBXRUJQVlA4WAoAAAAoAAAAHwMA3wMASUNDUKgBAAAAAAGobGNtcwIQAABtbnRyUkdCIFhZWiAH3AABABkAAwApADlhY3NwQVBQTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLWxj', Locked = true;
+        _PngDataUrlTok: Label 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', Locked = true;
         _NoLinkErrTok: Label 'did not return a signup link', Locked = true;
         _CapturedPath: Text;
+        _CapturedImageDeletePath: Text;
         _ResponseStatusCode: Integer;
         _ResponseBody: Text;
+        _ImageBody: Text;
+        _WasMemberMediaInCloudflare: Boolean;
 
     [Test]
     procedure RegistrationBodyCarriesPrefill()
@@ -451,9 +457,110 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _Assert.AreEqual('', AzureRegistrationSetup.NPEmailTemplate, 'An old template code whose NP template has another data provider must not be copied.');
     end;
 
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure PushedSignupStoresDisplayablePhoto()
+    var
+        Member: Record "NPR MM Member";
+        AzureLog: Record "NPR MM AzureMemberUpdateLog";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+        DataSubjectId: Text[64];
+        MemberEntryNo: Integer;
+        FailureReason: Text;
+        TransientFailure: Boolean;
+    begin
+        Initialize();
+        StoreMemberImagesInBC();
+        CreateRegisteredMember(MemberEntryNo, DataSubjectId);
+        _ImageBody := _PngDataUrlTok;
+
+        _Assert.IsTrue(CFMemberRegistration.ProcessPushedSignup(DataSubjectId, SignupPayload(), 'signup-2', FailureReason, TransientFailure), FailureReason);
+        RestoreMemberImageFeature();
+
+        Member.Get(MemberEntryNo);
+        _Assert.IsTrue(Member.Image.HasValue(), 'A PNG photo must be stored on the member.');
+        AzureLog.SetRange(DataSubjectId, DataSubjectId);
+        AzureLog.FindLast();
+        _Assert.AreEqual('', AzureLog.ImageResponseMessage, 'A stored photo must leave no error in the log.');
+        _Assert.IsTrue(_CapturedImageDeletePath.Contains(DataSubjectId), 'The stored photo must be deleted from the Worker.');
+    end;
+
+    [Test]
+    procedure UpdateMemberImageStoresPhotoWithItsDeclaredMediaType()
+    var
+        Member: Record "NPR MM Member";
+        TenantMedia: Record "Tenant Media";
+        MembershipManagement: Codeunit "NPR MM MembershipMgtInternal";
+        DataSubjectId: Text[64];
+        MemberEntryNo: Integer;
+        Stored: Boolean;
+    begin
+        Initialize();
+        StoreMemberImagesInBC();
+        CreateRegisteredMember(MemberEntryNo, DataSubjectId);
+
+        Stored := MembershipManagement.UpdateMemberImage(MemberEntryNo, _PngDataUrlTok);
+        RestoreMemberImageFeature();
+
+        _Assert.IsTrue(Stored, 'A PNG photo must be accepted.');
+        Member.Get(MemberEntryNo);
+        _Assert.IsTrue(Member.Image.HasValue(), 'A PNG photo must be stored on the member.');
+        TenantMedia.Get(Member.Image.MediaId());
+        _Assert.AreEqual('image/png', TenantMedia."Mime Type", 'The stored photo must carry the media type the sender declared.');
+    end;
+
+    [Test]
+    procedure UpdateMemberImageStoresWebpPhotoWithItsDeclaredMediaType()
+    var
+        Member: Record "NPR MM Member";
+        TenantMedia: Record "Tenant Media";
+        MembershipManagement: Codeunit "NPR MM MembershipMgtInternal";
+        DataSubjectId: Text[64];
+        MemberEntryNo: Integer;
+        Stored: Boolean;
+    begin
+        Initialize();
+        StoreMemberImagesInBC();
+        CreateRegisteredMember(MemberEntryNo, DataSubjectId);
+
+        Stored := MembershipManagement.UpdateMemberImage(MemberEntryNo, _WebpDataUrlTok);
+        RestoreMemberImageFeature();
+
+        _Assert.IsTrue(Stored, 'A WebP photo must be stored; clients read the bytes even where Business Central cannot render them.');
+        Member.Get(MemberEntryNo);
+        _Assert.IsTrue(Member.Image.HasValue(), 'A WebP photo must be stored on the member.');
+        TenantMedia.Get(Member.Image.MediaId());
+        _Assert.AreEqual('image/webp', TenantMedia."Mime Type", 'The stored photo must carry the media type the sender declared instead of application/octet-stream.');
+    end;
+
+    [Test]
+    procedure DataUrlMediaTypeIsReadFromThePrefix()
+    var
+        MembershipManagement: Codeunit "NPR MM MembershipMgtInternal";
+    begin
+        _Assert.AreEqual('image/webp', MembershipManagement.GetDataUrlMediaType(_WebpDataUrlTok), 'The media type must be read from the data url prefix.');
+        _Assert.AreEqual('image/jpeg', MembershipManagement.GetDataUrlMediaType('data:IMAGE/JPEG;charset=utf-8;base64,/9j/'), 'The media type must be lower cased and stripped of parameters.');
+        _Assert.AreEqual('', MembershipManagement.GetDataUrlMediaType('/9j/4AAQSkZJRg=='), 'Plain base64 without a prefix has no declared media type.');
+    end;
+
     [HttpClientHandler]
     procedure AnswerSignupRequest(Request: TestHttpRequestMessage; var Response: TestHttpResponseMessage): Boolean
     begin
+        case Request.RequestType() of
+            HttpRequestType::Get:
+                begin
+                    Response.HttpStatusCode := 200;
+                    Response.Content.WriteFrom(_ImageBody);
+                    exit(false);
+                end;
+            HttpRequestType::Delete:
+                begin
+                    _CapturedImageDeletePath := Request.Path();
+                    Response.HttpStatusCode := 204;
+                    exit(false);
+                end;
+        end;
+
         _CapturedPath := Request.Path();
 
         Response.HttpStatusCode := _ResponseStatusCode;
@@ -466,8 +573,81 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         SandboxSecretInjection: Codeunit "NPR Sandbox Secret Injection";
     begin
         _CapturedPath := '';
+        _CapturedImageDeletePath := '';
+        _ImageBody := '';
         SandboxSecretInjection.AddSecret(_ApiKeySecretNameTok, 'test-api-key');
+        SandboxSecretInjection.AddSecret(_ImageTokenSecretNameTok, 'test-image-token');
         CreateCloudflareSetup();
+    end;
+
+    local procedure StoreMemberImagesInBC()
+    var
+        MemberImageMediaFeature: Codeunit "NPR MemberImageMediaFeature";
+    begin
+        MemberImageMediaFeature.AddFeature();
+        _WasMemberMediaInCloudflare := MemberImageMediaFeature.IsFeatureEnabled();
+        MemberImageMediaFeature.SetFeatureEnabled(false);
+    end;
+
+    local procedure RestoreMemberImageFeature()
+    var
+        MemberImageMediaFeature: Codeunit "NPR MemberImageMediaFeature";
+    begin
+        MemberImageMediaFeature.SetFeatureEnabled(_WasMemberMediaInCloudflare);
+    end;
+
+    local procedure CreateRegisteredMember(var MemberEntryNo: Integer; var DataSubjectId: Text[64])
+    var
+        MemberItem: Record Item;
+        MemberCommunity: Record "NPR MM Member Community";
+        Membership: Record "NPR MM Membership";
+        MembershipRole: Record "NPR MM Membership Role";
+        AzureLog: Record "NPR MM AzureMemberUpdateLog";
+        MemberInfoCapture: Record "NPR MM Member Info Capture";
+        MemberLibrary: Codeunit "NPR Library - Member Module";
+        MemberApiLibrary: Codeunit "NPR Library - Member XML API";
+        LibraryInventory: Codeunit "NPR Library - Inventory";
+        MembershipCode: Code[20];
+        LoyaltyProgramCode: Code[20];
+        MembershipEntryNo: Integer;
+        ResponseMessage: Text;
+    begin
+        MemberLibrary.Initialize();
+        LibraryInventory.CreateItem(MemberItem);
+        MembershipCode := MemberLibrary.GenerateCode20();
+        MemberCommunity.Get(MemberLibrary.SetupCommunity_Simple());
+        MemberLibrary.SetupMembership_Simple(MemberCommunity.Code, MembershipCode, LoyaltyProgramCode, 'Signup push');
+        MemberLibrary.SetupSimpleMembershipSalesItem(MemberItem."No.", MembershipCode);
+        _Assert.IsTrue(MemberApiLibrary.CreateMembership(MemberItem."No.", MembershipEntryNo, ResponseMessage), ResponseMessage);
+        Membership.Get(MembershipEntryNo);
+        MemberLibrary.SetRandomMemberInfoData(MemberInfoCapture);
+        _Assert.IsTrue(MemberApiLibrary.AddMembershipMember(Membership, MemberInfoCapture, MemberEntryNo, ResponseMessage), ResponseMessage);
+
+        DataSubjectId := CopyStr(UpperCase(DelChr(Format(CreateGuid()), '=', '{}-')), 1, MaxStrLen(DataSubjectId));
+        MembershipRole.SetRange("Membership Entry No.", MembershipEntryNo);
+        MembershipRole.SetRange("Member Entry No.", MemberEntryNo);
+        MembershipRole.FindFirst();
+        MembershipRole."GDPR Data Subject Id" := DataSubjectId;
+        MembershipRole.Modify();
+
+        AzureLog.Init();
+        AzureLog.SetupCode := _SetupCodeTok;
+        AzureLog.DataSubjectId := DataSubjectId;
+        AzureLog.Insert();
+    end;
+
+    local procedure SignupPayload(): Text
+    var
+        Base64: Codeunit "Base64 Convert";
+        MemberJson: JsonObject;
+        MemberText: Text;
+    begin
+        MemberJson.Add('fn', 'Anna');
+        MemberJson.Add('ln', 'Signup');
+        MemberJson.Add('em', 'anna.signup@example.com');
+        MemberJson.Add('pn', '+4512345678');
+        MemberJson.WriteTo(MemberText);
+        exit(Base64.ToBase64(MemberText));
     end;
 
     local procedure PrepareResponse(StatusCode: Integer; Body: Text)

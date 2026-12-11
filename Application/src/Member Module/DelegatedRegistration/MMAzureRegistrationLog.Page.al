@@ -107,7 +107,10 @@ page 6151141 "NPR MM AzureRegistrationLog"
                 var
                     MembershipRole: Record "NPR MM Membership Role";
                     Membership: Record "NPR MM Membership";
+                    NoDataSubjectIdErr: Label 'Select a log entry with a %1 first.', Comment = '%1 = Data Subject Id field caption';
                 begin
+                    if (Rec.DataSubjectId = '') then
+                        Error(NoDataSubjectIdErr, Rec.FieldCaption(DataSubjectId));
                     MembershipRole.SetFilter("GDPR Data Subject Id", '=%1', Rec.DataSubjectId);
                     if (not MembershipRole.FindFirst()) then
                         Error('No membership found for Data Subject Id %1', Rec.DataSubjectId);

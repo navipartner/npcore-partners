@@ -1095,6 +1095,7 @@
         TempBlob: Codeunit "Temp Blob";
         Base64Start: Integer;
         MemberMedia: Codeunit "NPR MMMemberImageMediaHandler";
+        MediaType: Text;
     begin
         if (not Member.Get(MemberEntryNo)) then
             exit(false);
@@ -1102,18 +1103,37 @@
         if (MemberMedia.IsFeatureEnabled()) then
             exit(MemberMedia.PutMemberImageB64(Member.SystemId, '', Base64StringImage));
 
+        MediaType := GetDataUrlMediaType(Base64StringImage);
         Base64Start := 1;
-        // Remove mime type prefix
-        if (StrLen(Base64StringImage) > 10) then
-            if (CopyStr(Base64StringImage, 1, 5) = 'data:') then
-                Base64Start := StrPos(Base64StringImage, ',') + 1;
+        if (Base64StringImage.StartsWith('data:')) then
+            Base64Start := StrPos(Base64StringImage, ',') + 1;
 
         TempBlob.CreateOutStream(OutStr);
         Base64Convert.FromBase64(CopyStr(Base64StringImage, Base64Start), OutStr);
         TempBlob.CreateInStream(InStr);
-        Member.Image.ImportStream(InStr, Member.FieldName(Image));
+        if (MediaType <> '') then
+            Member.Image.ImportStream(InStr, Member.FieldName(Image), MediaType)
+        else
+            Member.Image.ImportStream(InStr, Member.FieldName(Image));
         exit(Member.Modify());
+    end;
 
+    internal procedure GetDataUrlMediaType(DataUrl: Text): Text
+    var
+        MediaType: Text;
+        DataPrefixTok: Label 'data:', Locked = true;
+        ParameterStart: Integer;
+    begin
+        if (not DataUrl.StartsWith(DataPrefixTok)) then
+            exit('');
+        if (StrPos(DataUrl, ',') = 0) then
+            exit('');
+
+        MediaType := CopyStr(DataUrl, StrLen(DataPrefixTok) + 1, StrPos(DataUrl, ',') - StrLen(DataPrefixTok) - 1);
+        ParameterStart := StrPos(MediaType, ';');
+        if (ParameterStart > 0) then
+            MediaType := CopyStr(MediaType, 1, ParameterStart - 1);
+        exit(LowerCase(DelChr(MediaType, '<>', ' ')));
     end;
 
     internal procedure UpdateMemberPassword(MemberEntryNo: Integer; UserLogonID: Code[50]; NewPassword: Text[50]) Success: Boolean
