@@ -12,14 +12,15 @@ codeunit 6184861 "NPR AT Fiskaly Communication"
         ATFiskalyJWT: Codeunit "NPR AT Fiskaly JWT";
         JWTResponseJson: JsonToken;
         AccessToken: Text;
+        ConnectionFingerprint: Text;
         RefreshToken: Text;
     begin
         ATOrganization.TestField(SystemId);
-        if ATFiskalyJWT.GetToken(ATOrganization.SystemId, AccessToken, RefreshToken) then
+        if ATFiskalyJWT.GetToken(ATOrganization, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
         JWTResponseJson := AuthenticateAPI(ATOrganization, RefreshToken);
-        ATFiskalyJWT.SetToken(ATOrganization.SystemId, JWTResponseJson, AccessToken);
+        ATFiskalyJWT.SetToken(ATOrganization.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
         exit(AccessToken);
     end;
 
