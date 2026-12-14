@@ -1111,6 +1111,17 @@
         TempBlob.CreateOutStream(OutStr);
         Base64Convert.FromBase64(CopyStr(Base64StringImage, Base64Start), OutStr);
         TempBlob.CreateInStream(InStr);
+#if BC27 or BC28
+        // BC 27 and BC 28 reject image/webp and other unrecognized image MIME types on the 3-argument
+        // overload; fall back to 2-argument import so photos are still stored as application/octet-stream.
+        if not (MediaType in ['image/jpeg', 'image/png', 'image/gif', 'image/bmp']) then
+            MediaType := '';
+#else
+        // Only pass MIME types BC 29+ accepts on the 3-argument overload; fall back to 2-argument import
+        // for other formats (e.g. HEIC/AVIF) so BC never refuses a photo.
+        if not (MediaType in ['image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/webp']) then
+            MediaType := '';
+#endif
         if (MediaType <> '') then
             Member.Image.ImportStream(InStr, Member.FieldName(Image), MediaType)
         else

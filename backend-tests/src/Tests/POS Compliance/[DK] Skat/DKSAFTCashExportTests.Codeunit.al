@@ -14,6 +14,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         _GenerateImmediatelyQstTxt: Label 'did not schedule the SAF-T file generation', Locked = true;
         _RestartCompletedExportQstTxt: Label 'restart the export to get a new SAF-T file', Locked = true;
         _SAFTNamespaceTxt: Label 'urn:StandardAuditFile-Taxation-CashRegister:DK', Locked = true;
+        _BaseDate: Date;
         _TestDate: Date;
         _TestDateNo: Integer;
 
@@ -1363,19 +1364,17 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: signature guideline v1.5.2 section 2.3 requires a signature on every exported cashtransaction, and the XSD makes signature mandatory.
         // A fiscal sale on a DK unit without a signature (e.g. one from before DK fiscalization was set up) made the export complete with a file SKAT rejects.
         Initialize();
 
         // [GIVEN] A fiscal sale on a DK fiscal POS unit that was never signed, on a day no other test uses
-        ExportDate := CalcDate('<-40D>', WorkDate());
         CreateDKAuditSetup(POSUnit);
-        CreateFiscalPOSEntry(POSUnit."POS Store Code", POSUnit."No.", ExportDate, 'DKCT-NOSIGN', 125);
+        CreateFiscalPOSEntry(POSUnit."POS Store Code", POSUnit."No.", _TestDate, 'DKCT-NOSIGN', 125);
 
         // [WHEN] The export is started for that day and the user declines to export a file that will not pass SKAT's validation
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm('DKCT-NOSIGN has no digital signature', false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -1396,15 +1395,12 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         NamespaceManager: XmlNamespaceManager;
         Document: XmlDocument;
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: technical description v2.0 section 6.8 makes paymentRefID mandatory for integrated 12002, 12003 and 12011 payments.
         // Without a reference the element was silently dropped.
         Initialize();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit, paid by Dankort with no terminal transaction on record, on a day no other test uses
-        ExportDate := CalcDate('<-50D>', WorkDate());
-        _TestDate := ExportDate;
         CreatePaymentMethod(DankortPaymentMethod, Enum::"NPR Payment Processing Type"::EFT);
         DKPOSPaymMethMapping."POS Payment Method Code" := DankortPaymentMethod.Code;
         DKPOSPaymMethMapping."SAF-T Payment Type" := DKPOSPaymMethMapping."SAF-T Payment Type"::"Debit Card";
@@ -1432,21 +1428,18 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: certificateData is mandatory in the XSD, and only the current certificate is stored.
         // A sale signed before the certificate was replaced was exported without certificateData and nothing told the user.
         Initialize();
 
         // [GIVEN] A sale signed on a DK fiscal POS unit, after which the signing certificate is replaced, on a day no other test uses
-        ExportDate := CalcDate('<-60D>', WorkDate());
-        _TestDate := ExportDate;
         CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-OLDCERT');
         _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
 
         // [WHEN] The export is started for that day and the user declines
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm('DKCT-OLDCERT was signed with a certificate', false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -1467,7 +1460,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         StandardVATPostingSetup: Record "VAT Posting Setup";
         ZeroVATPostingSetup: Record "VAT Posting Setup";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: Business Central only keeps one VAT % per VAT identifier within a VAT business posting group.
         // An identifier set up at 25 % in one group and 0 % in another got the standard VAT code of whichever line was read first.
@@ -1480,8 +1472,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ZeroVATPostingSetup.Modify();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under each setup, on a day no other test uses
-        ExportDate := CalcDate('<-70D>', WorkDate());
-        _TestDate := ExportDate;
         CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-MIXEDVAT');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
@@ -1490,7 +1480,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SetLineVAT(POSEntry, 20000, ZeroVATPostingSetup);
 
         // [WHEN] The export is started for that day and the user declines
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm(StandardVATPostingSetup."VAT Identifier" + ' is used for both zero-rated and VAT-liable lines', false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -1507,7 +1497,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         StandardVATPostingSetup: Record "VAT Posting Setup";
         ZeroVATPostingSetup: Record "VAT Posting Setup";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: the file holds the fiscal sales of every POS unit, but the VAT code check only looked at DK audited units.
         // A unit without the DK audit profile could make the export map an identifier to the wrong standard VAT code without a warning.
@@ -1520,8 +1509,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ZeroVATPostingSetup.Modify();
 
         // [GIVEN] A fiscal sale on a POS unit without the DK audit profile, with a line under each setup, on a day no other test uses
-        ExportDate := CalcDate('<-80D>', WorkDate());
-        _TestDate := ExportDate;
         CreateFiscalSale(POSEntry, 'DKCT-NODKVAT', '', 125);
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, StandardVATPostingSetup);
@@ -1529,7 +1516,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SetLineVAT(POSEntry, 20000, ZeroVATPostingSetup);
 
         // [WHEN] The export is started for that day and the user declines
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm(StandardVATPostingSetup."VAT Identifier" + ' is used for both zero-rated and VAT-liable lines', false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -1546,7 +1533,6 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         VATPostingSetup: Record "VAT Posting Setup";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: VAT Identifier is optional on VAT Posting Setup and is copied onto POS lines as it is.
         // A line without one was exported without vatCode, and when no line had one the mandatory vatCodeDetails section was left out without a warning.
@@ -1558,15 +1544,13 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         VATPostingSetup.Modify();
 
         // [GIVEN] A signed sale on a DK fiscal POS unit with a line under that setup, on a day no other test uses
-        ExportDate := CalcDate('<-90D>', WorkDate());
-        _TestDate := ExportDate;
         CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-NOVATID');
         AddItemLine(POSEntry, 10000, CreateItemNo(), 1, 125, 100);
         SetLineVAT(POSEntry, 10000, VATPostingSetup);
 
         // [WHEN] The export is started for that day and the user declines
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm(VATPostingSetup."VAT Prod. Posting Group" + ' have no ', false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -2317,10 +2301,12 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         LineDeleted: Boolean;
         LineAmount: Decimal;
         LoggedAmount: Decimal;
+        OriginalWorkDate: Date;
         LoggedInformation: Text;
     begin
         // [SCENARIO] PR review: the Z report's corrLineAmnt for deleted lines needs the deleted amount, which the DK audit handler did not log.
         Initialize();
+        OriginalWorkDate := WorkDate();
 
         // [GIVEN] A sale with one item line on a POS unit with the DK audit handler, in the sale view
         LibraryPOSMock.InitializeData(Initialized, POSUnit, POSStore);
@@ -2342,13 +2328,15 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSSaleLine.SetPosition(SaleLinePOS.GetPosition());
         DeletePOSLineAction.RunWorkflow('deleteLineAfterPreWorkflows', Context, FrontEnd, POSSale, POSSaleLine, POSPaymentLine, POSSetup);
 
-        // Read the results and close the POS session before asserting, so a failed assert does not leave the session open for later tests.
+        // Read the results, restore WorkDate (POSSale.InsertSale sets it to Today()), and close the POS session before asserting,
+        // so neither a mutated WorkDate nor an open session leaks into later tests.
         LineDeleted := not SaleLinePOS.Find();
         POSAuditLog.SetRange("Acted on POS Unit No.", POSUnit."No.");
         POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::DELETE_POS_SALE_LINE);
         IsLogged := POSAuditLog.FindLast();
         LoggedInformation := POSAuditLog."Additional Information";
         POSSession.ClearAll();
+        WorkDate(OriginalWorkDate);
 
         // [THEN] The line is deleted and the audit log records the deleted amount
         _Assert.AreNotEqual(0, LineAmount, 'The item line must have an amount.');
@@ -2369,14 +2357,12 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSStore: Record "NPR POS Store";
         SlavePOSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: with a master/slave end of day profile, a slave unit never gets a Z report of its own. Its sales are on the master's Z report,
         // which the export builds from the master's sales only. So the file has no Z report for the slave, which SKAT requires for every register.
         Initialize();
 
         // [GIVEN] A DK POS unit balanced by a master POS unit, with a sale on a day no other test uses
-        ExportDate := CalcDate('<-100D>', WorkDate());
         CreateDKAuditSetup(SlavePOSUnit);
         POSStore.Get(SlavePOSUnit."POS Store Code");
         CreatePOSUnitInStore(POSStore, MasterPOSUnit);
@@ -2389,10 +2375,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SlavePOSUnit.Modify();
         MasterPOSUnit."POS End of Day Profile" := POSEndOfDayProfile.Code;
         MasterPOSUnit.Modify();
-        CreateFiscalPOSEntry(SlavePOSUnit."POS Store Code", SlavePOSUnit."No.", ExportDate, 'DKCT-SLAVE', 125);
+        CreateFiscalPOSEntry(SlavePOSUnit."POS Store Code", SlavePOSUnit."No.", _TestDate, 'DKCT-SLAVE', 125);
 
         // [WHEN] The export is started and the user declines to export a file that will not pass SKAT's validation
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm(StrSubstNo('%1 %2 is balanced by master', SlavePOSUnit.TableCaption(), SlavePOSUnit."No."), false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -2409,20 +2395,18 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         ZReport: Record "NPR POS Workshift Checkpoint";
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: SKAT's ufst-xml-validation v1.0.9 skips only the first Z report of a register and raises EVENT_REPORT_NO_CASH_TRANS
         // for every later Z report when the register has no cash transactions in the file. Z reports are mandatory, so the export keeps them and warns.
         Initialize();
 
         // [GIVEN] A spare POS unit that ran end of day twice without selling anything, on a day no other test uses
-        ExportDate := CalcDate('<-101D>', WorkDate());
         CreatePOSStoreAndUnit(POSStore, POSUnit);
-        CreateZReport(POSUnit, CreateDateTime(ExportDate, 100000T), ZReport);
-        CreateZReport(POSUnit, CreateDateTime(ExportDate, 180000T), ZReport);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 100000T), ZReport);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
 
         // [WHEN] The export is started and the user declines to export a file that will not pass SKAT's validation
-        CreateExportHeader(SAFTExportHeader, ExportDate, ExportDate, false);
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
         EnqueueConfirm(StrSubstNo('%1 %2 has 2 Z reports', POSUnit.TableCaption(), POSUnit."No."), false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
@@ -2440,18 +2424,16 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         ZReport: Record "NPR POS Workshift Checkpoint";
         NamespaceManager: XmlNamespaceManager;
         Document: XmlDocument;
-        ExportDate: Date;
     begin
         // [SCENARIO] PR review: the validator only uses a register's first Z report as its starting point, so one Z report without sales passes.
         Initialize();
 
         // [GIVEN] A spare POS unit that ran end of day once without selling anything, on a day no other test uses
-        ExportDate := CalcDate('<-102D>', WorkDate());
         CreatePOSStoreAndUnit(POSStore, POSUnit);
-        CreateZReport(POSUnit, CreateDateTime(ExportDate, 180000T), ZReport);
+        CreateZReport(POSUnit, CreateDateTime(_TestDate, 180000T), ZReport);
 
         // [WHEN] The SAF-T file is exported
-        RunExportForPeriod(ExportDate, ExportDate, Document, NamespaceManager);
+        RunExportForPeriod(_TestDate, _TestDate, Document, NamespaceManager);
 
         // [THEN] No warning was raised before the export and the Z report is exported
         _Assert.AreEqual(1, CountNodes(Document, NamespaceManager, CashRegisterXPath(POSUnit."No.") + '/s:event/s:eventReport'), 'The Z report is exported.');
@@ -3310,8 +3292,10 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         EnsureDKFiscalizationSetup();
         // The export check and the export read every POS unit, so each test works on a day of its own, away from the other tests' data.
         // The days are 20 days apart, so a test can also use the days just before its own.
+        if _BaseDate = 0D then
+            _BaseDate := WorkDate();
         _TestDateNo += 1;
-        _TestDate := CalcDate(StrSubstNo('<-%1D>', 1000 + 20 * _TestDateNo), WorkDate());
+        _TestDate := CalcDate(StrSubstNo('<-%1D>', 1000 + 20 * _TestDateNo), _BaseDate);
     end;
 
     local procedure EnsureDKFiscalizationSetup()

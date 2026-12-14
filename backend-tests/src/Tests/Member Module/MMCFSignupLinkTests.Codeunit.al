@@ -21,7 +21,8 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _UpgOtherTok: Label 'UPGOTHER', Locked = true;
         _WorkerErrorTok: Label 'Tenant or company does not match the instance', Locked = true;
         _ImageTokenSecretNameTok: Label 'MM-CFSignUpImage-Token', Locked = true;
-        _WebpDataUrlTok: Label 'data:image/webp;base64,UklGRoARAQBXRUJQVlA4WAoAAAAoAAAAHwMA3wMASUNDUKgBAAAAAAGobGNtcwIQAABtbnRyUkdCIFhZWiAH3AABABkAAwApADlhY3NwQVBQTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLWxj', Locked = true;
+        _WebpDataUrlTok: Label 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', Locked = true;
+        _HeicDataUrlTok: Label 'data:image/heic;base64,AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWlj', Locked = true;
         _PngDataUrlTok: Label 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', Locked = true;
         _NoLinkErrTok: Label 'did not return a signup link', Locked = true;
         _CapturedPath: Text;
@@ -530,7 +531,35 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         Member.Get(MemberEntryNo);
         _Assert.IsTrue(Member.Image.HasValue(), 'A WebP photo must be stored on the member.');
         TenantMedia.Get(Member.Image.MediaId());
+#if BC27 or BC28
+        _Assert.AreEqual('application/octet-stream', TenantMedia."Mime Type", 'On BC 27 and BC 28, WebP photos fall back to application/octet-stream so BC stores the bytes instead of rejecting them.');
+#else
         _Assert.AreEqual('image/webp', TenantMedia."Mime Type", 'The stored photo must carry the media type the sender declared instead of application/octet-stream.');
+#endif
+    end;
+
+    [Test]
+    procedure UpdateMemberImageFallsBackToOctetStreamForUnsupportedMediaType()
+    var
+        Member: Record "NPR MM Member";
+        TenantMedia: Record "Tenant Media";
+        MembershipManagement: Codeunit "NPR MM MembershipMgtInternal";
+        DataSubjectId: Text[64];
+        MemberEntryNo: Integer;
+        Stored: Boolean;
+    begin
+        Initialize();
+        StoreMemberImagesInBC();
+        CreateRegisteredMember(MemberEntryNo, DataSubjectId);
+
+        Stored := MembershipManagement.UpdateMemberImage(MemberEntryNo, _HeicDataUrlTok);
+        RestoreMemberImageFeature();
+
+        _Assert.IsTrue(Stored, 'An unsupported image format must still be stored instead of throwing.');
+        Member.Get(MemberEntryNo);
+        _Assert.IsTrue(Member.Image.HasValue(), 'The unsupported image bytes must be stored on the member.');
+        TenantMedia.Get(Member.Image.MediaId());
+        _Assert.AreEqual('application/octet-stream', TenantMedia."Mime Type", 'Unsupported image MIME types must fall back to 2-argument ImportStream and store as application/octet-stream.');
     end;
 
     [Test]
