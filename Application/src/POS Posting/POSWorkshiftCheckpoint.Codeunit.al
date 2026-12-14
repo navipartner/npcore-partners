@@ -457,6 +457,7 @@
         POSCreateEntry: Codeunit "NPR POS Create Entry";
         DenominationMgt: Codeunit "NPR Denomination Mgt.";
         DimMgt: Codeunit DimensionManagement;
+        FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
         POSAuditLogMgt: Codeunit "NPR POS Audit Log Mgt.";
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
         NoSeriesManagement: Codeunit "No. Series";
@@ -556,6 +557,9 @@
                     POSEntryToPost.SetFilter("POS Unit No.", POSWorkshiftCheckpoint."POS Unit No.");
 
                     if (POSEntryToPost.FindLast()) then begin
+                        if FeatureFlagsManagement.IsEnabled('emptyZReportOwnBalancingEntry') then
+                            if not POSCreateEntry.IsUnitCloseBeginEntry(POSEntryToPost) then
+                                POSEntryToPost.Get(POSCreateEntry.InsertUnitCloseBeginEntry(POSWorkshiftCheckpoint."POS Unit No.", TryGetSalesperson()));
                         POSEntryToPost."Entry Type" := POSEntryToPost."Entry Type"::Balancing;
                         POSEntryToPost.Description := 'Nothing to balance.';
                         POSEntryToPost.Modify();

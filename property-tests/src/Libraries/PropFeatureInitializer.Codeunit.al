@@ -86,6 +86,7 @@ codeunit 87010 "NPR Prop Feature Initializer"
         EnsureDiscoveredFlag('discountModuleRefreshRec');
         EnsureDiscoveredFlag('doubleRoundingLineFix');
         EnsureDiscoveredFlag('dragonglassHttpNewSaleKey');
+        EnsureDiscoveredFlag('emptyZReportOwnBalancingEntry');
         EnsureDiscoveredFlag('enableTriStateLockingFeaturesInTicketModule');
         EnsureDiscoveredFlag('endSalePerformanceImprovements');
         EnsureDiscoveredFlag('enforceTicketPrePaymentReservationCheck');

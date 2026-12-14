@@ -1115,7 +1115,22 @@
 
     procedure InsertUnitCloseBeginEntry(POSUnitNo: Code[10]; SalespersonCode: Code[20]) EntryNo: Integer
     begin
-        EntryNo := CreatePOSSystemEntry(POSUnitNo, SalespersonCode, '[System Event] Unit Close (Balancing Begin)');
+        EntryNo := CreatePOSSystemEntry(POSUnitNo, SalespersonCode, UnitCloseBeginDescription());
+    end;
+
+    internal procedure IsUnitCloseBeginEntry(POSEntry: Record "NPR POS Entry"): Boolean
+    begin
+        exit(
+            POSEntry."System Entry" and
+            (POSEntry."Entry Type" = POSEntry."Entry Type"::Other) and
+            (POSEntry.Description = UnitCloseBeginDescription()));
+    end;
+
+    local procedure UnitCloseBeginDescription(): Text[100]
+    var
+        UnitCloseBeginLbl: Label '[System Event] Unit Close (Balancing Begin)', Locked = true;
+    begin
+        exit(UnitCloseBeginLbl);
     end;
 
     procedure InsertUnitCloseEndEntry(POSUnitNo: Code[10]; SalespersonCode: Code[20]) EntryNo: Integer
