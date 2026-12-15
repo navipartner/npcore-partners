@@ -1875,6 +1875,7 @@
         Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
+        RegisterResponseStatus(ConnectionParameters, HttpWebResponse.HttpStatusCode, false);
 
         if not HttpWebResponse.IsSuccessStatusCode then begin
             HttpWebResponse.Content.ReadAs(ResponseInStream);
@@ -2107,6 +2108,7 @@
             Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
+        RegisterResponseStatus(ConnectionParameters, HttpWebResponse.HttpStatusCode, IsAuthenticationTokenRefreshRequest);
         if not HttpWebResponse.Content.ReadAs(ResponseTxt) then
             ResponseTxt := '';
 
@@ -2119,9 +2121,6 @@
     local procedure Get_signDE_V2_JwtToken(ConnectionParameters: Record "NPR DE Audit Setup"): Text
     var
         FiskalyJWT: Codeunit "NPR FiskalyJWT";
-        RefreshTokenJson: JsonObject;
-        JWTResponseJson: JsonToken;
-        AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
         ConnectionFingerprint: Text;
         RefreshToken: Text;
@@ -2129,18 +2128,30 @@
         if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
-        if RefreshToken <> '' then
-            RefreshTokenJson.Add('refresh_token', RefreshToken)
-        else begin
-            RefreshTokenJson.Add('api_key', DESecretMgt.GetSecretKey(ConnectionParameters.ApiKeyLbl()));
-            RefreshTokenJson.Add('api_secret', DESecretMgt.GetSecretKey(ConnectionParameters.ApiSecretLbl()));
+        if RefreshToken <> '' then begin
+            if Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, RefreshToken, AccessToken) then
+                exit(AccessToken);
+            if not LastResponseRejectedToken() then
+                exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+            FiskalyJWT.InvalidateRefreshToken(ConnectionParameters.SystemId);
         end;
+
+        if not Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, '', AccessToken) then
+            exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+        exit(AccessToken);
+    end;
+
+    local procedure Authenticate_signDE_V2(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text; RefreshToken: Text; var AccessToken: Text): Boolean
+    var
+        FiskalyJWT: Codeunit "NPR FiskalyJWT";
+        JWTResponseJson: JsonToken;
+    begin
+        _LastHttpStatusCode := 0;
         ClearLastError();
-        if Refresh_signDE_V2_JwtToken(RefreshTokenJson, JWTResponseJson, ConnectionParameters) then begin
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
-            exit(AccessToken);
-        end else
-            Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
+        if not Refresh_signDE_V2_JwtToken(CreateAuthRequestBody(ConnectionParameters, RefreshToken), JWTResponseJson, ConnectionParameters) then
+            exit(false);
+        FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
+        exit(true);
     end;
 
     local procedure Refresh_signDE_V2_JwtToken(RefreshTokenJson: JsonObject; var JWTResponseJson: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"): Boolean
@@ -2178,6 +2189,7 @@
             Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_DSFinV_K_JwtToken(ConnectionParameters)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
+        RegisterResponseStatus(ConnectionParameters, HttpWebResponse.HttpStatusCode, IsAuthenticationTokenRefreshRequest);
         if not HttpWebResponse.Content.ReadAs(ResponseTxt) then
             ResponseTxt := '';
 
@@ -2190,9 +2202,6 @@
     local procedure Get_DSFinV_K_JwtToken(ConnectionParameters: Record "NPR DE Audit Setup"): Text
     var
         FiskalyJWT: Codeunit "NPR FiskalyJWT";
-        RefreshTokenJson: JsonObject;
-        JWTResponseJson: JsonToken;
-        AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
         ConnectionFingerprint: Text;
         RefreshToken: Text;
@@ -2200,18 +2209,30 @@
         if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
-        if RefreshToken <> '' then
-            RefreshTokenJson.Add('refresh_token', RefreshToken)
-        else begin
-            RefreshTokenJson.Add('api_key', DESecretMgt.GetSecretKey(ConnectionParameters.ApiKeyLbl()));
-            RefreshTokenJson.Add('api_secret', DESecretMgt.GetSecretKey(ConnectionParameters.ApiSecretLbl()));
+        if RefreshToken <> '' then begin
+            if Authenticate_DSFinV_K(ConnectionParameters, ConnectionFingerprint, RefreshToken, AccessToken) then
+                exit(AccessToken);
+            if not LastResponseRejectedToken() then
+                exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+            FiskalyJWT.InvalidateRefreshToken(ConnectionParameters.SystemId);
         end;
+
+        if not Authenticate_DSFinV_K(ConnectionParameters, ConnectionFingerprint, '', AccessToken) then
+            exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+        exit(AccessToken);
+    end;
+
+    local procedure Authenticate_DSFinV_K(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text; RefreshToken: Text; var AccessToken: Text): Boolean
+    var
+        FiskalyJWT: Codeunit "NPR FiskalyJWT";
+        JWTResponseJson: JsonToken;
+    begin
+        _LastHttpStatusCode := 0;
         ClearLastError();
-        if Refresh_DSFinV_K_JwtToken(RefreshTokenJson, JWTResponseJson, ConnectionParameters) then begin
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
-            exit(AccessToken);
-        end else
-            Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
+        if not Refresh_DSFinV_K_JwtToken(CreateAuthRequestBody(ConnectionParameters, RefreshToken), JWTResponseJson, ConnectionParameters) then
+            exit(false);
+        FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
+        exit(true);
     end;
 
     local procedure Refresh_DSFinV_K_JwtToken(RefreshTokenJson: JsonObject; var JWTResponseJson: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"): Boolean
@@ -2253,6 +2274,7 @@
             Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_SIGNDE_Submission_JwtToken(ConnectionParameterSet)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
+        RegisterResponseStatus(ConnectionParameterSet, HttpWebResponse.HttpStatusCode, IsAuthenticationTokenRefreshRequest);
         if not HttpWebResponse.Content.ReadAs(ResponseText) then
             ResponseText := '';
 
@@ -2283,6 +2305,7 @@
             Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_SIGNDE_Submission_JwtToken(ConnectionParameterSet)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
+        RegisterResponseStatus(ConnectionParameterSet, HttpWebResponse.HttpStatusCode, IsAuthenticationTokenRefreshRequest);
         if not HttpWebResponse.Content.ReadAs(ResponseInStream) then
             Clear(ResponseInStream);
 
@@ -2295,30 +2318,39 @@
     local procedure Get_SIGNDE_Submission_JwtToken(ConnectionParameters: Record "NPR DE Audit Setup"): Text
     var
         FiskalyJWT: Codeunit "NPR FiskalyJWT";
-        RefreshTokenJson: JsonObject;
-        JWTResponseJson: JsonToken;
-        AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
         AccessToken: Text;
         ConnectionFingerprint: Text;
-        JWTResponseText: Text;
         RefreshToken: Text;
     begin
         if FiskalyJWT.GetToken(ConnectionParameters, AccessToken, RefreshToken, ConnectionFingerprint) then
             exit(AccessToken);
 
-        if RefreshToken <> '' then
-            RefreshTokenJson.Add('refresh_token', RefreshToken)
-        else begin
-            RefreshTokenJson.Add('api_key', DESecretMgt.GetSecretKey(ConnectionParameters.ApiKeyLbl()));
-            RefreshTokenJson.Add('api_secret', DESecretMgt.GetSecretKey(ConnectionParameters.ApiSecretLbl()));
+        if RefreshToken <> '' then begin
+            if Authenticate_SIGNDE_Submission(ConnectionParameters, ConnectionFingerprint, RefreshToken, AccessToken) then
+                exit(AccessToken);
+            if not LastResponseRejectedToken() then
+                exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+            FiskalyJWT.InvalidateRefreshToken(ConnectionParameters.SystemId);
         end;
+
+        if not Authenticate_SIGNDE_Submission(ConnectionParameters, ConnectionFingerprint, '', AccessToken) then
+            exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
+        exit(AccessToken);
+    end;
+
+    local procedure Authenticate_SIGNDE_Submission(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text; RefreshToken: Text; var AccessToken: Text): Boolean
+    var
+        FiskalyJWT: Codeunit "NPR FiskalyJWT";
+        JWTResponseJson: JsonToken;
+        JWTResponseText: Text;
+    begin
+        _LastHttpStatusCode := 0;
         ClearLastError();
-        if Refresh_SIGNDE_Submission_JwtToken(RefreshTokenJson, JWTResponseText, ConnectionParameters) then begin
-            JWTResponseJson.ReadFrom(JWTResponseText);
-            FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
-            exit(AccessToken);
-        end else
-            Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
+        if not Refresh_SIGNDE_Submission_JwtToken(CreateAuthRequestBody(ConnectionParameters, RefreshToken), JWTResponseText, ConnectionParameters) then
+            exit(false);
+        JWTResponseJson.ReadFrom(JWTResponseText);
+        FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
+        exit(true);
     end;
 
     local procedure Refresh_SIGNDE_Submission_JwtToken(RefreshTokenJson: JsonObject; var JWTResponseText: Text; ConnectionParameterSet: Record "NPR DE Audit Setup"): Boolean
@@ -2328,6 +2360,53 @@
     #endregion
 
     #region API Request Handling
+    local procedure CreateAuthRequestBody(ConnectionParameters: Record "NPR DE Audit Setup"; RefreshToken: Text) AuthRequestBody: JsonObject
+    begin
+        if RefreshToken <> '' then begin
+            AuthRequestBody.Add('refresh_token', RefreshToken);
+            exit;
+        end;
+        AuthRequestBody.Add('api_key', DESecretMgt.GetSecretKey(ConnectionParameters.ApiKeyLbl()));
+        AuthRequestBody.Add('api_secret', DESecretMgt.GetSecretKey(ConnectionParameters.ApiSecretLbl()));
+    end;
+
+    local procedure RegisterResponseStatus(ConnectionParameters: Record "NPR DE Audit Setup"; HttpStatusCode: Integer; IsAuthenticationTokenRefreshRequest: Boolean)
+    var
+        FiskalyJWT: Codeunit "NPR FiskalyJWT";
+    begin
+        _LastHttpStatusCode := HttpStatusCode;
+        if LastResponseWasUnauthorized() and not IsAuthenticationTokenRefreshRequest then
+            FiskalyJWT.InvalidateToken(ConnectionParameters.SystemId);
+    end;
+
+    local procedure LastResponseWasUnauthorized(): Boolean
+    begin
+        exit(_LastHttpStatusCode = 401);
+    end;
+
+    local procedure LastResponseRejectedToken(): Boolean
+    begin
+        exit(_LastHttpStatusCode in [400, 401, 403]);
+    end;
+
+    local procedure GetUnexpiredAccessTokenOrThrow(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text): Text
+    var
+        FiskalyJWT: Codeunit "NPR FiskalyJWT";
+        AccessToken: Text;
+    begin
+        if not FiskalyJWT.GetUnexpiredAccessToken(ConnectionParameters.SystemId, ConnectionFingerprint, AccessToken) then
+            ThrowAccessTokenRefreshError();
+        FiskalyJWT.DeferRefresh(ConnectionParameters.SystemId);
+        exit(AccessToken);
+    end;
+
+    local procedure ThrowAccessTokenRefreshError()
+    var
+        AccessTokenRefreshErr: Label 'Error while trying to get authentication token from the server.\%1', Comment = '%1 - Last Error Text';
+    begin
+        Error(AccessTokenRefreshErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
+    end;
+
     local procedure CheckHttpClientRequestsAllowed()
     var
         NavAppSetting: Record "NAV App Setting";
@@ -2523,4 +2602,5 @@
         BearerTokenLbl: Label 'Bearer %1', Comment = '%1 - JWT Token Value', Locked = true;
         ErrorDetailsTxt: Label 'Error details:\%1', Comment = '%1 - details of the error returned by the server';
         UnsuccessfullResponseErr: Label '%1: %2\%3', Comment = '%1 - Http Status Code, %2 - Reason Code, %3 - Http Response Text', Locked = true;
+        _LastHttpStatusCode: Integer;
 }

@@ -9,6 +9,8 @@
         JToken: JsonToken;
     begin
         _ConnectionFingerprints.Set(ConnectionID, ConnectionFingerprint);
+        if _RefreshDeferredUntil.ContainsKey(ConnectionID) then
+            _RefreshDeferredUntil.Remove(ConnectionID);
 
         ResponseJson.SelectToken('access_token', JToken);
         if AccessTokens.ContainsKey(ConnectionID) then
@@ -35,7 +37,6 @@
 
     procedure GetToken(ConnectionParameters: Record "NPR DE Audit Setup"; var AccessTokenOut: Text; var RefreshTokenOut: Text; var ConnectionFingerprintOut: Text): Boolean
     var
-        NPRJobQueueMgt: Codeunit "NPR Job Queue Management";
         SelectedAccessToken: Text;
         SelectedRefreshToken: Text;
         ExpirationThresholdDateTime: DateTime;
@@ -54,7 +55,7 @@
         if not AccessTokens.Get(ConnectionID, SelectedAccessToken) or (SelectedAccessToken = '') then
             exit(false);
 
-        ExpirationThresholdDateTime := RoundDateTime(NPRJobQueueMgt.NowWithDelayInSeconds(-120), 1000);
+        ExpirationThresholdDateTime := CurrentDateTime() + ExpirySafetyMarginInSeconds() * 1000;
 
         if AccessTokenExpiryTerm.Get(ConnectionID, SelectedTokenExpiresAt) then
             if (ExpirationThresholdDateTime < SelectedTokenExpiresAt) and (SelectedTokenExpiresAt <> 0DT) then begin
@@ -62,12 +63,76 @@
                 exit(true);
             end;
 
+        if IsRefreshDeferred(ConnectionID) then
+            if GetUnexpiredAccessToken(ConnectionID, ConnectionFingerprintOut, AccessTokenOut) then
+                exit(true);
+
         if RefreshTokens.Get(ConnectionID, SelectedRefreshToken) and (SelectedRefreshToken <> '') then
             if RefreshTokenExpiryTerm.Get(ConnectionID, SelectedTokenExpiresAt) then
                 if (ExpirationThresholdDateTime < SelectedTokenExpiresAt) and (SelectedTokenExpiresAt <> 0DT) then
                     RefreshTokenOut := SelectedRefreshToken;
 
         exit(false);
+    end;
+
+    procedure GetUnexpiredAccessToken(ConnectionID: Guid; ConnectionFingerprint: Text; var AccessTokenOut: Text): Boolean
+    var
+        SelectedAccessToken: Text;
+        SelectedTokenExpiresAt: DateTime;
+    begin
+        AccessTokenOut := '';
+        if not IsCachedForConnection(ConnectionID, ConnectionFingerprint) then
+            exit(false);
+        if not AccessTokens.Get(ConnectionID, SelectedAccessToken) or (SelectedAccessToken = '') then
+            exit(false);
+        if not AccessTokenExpiryTerm.Get(ConnectionID, SelectedTokenExpiresAt) then
+            exit(false);
+        if (SelectedTokenExpiresAt = 0DT) or (SelectedTokenExpiresAt <= CurrentDateTime() + MinimumRemainingLifetimeInSeconds() * 1000) then
+            exit(false);
+        AccessTokenOut := SelectedAccessToken;
+        exit(true);
+    end;
+
+    procedure InvalidateToken(ConnectionID: Guid)
+    begin
+        ClearTokens(ConnectionID);
+    end;
+
+    procedure InvalidateRefreshToken(ConnectionID: Guid)
+    begin
+        if RefreshTokens.ContainsKey(ConnectionID) then
+            RefreshTokens.Remove(ConnectionID);
+        if RefreshTokenExpiryTerm.ContainsKey(ConnectionID) then
+            RefreshTokenExpiryTerm.Remove(ConnectionID);
+    end;
+
+    procedure DeferRefresh(ConnectionID: Guid)
+    begin
+        _RefreshDeferredUntil.Set(ConnectionID, CurrentDateTime() + RefreshRetryDelayInSeconds() * 1000);
+    end;
+
+    local procedure IsRefreshDeferred(ConnectionID: Guid): Boolean
+    var
+        DeferredUntil: DateTime;
+    begin
+        if not _RefreshDeferredUntil.Get(ConnectionID, DeferredUntil) then
+            exit(false);
+        exit(CurrentDateTime() < DeferredUntil);
+    end;
+
+    local procedure MinimumRemainingLifetimeInSeconds(): Integer
+    begin
+        exit(10);
+    end;
+
+    local procedure RefreshRetryDelayInSeconds(): Integer
+    begin
+        exit(30);
+    end;
+
+    local procedure ExpirySafetyMarginInSeconds(): Integer
+    begin
+        exit(120);
     end;
 
     local procedure IsCachedForConnection(ConnectionID: Guid; ConnectionFingerprint: Text): Boolean
@@ -91,6 +156,8 @@
             RefreshTokens.Remove(ConnectionID);
         if RefreshTokenExpiryTerm.ContainsKey(ConnectionID) then
             RefreshTokenExpiryTerm.Remove(ConnectionID);
+        if _RefreshDeferredUntil.ContainsKey(ConnectionID) then
+            _RefreshDeferredUntil.Remove(ConnectionID);
     end;
 
     [NonDebuggable]
@@ -118,4 +185,5 @@
         RefreshTokens: Dictionary of [Guid, Text];
         AccessTokenExpiryTerm: Dictionary of [Guid, DateTime];
         RefreshTokenExpiryTerm: Dictionary of [Guid, DateTime];
+        _RefreshDeferredUntil: Dictionary of [Guid, DateTime];
 }
