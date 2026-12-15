@@ -11,6 +11,7 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         _SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         _SpfyIntegrationEvents: Codeunit "NPR Spfy Integration Events";
         _SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
+        _SpfyCardDetailsMgt: Codeunit "NPR Spfy Card Details Mgt.";
         _GraphQLClient: Interface "NPR Spfy IGraphQL Client";
         _PaymentEventType: Option " ",Capture,Refund,Cancel;
         _CurrencyRetrieved: Boolean;
@@ -420,7 +421,7 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         exit(true);
     end;
 
-    local procedure GetTransactionsAndUpdatePmtLines(var SpfyTask: Record "NPR Spfy Task"; StopOnRequestError: Boolean) Success: Boolean
+    internal procedure GetTransactionsAndUpdatePmtLines(var SpfyTask: Record "NPR Spfy Task"; StopOnRequestError: Boolean) Success: Boolean
     var
         TempSpfyTransactionBuffer: Record "NPR Spfy Transaction Buffer" temporary;
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
@@ -444,6 +445,8 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         ShopifyResponse.SelectToken('data.order.transactions', Transactions);
         if not Transactions.IsArray() then
             exit;
+        // Before the payment lines are written, so no lock is held while the payment provider answers.
+        _SpfyCardDetailsMgt.EnrichNewPayments(Transactions.AsArray(), SpfyTask."Store Code", SpfyTask."Record ID");
         foreach Transaction in Transactions.AsArray() do
             ProcessTransaction(Transaction, SpfyTask, TempSpfyTransactionBuffer);
         UpdatePmtLines(SpfyTask, Transactions.AsArray(), TempSpfyTransactionBuffer);
@@ -622,7 +625,7 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
                                     if IsSaleTransaction(SpfyTransactionBuffer.Kind) then
                                         GiftCardTransaction := AddGiftCardPaymentLine(Transaction, PaymentLineParam, PaymentLine);
                                     if not GiftCardTransaction then begin
-                                        InitCreditCardPaymentLine(Transaction, PaymentLineParam, PaymentLine, DisplayReference);
+                                        InitCreditCardPaymentLine(Transaction, OrderTransactions, PaymentLineParam, PaymentLine, DisplayReference);
                                         PaymentLine."No." := SpfyTransactionBuffer."Transaction ID";
                                         PaymentLine.Insert(true);
                                     end;
@@ -714,11 +717,17 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         exit(ExternalReferenceNo);
     end;
 
-    local procedure InitCreditCardPaymentLine(Transaction: JsonToken; PaymentLineParam: Record "NPR Magento Payment Line"; var PaymentLine: Record "NPR Magento Payment Line"; DisplayReference: Code[50])
+    internal procedure SetCardDetailsProvider(Provider: Interface "NPR Spfy ICard Details Provider")
+    begin
+        _SpfyCardDetailsMgt.SetProvider(Provider);
+    end;
+
+    local procedure InitCreditCardPaymentLine(Transaction: JsonToken; OrderTransactions: JsonArray; PaymentLineParam: Record "NPR Magento Payment Line"; var PaymentLine: Record "NPR Magento Payment Line"; DisplayReference: Code[50])
     var
         PaymentMapping: Record "NPR Magento Payment Mapping";
         PaymentMethod: Record "Payment Method";
     begin
+        _SpfyCardDetailsMgt.EnrichTransaction(Transaction, OrderTransactions, PaymentLineParam."Source No.");
         GetPaymentMapping(Transaction, PaymentLineParam."Source No.", PaymentMapping);
         PaymentMapping.TestField("Payment Method Code");
         PaymentMethod.Get(PaymentMapping."Payment Method Code");
@@ -797,20 +806,35 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         PaymentLine.Amount := ExpectedPaymentAmount;
     end;
 
+    /// <summary>
+    /// Copies the card Shopify reports. A field Shopify leaves empty keeps its value, so a capture refresh does not wipe card details
+    /// that were looked up at the payment provider when the line was created.
+    /// </summary>
     local procedure SetPaymentCardDetails(Transaction: JsonToken; var PaymentLine: Record "NPR Magento Payment Line")
     var
         CardNumber: Text;
+        CardCompany: Text;
+        ExpirationMonth: Text;
+        ExpirationYear: Text;
     begin
         CardNumber := _JsonHelper.GetJText(Transaction, 'paymentDetails.number', false);
-        if StrLen(CardNumber) <= 4 then
+        if CardNumber <> '' then
+            if StrLen(CardNumber) <= 4 then
 #pragma warning disable AA0139
-            PaymentLine."Card Summary" := CardNumber
+                PaymentLine."Card Summary" := CardNumber
 #pragma warning restore AA0139
-        else
-            PaymentLine."Card Summary" := CopyStr(CardNumber, StrLen(CardNumber) - 3, 4);
+            else
+                PaymentLine."Card Summary" := CopyStr(CardNumber, StrLen(CardNumber) - 3, 4);
+        CardCompany := _JsonHelper.GetJText(Transaction, 'paymentDetails.company', MaxStrLen(PaymentLine.Brand), false);
+        if CardCompany <> '' then
 #pragma warning disable AA0139
-        PaymentLine.Brand := _JsonHelper.GetJText(Transaction, 'paymentDetails.company', MaxStrLen(PaymentLine.Brand), false);
-        PaymentLine."Expiry Date Text" := StrSubstNo('%1/%2', _JsonHelper.GetJText(Transaction, 'paymentDetails.expirationMonth', false).PadLeft(2, '0'), _JsonHelper.GetJText(Transaction, 'paymentDetails.expirationYear', false));
+            PaymentLine.Brand := CardCompany;
+#pragma warning restore AA0139
+        ExpirationMonth := _JsonHelper.GetJText(Transaction, 'paymentDetails.expirationMonth', false);
+        ExpirationYear := _JsonHelper.GetJText(Transaction, 'paymentDetails.expirationYear', false);
+        if (ExpirationMonth <> '') or (ExpirationYear <> '') then
+#pragma warning disable AA0139
+            PaymentLine."Expiry Date Text" := StrSubstNo('%1/%2', ExpirationMonth.PadLeft(2, '0'), ExpirationYear);
 #pragma warning restore AA0139
 
         _SpfyIntegrationEvents.OnAfterSetPaymentCardDetails(Transaction, PaymentLine);

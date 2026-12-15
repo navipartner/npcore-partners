@@ -766,6 +766,7 @@ table 6150810 "NPR Spfy Store"
         SpfyAllowedFinStatus: Record "NPR Spfy Allowed Fin. Status";
         SpfyDataSyncPointer: Record "NPR Spfy Data Sync. Pointer";
         SpfyPOSEntryRefund: Record "NPR Spfy POS Entry Refund";
+        SpfyCardDetailsSource: Record "NPR Spfy Card Details Source";
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
         SpfyTaskJQSetup: Codeunit "NPR Spfy Task JQ Setup";
         SpfyTaskQueue: Codeunit "NPR Spfy Task Queue";
@@ -787,6 +788,10 @@ table 6150810 "NPR Spfy Store"
         SpfyPOSEntryRefund.SetRange("Shopify Store Code", Rec.Code);
         if not SpfyPOSEntryRefund.IsEmpty() then
             SpfyPOSEntryRefund.DeleteAll();
+        // With the trigger, so each source also removes its API key from Isolated Storage.
+        SpfyCardDetailsSource.SetRange("Store Code", Rec.Code);
+        if not SpfyCardDetailsSource.IsEmpty() then
+            SpfyCardDetailsSource.DeleteAll(true);
 
 #if not BC17 and not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         // BC23+ ecommerce JQs are monitored (not NP-protected); the refresher would otherwise heal a

@@ -759,6 +759,15 @@ page 6184704 "NPR Spfy Store Card"
                 RunObject = Page "NPR Spfy Sales Channels";
                 RunPageLink = "Shopify Store Code" = field(Code);
             }
+            action(CardDetailsSources)
+            {
+                Caption = 'Card Details Sources';
+                ToolTip = 'View and set up the payment gateways whose card details are looked up at the payment provider, because Shopify does not send them. The card company found picks the payment mapping.';
+                ApplicationArea = NPRShopify;
+                Image = CreditCard;
+                RunObject = Page "NPR Spfy Card Details Sources";
+                RunPageLink = "Store Code" = field(Code);
+            }
             action(LegacyReturnQueue)
             {
                 Caption = 'Shopify Legacy Return Queue';

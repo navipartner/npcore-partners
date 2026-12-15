@@ -43,6 +43,8 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
 
         if ShouldSkipEcommerceDocumentImport(SpfyEventLogEntry, ShopifyResponse) then
             Error(GetLastErrorText());
+        // Before the entry is written, so its lock is not held while the payment provider answers; the stored order data keeps the cards.
+        LookUpNewPaymentCards(SpfyEventLogEntry, ShopifyResponse);
         if Replayed then
             exit;
         SpfyEventLogEntry.CalcFields("Order Data");
@@ -913,6 +915,37 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         _GraphQLClientSet := true;
     end;
 
+    internal procedure SetCardDetailsProvider(Provider: Interface "NPR Spfy ICard Details Provider")
+    begin
+        _SpfyCardDetailsMgt.SetProvider(Provider);
+    end;
+
+    /// <summary>
+    /// Looks up the cards of the order's payments that will get a new payment line: all of them while the Ecommerce document does not
+    /// exist yet, only those without a line on its sales order once it does, and none when it has no sales order to add lines to or
+    /// when the read is postponed.
+    /// </summary>
+    local procedure LookUpNewPaymentCards(SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; ShopifyResponse: JsonToken)
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        NoDocument: RecordId;
+    begin
+        // A postponed read (gift cards not ready yet) builds nothing, and a provider error here would replace the postponement.
+        if SpfyEventLogEntry.Postponed then
+            exit;
+        if not SpfyEventLogDocProcessr.EcommerceDocAlreadyProcessed(SpfyEventLogEntry, EcomSalesHeader, false) then begin
+            _SpfyCardDetailsMgt.EnrichDocumentTransactions(ShopifyResponse, SpfyEventLogEntry."Store Code", NoDocument);
+            exit;
+        end;
+        if EcomSalesHeader."Created Doc No." = '' then
+            exit;
+        if not SalesHeader.Get(SpfyEventLogDocProcessr.MapSalesDocumentType(SpfyEventLogEntry."Document Type"), EcomSalesHeader."Created Doc No.") then
+            exit;
+        _SpfyCardDetailsMgt.EnrichDocumentTransactions(ShopifyResponse, SpfyEventLogEntry."Store Code", SalesHeader.RecordId());
+    end;
+
     local procedure GetGraphQLClient(): Interface "NPR Spfy IGraphQL Client"
     var
         DefaultGraphQLClient: Codeunit "NPR Spfy GraphQL Client";
@@ -929,6 +962,7 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         SpfyCommunicationHandler: Codeunit "NPR Spfy Communication Handler";
         OrderMgt: Codeunit "NPR Spfy Order Mgt.";
         _FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache";
+        _SpfyCardDetailsMgt: Codeunit "NPR Spfy Card Details Mgt.";
         _ShopifyResponse: JsonToken;
         _HasExternalCache: Boolean;
         _GraphQLClient: Interface "NPR Spfy IGraphQL Client";

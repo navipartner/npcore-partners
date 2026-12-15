@@ -608,7 +608,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
                 ShopifyTransactionKind := JsonHelper.GetJText(PaymentLineJsonToken, 'kind', false).ToUpper();
                 if JsonHelper.GetJText(PaymentLineJsonToken, 'status', true).ToUpper() = 'SUCCESS' then
                     if SpfyCapturePayment.IsAuthorizationTransaction(ShopifyTransactionKind) or SpfyCapturePayment.IsSaleTransaction(ShopifyTransactionKind) then
-                        InsertEcommerceSalesPaymentLine(PaymentLineJsonToken, EcomSalesHeader, LogEntry);
+                        InsertEcommerceSalesPaymentLine(PaymentLineJsonToken, PaymentLinesJsonToken.AsArray(), EcomSalesHeader, LogEntry);
             end;
         IsHandled := false;
         SpfyIntegrationEvents.OnAfterInsertEcommercePaymentLines(LogEntry."Store Code", PaymentLinesJsonToken, EcomSalesHeader, IsHandled);
@@ -636,7 +636,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         SpfyIntegrationEvents.OnAfterUpdatePaymentLines(LogEntry."Store Code", PaymentLinesJsonToken, SalesHeader, Handled);
     end;
 
-    local procedure InsertEcommerceSalesPaymentLine(PaymentLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry")
+    local procedure InsertEcommerceSalesPaymentLine(PaymentLineJsonToken: JsonToken; OrderTransactions: JsonArray; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry")
     var
         EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
         EcomSalesDocApiAgentV2: Codeunit "NPR EcomSalesDocApiAgentV2";
@@ -647,7 +647,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         EcomSalesPmtLine."External Document No." := EcomSalesHeader."External No.";
         EcomSalesPmtLine."Document Entry No." := EcomSalesHeader."Entry No.";
         EcomSalesPmtLine."Line No." := IncEcomSalesDocUtils.GetSalesDocLastPaymentLineLineNo(EcomSalesHeader) + 10000;
-        ParseEcommerceSalesPaymentLine(PaymentLineJsonToken, EcomSalesPmtLine, LogEntry, EcomSalesHeader);
+        ParseEcommerceSalesPaymentLine(PaymentLineJsonToken, OrderTransactions, EcomSalesPmtLine, LogEntry, EcomSalesHeader);
         CheckIfPaymentLineExists(EcomSalesPmtLine);
         SpfyIntegrationEvents.OnBeforeInsertEcommerceSalesPaymentLine(PaymentLineJsonToken, EcomSalesHeader, EcomSalesPmtLine);
         EcomSalesPmtLine.Insert(true);
@@ -655,7 +655,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             EcomSalesDocApiAgentV2.ReserveVoucher(EcomSalesHeader, EcomSalesPmtLine);
     end;
 
-    local procedure ParseEcommerceSalesPaymentLine(PaymentLineJsonToken: JsonToken; var EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; LogEntry: Record "NPR Spfy Event Log Entry"; EcomSalesHeader: Record "NPR Ecom Sales Header")
+    local procedure ParseEcommerceSalesPaymentLine(PaymentLineJsonToken: JsonToken; OrderTransactions: JsonArray; var EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; LogEntry: Record "NPR Spfy Event Log Entry"; EcomSalesHeader: Record "NPR Ecom Sales Header")
     var
         SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
         SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
@@ -669,10 +669,15 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         if SpfyCapturePayment.IsSaleTransaction(JsonHelper.GetJText(PaymentLineJsonToken, 'kind', false).ToUpper()) then
             GiftCardTransaction := AddVoucherPaymentLine(PaymentLineJsonToken, EcomSalesPmtLine, EcomSalesHeader."External No.");
         if not GiftCardTransaction then
-            InitCreditCardPaymentLine(PaymentLineJsonToken, EcomSalesPmtLine, LogEntry, EcomSalesHeader."External No.");
+            InitCreditCardPaymentLine(PaymentLineJsonToken, OrderTransactions, EcomSalesPmtLine, LogEntry, EcomSalesHeader."External No.");
     end;
 
-    local procedure InitCreditCardPaymentLine(PaymentLineJsonToken: JsonToken; var EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; LogEntry: Record "NPR Spfy Event Log Entry"; ExternalNo: Code[20])
+    internal procedure SetCardDetailsProvider(Provider: Interface "NPR Spfy ICard Details Provider")
+    begin
+        _SpfyCardDetailsMgt.SetProvider(Provider);
+    end;
+
+    local procedure InitCreditCardPaymentLine(PaymentLineJsonToken: JsonToken; OrderTransactions: JsonArray; var EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; LogEntry: Record "NPR Spfy Event Log Entry"; ExternalNo: Code[20])
     var
         PaymentMethod: Record "Payment Method";
         PaymentMapping: Record "NPR Magento Payment Mapping";
@@ -682,6 +687,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         ExternalPaymentMethodNotSetupErr: Label 'External payment method type: %1, external payment method code: %2 is not set up for payment.', Comment = '%1 - external payment method type, %2 - external payment method code', Locked = true;
     begin
         EcomSalesPmtLine."Payment Method Type" := EcomSalesPmtLine."Payment Method Type"::"Payment Method";
+        _SpfyCardDetailsMgt.EnrichTransaction(PaymentLineJsonToken, OrderTransactions, LogEntry."Store Code");
         SpfyCapturePayment.GetPaymentMapping(PaymentLineJsonToken, LogEntry."Store Code", PaymentMapping);
         if not PaymentMethod.Get(PaymentMapping."Payment Method Code") then
             Error(ExternalPaymentMethodNotSetupErr, PaymentMapping."External Payment Type", PaymentMapping."External Payment Method Code");
@@ -2198,6 +2204,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         _SpfyEcomSalesDocPrcssr: Codeunit "NPR Spfy Event Log DocProcessr";
         _SpfyAPIOrderHelper: Codeunit "NPR Spfy Order ApiHelper";
         _IncEcomSalesDocUtils: Codeunit "NPR Ecom Sales Doc Utils";
+        _SpfyCardDetailsMgt: Codeunit "NPR Spfy Card Details Mgt.";
         SpfyIntegrationEvents: Codeunit "NPR Spfy Integration Events";
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         OrderMgt: Codeunit "NPR Spfy Order Mgt.";

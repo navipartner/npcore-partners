@@ -14,6 +14,7 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         SpfyIntegrationEvents: Codeunit "NPR Spfy Integration Events";
         SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
+        _SpfyCardDetailsMgt: Codeunit "NPR Spfy Card Details Mgt.";
         PaymentEventType: Option " ",Capture,Refund,Cancel;
         CurrencyRetrieved: Boolean;
 
@@ -443,6 +444,8 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         ShopifyResponse.SelectToken('data.order.transactions', Transactions);
         if not Transactions.IsArray() then
             exit;
+        // Before the payment lines are written, so no lock is held while the payment provider answers.
+        _SpfyCardDetailsMgt.EnrichNewPayments(Transactions.AsArray(), NcTask."Store Code", NcTask."Record ID");
         foreach Transaction in Transactions.AsArray() do
             ProcessTransaction(Transaction, NcTask, TempSpfyTransactionBuffer);
         UpdatePmtLines(NcTask, Transactions.AsArray(), TempSpfyTransactionBuffer);
@@ -621,7 +624,7 @@ codeunit 6184804 "NPR Spfy Capture Payment"
                                     if IsSaleTransaction(SpfyTransactionBuffer.Kind) then
                                         GiftCardTransaction := AddGiftCardPaymentLine(Transaction, PaymentLineParam, PaymentLine);
                                     if not GiftCardTransaction then begin
-                                        InitCreditCardPaymentLine(Transaction, PaymentLineParam, PaymentLine, DisplayReference);
+                                        InitCreditCardPaymentLine(Transaction, OrderTransactions, PaymentLineParam, PaymentLine, DisplayReference);
                                         PaymentLine."No." := SpfyTransactionBuffer."Transaction ID";
                                         PaymentLine.Insert(true);
                                     end;
@@ -715,11 +718,17 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         exit(ExternalReferenceNo);
     end;
 
-    local procedure InitCreditCardPaymentLine(Transaction: JsonToken; PaymentLineParam: Record "NPR Magento Payment Line"; var PaymentLine: Record "NPR Magento Payment Line"; DisplayReference: Code[50])
+    internal procedure SetCardDetailsProvider(Provider: Interface "NPR Spfy ICard Details Provider")
+    begin
+        _SpfyCardDetailsMgt.SetProvider(Provider);
+    end;
+
+    local procedure InitCreditCardPaymentLine(Transaction: JsonToken; OrderTransactions: JsonArray; PaymentLineParam: Record "NPR Magento Payment Line"; var PaymentLine: Record "NPR Magento Payment Line"; DisplayReference: Code[50])
     var
         PaymentMapping: Record "NPR Magento Payment Mapping";
         PaymentMethod: Record "Payment Method";
     begin
+        _SpfyCardDetailsMgt.EnrichTransaction(Transaction, OrderTransactions, PaymentLineParam."Source No.");
         GetPaymentMapping(Transaction, PaymentLineParam."Source No.", PaymentMapping);
         PaymentMapping.TestField("Payment Method Code");
         PaymentMethod.Get(PaymentMapping."Payment Method Code");
@@ -803,20 +812,35 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         PaymentLine.Amount := ExpectedPaymentAmount;
     end;
 
+    /// <summary>
+    /// Copies the card Shopify reports. A field Shopify leaves empty keeps its value, so a capture refresh does not wipe card details
+    /// that were looked up at the payment provider when the line was created.
+    /// </summary>
     local procedure SetPaymentCardDetails(Transaction: JsonToken; var PaymentLine: Record "NPR Magento Payment Line")
     var
         CardNumber: Text;
+        CardCompany: Text;
+        ExpirationMonth: Text;
+        ExpirationYear: Text;
     begin
         CardNumber := JsonHelper.GetJText(Transaction, 'paymentDetails.number', false);
-        if StrLen(CardNumber) <= 4 then
+        if CardNumber <> '' then
+            if StrLen(CardNumber) <= 4 then
 #pragma warning disable AA0139
-            PaymentLine."Card Summary" := CardNumber
+                PaymentLine."Card Summary" := CardNumber
 #pragma warning restore AA0139
-        else
-            PaymentLine."Card Summary" := CopyStr(CardNumber, StrLen(CardNumber) - 3, 4);
+            else
+                PaymentLine."Card Summary" := CopyStr(CardNumber, StrLen(CardNumber) - 3, 4);
+        CardCompany := JsonHelper.GetJText(Transaction, 'paymentDetails.company', MaxStrLen(PaymentLine.Brand), false);
+        if CardCompany <> '' then
 #pragma warning disable AA0139
-        PaymentLine.Brand := JsonHelper.GetJText(Transaction, 'paymentDetails.company', MaxStrLen(PaymentLine.Brand), false);
-        PaymentLine."Expiry Date Text" := StrSubstNo('%1/%2', JsonHelper.GetJText(Transaction, 'paymentDetails.expirationMonth', false).PadLeft(2, '0'), JsonHelper.GetJText(Transaction, 'paymentDetails.expirationYear', false));
+            PaymentLine.Brand := CardCompany;
+#pragma warning restore AA0139
+        ExpirationMonth := JsonHelper.GetJText(Transaction, 'paymentDetails.expirationMonth', false);
+        ExpirationYear := JsonHelper.GetJText(Transaction, 'paymentDetails.expirationYear', false);
+        if (ExpirationMonth <> '') or (ExpirationYear <> '') then
+#pragma warning disable AA0139
+            PaymentLine."Expiry Date Text" := StrSubstNo('%1/%2', ExpirationMonth.PadLeft(2, '0'), ExpirationYear);
 #pragma warning restore AA0139
 
         SpfyIntegrationEvents.OnAfterSetPaymentCardDetails(Transaction, PaymentLine);
