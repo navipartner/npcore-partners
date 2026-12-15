@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readBcVersions } from './read-bc-versions.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BASELINE_PATH = path.join(REPO_ROOT, 'backend-tests', 'al-runner-baseline.json');
@@ -22,7 +23,14 @@ const bcVerParts = String(appJson.application ?? '27.0.0.0').split('.');
 // Pass BC version (e.g. "27.5", "28.5", "29.0") so al-runner resolves a probed build whose
 // Feature Key rows and platform artifact are measured in al-runner.
 const defaultBcMajor = bcVerParts[0];
-const bcVersion = process.env.AL_RUNNER_BC_VERSION || defaultBcMajor;
+let defaultBcVersion = defaultBcMajor;
+try {
+  const matched = readBcVersions().find((entry) => entry.bc === defaultBcMajor);
+  if (matched?.al_runner) defaultBcVersion = matched.al_runner;
+} catch {
+  // Fall back to Application/app.json major version.
+}
+const bcVersion = process.env.AL_RUNNER_BC_VERSION || defaultBcVersion;
 const bcMajor = String(bcVersion).split('.')[0];
 
 const outDir = path.join(REPO_ROOT, 'test-results', `backend-al-bc${bcVersion}-${featureMode}`);
