@@ -120,11 +120,8 @@ page 6184580 "NPR DocLXCityCardLocation"
                 trigger OnAction()
                 var
                     CityCard: Codeunit "NPR DocLXCityCard";
-                    StateCode: Code[10];
-                    StateMessage: Text;
                 begin
-                    CityCard.CheckServiceHealth(Rec.CityCode, StateCode, StateMessage);
-                    Message('Service returned code: %1 - %2', StateCode, StateMessage)
+                    Message('%1', CityCard.CheckService(Rec.CityCode));
                 end;
             }
             action(PublishedWebService)

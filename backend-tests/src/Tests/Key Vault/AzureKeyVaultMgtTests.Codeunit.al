@@ -15,6 +15,7 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
         _GraphEMailTok: Label 'kvtest@example.com', Locked = true;
         _CapturedUrl: Text;
         _CapturedCode: Text;
+        _CapturedRequestCount: Integer;
         _InjectedSecretNames: List of [Text];
 
     [Test]
@@ -80,6 +81,7 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
         RemoveInjectedSecrets();
 
         _Assert.IsTrue(_CapturedUrl.StartsWith('https://ftpaf.azurewebsites.net/api/ListDirectory'), StrSubstNo('The FTP request went to %1 instead of the fixed FTP address.', _CapturedUrl));
+        _Assert.AreEqual(1, _CapturedRequestCount, 'The FTP listing must send one request only.');
         _Assert.AreNotEqual('', _CapturedCode, 'The FTP function code from the Key Vault must be sent with the request.');
         _Assert.IsFalse(_CapturedCode.Contains('://'), 'The FTP code must be the function code, not an address from an old Key Vault entry.');
     end;
@@ -89,19 +91,32 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
     procedure DocLXValidationIgnoresInjectedAddress()
     var
         DocLXCityCard: Codeunit "NPR DocLXCityCard";
+        FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
         EntryNo: Integer;
     begin
+        // [SCENARIO] A validation with an injected proxy address sends its one request to DocLX in direct mode and to the fixed function address in function mode.
         Initialize();
+        // [GIVEN] S8.a: a Copenhagen demo setup with the 32-byte cipher key 0123456789ABCDEF0123456789ABCDEF, the function key and the injected address DocLXCityCardProxyUrl
         CreateDocLXSetup();
         InjectSecret('DocLXCityCardCopenhagenDemoHost', 'host.example.com');
-        InjectSecret('DocLXCityCardCopenhagenDemoCipherKey', 'test-cipher-key');
+        InjectSecret('DocLXCityCardCopenhagenDemoCipherKey', '0123456789ABCDEF0123456789ABCDEF');
         InjectSecret('DocLXCityCardProxyUrl', _AttackerUrlTok + '/api/cityCard?code=attacker');
         InjectSecret('DocLXCityCardProxyUrlCode', 'test-code');
 
+        // [WHEN] The card is validated
         DocLXCityCard.ValidateCityCard('KV-CARD-1', _CityCodeTok, _LocationCodeTok, '', EntryNo);
         RemoveInjectedSecrets();
 
+        // [THEN] In direct mode the one request goes to the DocLX validate address of the host secret
+        if FeatureFlagsManagement.IsEnabled('docLxCityCardDirectCall') then begin
+            _Assert.IsTrue(_CapturedUrl.StartsWith('https://host.example.com/v1.1/coupon/validate/'), StrSubstNo('S8.a: the DocLX validation request went to %1 instead of https://host.example.com/v1.1/coupon/validate/', _CapturedUrl));
+            _Assert.AreEqual(1, _CapturedRequestCount, 'S8.a: requests sent by one validation in direct mode');
+            exit;
+        end;
+
+        // [THEN] In function mode the request goes to the fixed function address with the function code
         _Assert.IsTrue(_CapturedUrl.StartsWith('https://npdoclxcitycardapi.azurewebsites.net/api/cityCard'), StrSubstNo('The DocLX validation request went to %1 instead of the fixed DocLX address.', _CapturedUrl));
+        _Assert.AreEqual(1, _CapturedRequestCount, 'S8.a: requests sent by one validation in function mode');
         _Assert.AreNotEqual('', _CapturedCode, 'The DocLX function code from the Key Vault must be sent with the validation request.');
         _Assert.IsFalse(_CapturedCode.Contains('://'), 'The DocLX code must be the function code, not an address from the old DocLXCityCardProxyUrl entry.');
     end;
@@ -224,6 +239,7 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
 
     local procedure CaptureRequest(Path: Text; QueryParameters: Dictionary of [Text, Text])
     begin
+        _CapturedRequestCount += 1;
         if _CapturedUrl <> '' then
             exit;
         _CapturedUrl := Path;
@@ -235,6 +251,7 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
     begin
         _CapturedUrl := '';
         _CapturedCode := '';
+        _CapturedRequestCount := 0;
         RemoveInjectedSecrets();
     end;
 

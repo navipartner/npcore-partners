@@ -5,10 +5,18 @@ codeunit 6184830 "NPR DocLXCityCard"
     var
         _ErrorJsonLabel: Label '{"state": {"code": %1, "message": "%2"}}', Locked = true;
         _ValidationFailed: Label 'Card validation failed %1:';
+        _HostSecretNameTok: Label 'DocLXCityCard%1%2Host', Locked = true, Comment = '%1 = city name, %2 = environment name';
+        _CipherKeySecretNameTok: Label 'DocLXCityCard%1%2CipherKey', Locked = true, Comment = '%1 = city name, %2 = environment name';
 
     internal procedure ValidateCityCard(CardNumber: Code[20]; CityCode: Code[10]; LocationCode: Code[10]; PosUnitNo: Code[10]; var EntryNo: Integer) Result: JsonObject
     var
         CityCardLocation: Record "NPR DocLXCityCardLocation";
+        Client: Codeunit "NPR DocLX City Card Client";
+        Sentry: Codeunit "NPR Sentry";
+        ErrorText: Text;
+        CallStack: Text;
+        LastErrorText: Text;
+        DirectCall: Boolean;
     begin
         EntryNo := -1;
         if (not ValidateSetup(CardNumber, CityCode, LocationCode, Result)) then
@@ -17,11 +25,17 @@ codeunit 6184830 "NPR DocLXCityCard"
         CityCardLocation.Get(CityCode, LocationCode);
 
         EntryNo := CreateValidationLog(CardNumber, CityCode, LocationCode, PosUnitNo);
-        if (ValidateCard(CardNumber, CityCode, CityCardLocation.CityCardLocationId, Result)) then begin
+        DirectCall := UseDirectCall();
+        if (ValidateCard(CardNumber, CityCode, CityCardLocation.CityCardLocationId, DirectCall, Result)) then begin
             UpdateLogValidate(EntryNo, Result);
         end else begin
-            Result.ReadFrom(StrSubstNo(_ErrorJsonLabel, 5100, StrSubstNo(_ValidationFailed, StripQuotes(GetLastErrorText()))));
+            Sentry.GetLastErrorInEnglish(ErrorText, CallStack);
+            LastErrorText := GetLastErrorText();
+            Result.ReadFrom(StrSubstNo(_ErrorJsonLabel, 5100, StrSubstNo(_ValidationFailed, StripQuotes(LastErrorText))));
             UpdateLogValidate(EntryNo, Result);
+            if DirectCall then
+                if not Client.IsCallerInputError(LastErrorText) then
+                    SendDirectCallFailure('validate', CityCode, 5100, ErrorText, CallStack);
         end;
 
     end;
@@ -30,6 +44,13 @@ codeunit 6184830 "NPR DocLXCityCard"
     var
         CityCardLocation: Record "NPR DocLXCityCardLocation";
         LogEntry: Record "NPR DocLXCityCardHistory";
+        Client: Codeunit "NPR DocLX City Card Client";
+        Sentry: Codeunit "NPR Sentry";
+        ErrorText: Text;
+        CallStack: Text;
+        LastErrorText: Text;
+        DirectCall: Boolean;
+        DirectCallFailed: Boolean;
         NotFound: Label 'Card validation entry not found for card: %1';
     begin
         EntryNo := -1;
@@ -51,13 +72,20 @@ codeunit 6184830 "NPR DocLXCityCard"
         end;
 
         EntryNo := LogEntry.EntryNo;
-        if (RedeemCard(CardNumber, CityCode, CityCardLocation.CityCardLocationId, LogEntry.ValidatedAtDateTimeUtc, LogEntry.POSUnitNo, Result)) then begin
+        DirectCall := UseDirectCall();
+        if (RedeemCard(CardNumber, CityCode, CityCardLocation.CityCardLocationId, LogEntry.ValidatedAtDateTimeUtc, LogEntry.POSUnitNo, DirectCall, Result)) then begin
             UpdateLogRedemption(LogEntry.EntryNo, Result);
         end else begin
-            Result.ReadFrom(StrSubstNo(_ErrorJsonLabel, 5200, StrSubstNo(_ValidationFailed, StripQuotes(GetLastErrorText()))));
+            Sentry.GetLastErrorInEnglish(ErrorText, CallStack);
+            LastErrorText := GetLastErrorText();
+            Result.ReadFrom(StrSubstNo(_ErrorJsonLabel, 5200, StrSubstNo(_ValidationFailed, StripQuotes(LastErrorText))));
             UpdateLogRedemption(LogEntry.EntryNo, Result);
+            DirectCallFailed := DirectCall;
         end;
         Commit();
+        if DirectCallFailed then
+            if not Client.IsCallerInputError(LastErrorText) then
+                SendDirectCallFailure('redeem', CityCode, 5200, ErrorText, CallStack);
     end;
 
     internal procedure AcquireCoupon(CardNumber: Code[20]; CityCode: Code[10]; LocationCode: Code[10]; SalesDocumentNo: Code[20]; var EntryNo: Integer) Result: JsonObject
@@ -489,9 +517,206 @@ codeunit 6184830 "NPR DocLXCityCard"
                     exit(JToken.AsValue().AsInteger());
     end;
 
+    // Delete with the Azure Function route (see the region "Azure Function route").
+    local procedure UseDirectCall(): Boolean
+    var
+        FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
+    begin
+        exit(FeatureFlagsManagement.IsEnabled('docLxCityCardDirectCall'));
+    end;
+
     [TryFunction]
     [NonDebuggable]
-    local procedure ValidateCard(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; var Result: JsonObject)
+    local procedure ValidateCard(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; DirectCall: Boolean; var Result: JsonObject)
+    begin
+        if DirectCall then
+            ValidateCardDirect(CardNumber, CityCode, LocationId, Result)
+        else
+            ValidateCardViaFunction(CardNumber, CityCode, LocationId, Result);
+    end;
+
+    [TryFunction]
+    [NonDebuggable]
+    local procedure RedeemCard(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; ValidationTimeUtc: Text[30]; PosUnitNo: Code[20]; DirectCall: Boolean; var Result: JsonObject)
+    begin
+        if DirectCall then
+            RedeemCardDirect(CardNumber, CityCode, LocationId, ValidationTimeUtc, PosUnitNo, Result)
+        else
+            RedeemCardViaFunction(CardNumber, CityCode, LocationId, ValidationTimeUtc, PosUnitNo, Result);
+    end;
+
+    internal procedure CheckService(CityCode: Code[10]): Text
+    begin
+        if UseDirectCall() then
+            exit(CheckServiceDirect(CityCode));
+        exit(CheckServiceViaFunction(CityCode));
+    end;
+
+    [NonDebuggable]
+    local procedure ValidateCardDirect(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; var Result: JsonObject)
+    var
+        Client: Codeunit "NPR DocLX City Card Client";
+        Sentry: Codeunit "NPR Sentry";
+        Span: Codeunit "NPR Sentry Span";
+        HostName: Text;
+        CipherKey: SecretText;
+    begin
+        Sentry.StartSpan(Span, 'bc.doclxcitycard.validate-card-get-setup');
+        HostName := GetCityCardSecret(CityCode, _HostSecretNameTok);
+        CipherKey := Client.CheckAndWrapCipherKey(GetCityCardSecret(CityCode, _CipherKeySecretNameTok));
+        Span.Finish();
+
+        Sentry.StartSpan(Span, 'bc.doclxcitycard.validate-card-send-request');
+        Client.Validate(HostName, CipherKey, CardNumber, LocationId, Result);
+        Span.Finish();
+    end;
+
+    [NonDebuggable]
+    local procedure RedeemCardDirect(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; ValidationTimeUtc: Text[30]; PosUnitNo: Code[20]; var Result: JsonObject)
+    var
+        Client: Codeunit "NPR DocLX City Card Client";
+        Sentry: Codeunit "NPR Sentry";
+        Span: Codeunit "NPR Sentry Span";
+        HostName: Text;
+        CipherKey: SecretText;
+    begin
+        Sentry.StartSpan(Span, 'bc.doclxcitycard.redeem-card-get-setup');
+        HostName := GetCityCardSecret(CityCode, _HostSecretNameTok);
+        CipherKey := Client.CheckAndWrapCipherKey(GetCityCardSecret(CityCode, _CipherKeySecretNameTok));
+        Span.Finish();
+
+        Sentry.StartSpan(Span, 'bc.doclxcitycard.redeem-card-send-request');
+        Client.Redeem(HostName, CipherKey, CardNumber, LocationId, ValidationTimeUtc, PosUnitNo, Result);
+        Span.Finish();
+    end;
+
+    local procedure SendDirectCallFailure(Operation: Text; CityCode: Code[10]; ResultCode: Integer; ErrorText: Text; CallStack: Text)
+    var
+        Sentry: Codeunit "NPR Sentry";
+        OwnsTransaction: Boolean;
+        DirectCallFailedLbl: Label 'DocLX City Card direct %1 call for city %2 failed and stored result code %3. Error: %4', Locked = true;
+    begin
+        OwnsTransaction := not Sentry.HasActiveTransaction();
+        if OwnsTransaction then
+            Sentry.InitScopeAndTransaction('DocLX City Card direct call failed', 'bc.doclxcitycard.direct-call-failed');
+        Sentry.AddTransactionTag('operation', Operation);
+        Sentry.AddTransactionTag('city_code', CityCode);
+        Sentry.AddTransactionTag('result_code', Format(ResultCode));
+        Sentry.AddError(StrSubstNo(DirectCallFailedLbl, Operation, CityCode, ResultCode, ErrorText), CallStack);
+        if OwnsTransaction then
+            Sentry.FinalizeScope();
+    end;
+
+    local procedure CheckServiceDirect(CityCode: Code[10]): Text
+    var
+        Client: Codeunit "NPR DocLX City Card Client";
+    begin
+        exit(Client.CheckReachability(GetCityCardSecret(CityCode, _HostSecretNameTok)));
+    end;
+
+    [NonDebuggable]
+    local procedure GetCityCardSecret(CityCode: Code[10]; SecretNamePattern: Text): Text
+    var
+        AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
+        CityName: Text;
+        EnvironmentName: Text;
+        SecretName: Text;
+        SecretValue: Text;
+        SetupNotValidErr: Label 'City Card setup not found or not valid for city: %1', Comment = '%1 = city code';
+        GetSecretFailedErr: Label 'Failed to retrieve Azure KeyVault secret %1', Comment = '%1 = Azure KeyVault secret name';
+    begin
+        if not GetSetup(CityCode, CityName, EnvironmentName) then
+            Error(SetupNotValidErr, CityCode);
+        SecretName := StrSubstNo(SecretNamePattern, CityName, EnvironmentName);
+        if not AzureKeyVaultMgt.TryGetAzureKeyVaultSecret(SecretName, SecretValue) then
+            Error(GetSecretFailedErr, SecretName);
+        exit(SecretValue);
+    end;
+
+    [TryFunction]
+    local procedure SendGetRequest(Url: Text; var Result: JsonObject)
+    var
+        Client: HttpClient;
+        Request: HttpRequestMessage;
+        Response: HttpResponseMessage;
+        Headers: HttpHeaders;
+        ResponseText: Text;
+    begin
+
+        Request.GetHeaders(Headers);
+        Headers.Add('Accept', '*/*');
+
+        Request.Method('GET');
+        Request.SetRequestUri(Url);
+
+        Client.Timeout(15000);
+        if (not Client.Send(Request, Response)) then
+            Error(GetLastErrorText());
+
+        if (not Response.IsSuccessStatusCode()) then
+            Error('%1 - %2', Response.HttpStatusCode, Response.ReasonPhrase);
+
+        Response.Content.ReadAs(ResponseText);
+        if (not Result.ReadFrom(ResponseText)) then
+            Error('Invalid response from City Card Solution: %1', ResponseText);
+
+    end;
+
+    [NonDebuggable]
+    local procedure GetArticleEndpoint(CityCode: Code[10]) ArticleUrl: Text
+    var
+        CityName: Text;
+        EnvironmentName: Text;
+        AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
+        ArticleRestEndpoint: Label 'DocLXCityCard%1%2Article', Locked = true, Comment = 'The key name in Azure Key Vault for the validation endpoint, 1=CityName, 2=Environment';
+    begin
+        if (not GetSetup(CityCode, CityName, EnvironmentName)) then
+            Error('City Card setup not found or not valid for city: %1', CityCode);
+
+        ArticleUrl := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(ArticleRestEndpoint, CityName, EnvironmentName));
+    end;
+
+    local procedure GetSetup(CityCode: Code[10]; var CityName: Text; var EnvironmentName: Text): Boolean
+    var
+        CityCardSetup: Record "NPR DocLXCityCardSetup";
+    begin
+        if not CityCardSetup.Get(CityCode) then
+            exit;
+
+        if (CityCardSetup.City = CityCardSetup.City::NOT_SELECTED) then
+            exit;
+
+        // Set the city name based on the selected city - must not be translated
+        case CityCardSetup.City of
+            CityCardSetup.City::COPENHAGEN:
+                CityName := 'Copenhagen';
+            CityCardSetup.City::OSLO:
+                CityName := 'Oslo';
+            else
+                exit;
+        end;
+
+        // Set the environment - must not be translated
+        case CityCardSetup.Environment of
+            CityCardSetup.Environment::DEMO:
+                EnvironmentName := 'Demo';
+            CityCardSetup.Environment::PRODUCTION:
+                EnvironmentName := 'Prod';
+            else
+                exit
+        end;
+
+        exit(true);
+    end;
+
+    local procedure StripQuotes(Text: Text): Text
+    begin
+        exit(Text.Replace('"', ''''));
+    end;
+
+    #region Azure Function route: delete together with UseDirectCall and the flag docLxCityCardDirectCall
+    [NonDebuggable]
+    local procedure ValidateCardViaFunction(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; var Result: JsonObject)
     var
         MessageBody: JsonObject;
         ProxyUrl: Text;
@@ -519,10 +744,8 @@ codeunit 6184830 "NPR DocLXCityCard"
         Span.Finish();
     end;
 
-
-    [TryFunction]
     [NonDebuggable]
-    local procedure RedeemCard(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; ValidationTimeUtc: Text[30]; PosUnitNo: Code[20]; var Result: JsonObject)
+    local procedure RedeemCardViaFunction(CardNumber: Code[20]; CityCode: Code[10]; LocationId: Integer; ValidationTimeUtc: Text[30]; PosUnitNo: Code[20]; var Result: JsonObject)
     var
         MessageBody: JsonObject;
         ProxyUrl: Text;
@@ -551,6 +774,16 @@ codeunit 6184830 "NPR DocLXCityCard"
         Sentry.StartSpan(Span, 'bc.doclxcitycard.redeem-card-send-request');
         SendProxyRequest(ProxyUrl, PayloadText, Result);
         Span.Finish();
+    end;
+
+    local procedure CheckServiceViaFunction(CityCode: Code[10]): Text
+    var
+        StateCode: Code[10];
+        StateMessage: Text;
+        ServiceReturnedMsg: Label 'Service returned code: %1 - %2', Comment = '%1 = result code, %2 = result message';
+    begin
+        CheckServiceHealth(CityCode, StateCode, StateMessage);
+        exit(StrSubstNo(ServiceReturnedMsg, StateCode, StateMessage));
     end;
 
     internal procedure CheckServiceHealth(CityCode: Code[10]; var StateCode: Code[10]; var StateMessage: Text)
@@ -634,50 +867,6 @@ codeunit 6184830 "NPR DocLXCityCard"
 
     end;
 
-    [TryFunction]
-    local procedure SendGetRequest(Url: Text; var Result: JsonObject)
-    var
-        Client: HttpClient;
-        Request: HttpRequestMessage;
-        Response: HttpResponseMessage;
-        Headers: HttpHeaders;
-        ResponseText: Text;
-    begin
-
-        Request.GetHeaders(Headers);
-        Headers.Add('Accept', '*/*');
-
-        Request.Method('GET');
-        Request.SetRequestUri(Url);
-
-        Client.Timeout(15000);
-        if (not Client.Send(Request, Response)) then
-            Error(GetLastErrorText());
-
-        if (not Response.IsSuccessStatusCode()) then
-            Error('%1 - %2', Response.HttpStatusCode, Response.ReasonPhrase);
-
-        Response.Content.ReadAs(ResponseText);
-        if (not Result.ReadFrom(ResponseText)) then
-            Error('Invalid response from City Card Solution: %1', ResponseText);
-
-    end;
-
-    [NonDebuggable]
-    local procedure GetArticleEndpoint(CityCode: Code[10]) ArticleUrl: Text
-    var
-        CityName: Text;
-        EnvironmentName: Text;
-        AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
-        ArticleRestEndpoint: Label 'DocLXCityCard%1%2Article', Locked = true, Comment = 'The key name in Azure Key Vault for the validation endpoint, 1=CityName, 2=Environment';
-    begin
-        if (not GetSetup(CityCode, CityName, EnvironmentName)) then
-            Error('City Card setup not found or not valid for city: %1', CityCode);
-
-        ArticleUrl := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(ArticleRestEndpoint, CityName, EnvironmentName));
-    end;
-
-
     [NonDebuggable]
     local procedure GetHelloEndpointAndKeys(
         CityCode: Code[10];
@@ -688,7 +877,6 @@ codeunit 6184830 "NPR DocLXCityCard"
         AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
         CityName: Text;
         EnvironmentName: Text;
-        HostKeyName: Label 'DocLXCityCard%1%2Host', Locked = true, Comment = 'The key name in Azure Key Vault for the validation endpoint, 1=CityName, 2=Environment';
         HelloUrlTok: Label 'https://npdoclxcitycardapi.azurewebsites.net/api/hello?code=%1', Locked = true, Comment = '%1 = Azure function code';
     begin
         if (not GetSetup(CityCode, CityName, EnvironmentName)) then
@@ -696,7 +884,7 @@ codeunit 6184830 "NPR DocLXCityCard"
 
         HelloUrl := StrSubstNo(HelloUrlTok, AzureKeyVaultMgt.GetAzureKeyVaultSecret('DocLXCityCardHelloUrlCode'));
 
-        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(HostKeyName, CityName, EnvironmentName));
+        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(_HostSecretNameTok, CityName, EnvironmentName));
         CityCardValidatePath := '/v1.1/coupon/validate/';
     end;
 
@@ -711,8 +899,6 @@ codeunit 6184830 "NPR DocLXCityCard"
         AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
         CityName: Text;
         EnvironmentName: Text;
-        HostKeyName: Label 'DocLXCityCard%1%2Host', Locked = true, Comment = 'The key name in Azure Key Vault for the validation endpoint, 1=CityName, 2=Environment';
-        CipherKeyName: Label 'DocLXCityCard%1%2CipherKey', Locked = true, Comment = 'The key name in Azure Key Vault for the cipher key, 1=CityName, 2=Environment';
         ProxyUrlTok: Label 'https://npdoclxcitycardapi.azurewebsites.net/api/cityCard?code=%1', Locked = true, Comment = '%1 = Azure function code';
     begin
         if (not GetSetup(CityCode, CityName, EnvironmentName)) then
@@ -720,8 +906,8 @@ codeunit 6184830 "NPR DocLXCityCard"
 
         ProxyUrl := StrSubstNo(ProxyUrlTok, AzureKeyVaultMgt.GetAzureKeyVaultSecret('DocLXCityCardProxyUrlCode'));
 
-        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(HostKeyName, CityName, EnvironmentName));
-        CityCardCipherKey := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(CipherKeyName, CityName, EnvironmentName));
+        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(_HostSecretNameTok, CityName, EnvironmentName));
+        CityCardCipherKey := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(_CipherKeySecretNameTok, CityName, EnvironmentName));
 
         CityCardValidatePath := '/v1.1/coupon/validate/';
     end;
@@ -737,8 +923,6 @@ codeunit 6184830 "NPR DocLXCityCard"
         AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
         CityName: Text;
         EnvironmentName: Text;
-        HostKeyName: Label 'DocLXCityCard%1%2Host', Locked = true, Comment = 'The key name in Azure Key Vault for the validation endpoint, 1=CityName, 2=Environment';
-        CipherKeyName: Label 'DocLXCityCard%1%2CipherKey', Locked = true, Comment = 'The key name in Azure Key Vault for the cipher key, 1=CityName, 2=Environment';
         ProxyUrlTok: Label 'https://npdoclxcitycardapi.azurewebsites.net/api/cityCard?code=%1', Locked = true, Comment = '%1 = Azure function code';
     begin
         if (not GetSetup(CityCode, CityName, EnvironmentName)) then
@@ -746,48 +930,11 @@ codeunit 6184830 "NPR DocLXCityCard"
 
         ProxyUrl := StrSubstNo(ProxyUrlTok, AzureKeyVaultMgt.GetAzureKeyVaultSecret('DocLXCityCardProxyUrlCode'));
 
-        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(HostKeyName, CityName, EnvironmentName));
-        CityCardCipherKey := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(CipherKeyName, CityName, EnvironmentName));
+        CityCardHostName := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(_HostSecretNameTok, CityName, EnvironmentName));
+        CityCardCipherKey := AzureKeyVaultMgt.GetAzureKeyVaultSecret(StrSubstNo(_CipherKeySecretNameTok, CityName, EnvironmentName));
 
         CityCardRedeemPath := '/v1.1/coupon/redeem/';
     end;
-
-    local procedure GetSetup(CityCode: Code[10]; var CityName: Text; var EnvironmentName: Text): Boolean
-    var
-        CityCardSetup: Record "NPR DocLXCityCardSetup";
-    begin
-        if not CityCardSetup.Get(CityCode) then
-            exit;
-
-        if (CityCardSetup.City = CityCardSetup.City::NOT_SELECTED) then
-            exit;
-
-        // Set the city name based on the selected city - must not be translated
-        case CityCardSetup.City of
-            CityCardSetup.City::COPENHAGEN:
-                CityName := 'Copenhagen';
-            CityCardSetup.City::OSLO:
-                CityName := 'Oslo';
-            else
-                exit;
-        end;
-
-        // Set the environment - must not be translated
-        case CityCardSetup.Environment of
-            CityCardSetup.Environment::DEMO:
-                EnvironmentName := 'Demo';
-            CityCardSetup.Environment::PRODUCTION:
-                EnvironmentName := 'Prod';
-            else
-                exit
-        end;
-
-        exit(true);
-    end;
-
-    local procedure StripQuotes(Text: Text): Text
-    begin
-        exit(Text.Replace('"', ''''));
-    end;
+    #endregion
 
 }

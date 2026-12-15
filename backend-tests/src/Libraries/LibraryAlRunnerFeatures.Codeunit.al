@@ -117,6 +117,7 @@ codeunit 85662 "NPR Library - AL Runner Feat."
         EnsureDiscoveredFlag('disableApiEcomDocumentPreprocessing');
         EnsureDiscoveredFlag('disallowCommitsDuringPosItemTransactionsPosting');
         EnsureDiscoveredFlag('discountModuleRefreshRec');
+        EnsureDiscoveredFlag('docLxCityCardDirectCall');
         EnsureDiscoveredFlag('doubleRoundingLineFix');
         EnsureDiscoveredFlag('dragonglassHttpNewSaleKey');
         EnsureDiscoveredFlag('emptyZReportOwnBalancingEntry');

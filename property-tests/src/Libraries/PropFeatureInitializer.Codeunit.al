@@ -84,6 +84,7 @@ codeunit 87010 "NPR Prop Feature Initializer"
         EnsureDiscoveredFlag('disableApiEcomDocumentPreprocessing');
         EnsureDiscoveredFlag('disallowCommitsDuringPosItemTransactionsPosting');
         EnsureDiscoveredFlag('discountModuleRefreshRec');
+        EnsureDiscoveredFlag('docLxCityCardDirectCall');
         EnsureDiscoveredFlag('doubleRoundingLineFix');
         EnsureDiscoveredFlag('dragonglassHttpNewSaleKey');
         EnsureDiscoveredFlag('emptyZReportOwnBalancingEntry');
