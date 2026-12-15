@@ -670,7 +670,8 @@ async function ensureSymbols(bcMajor, includeTests, cacheDir) {
     ? [...ROOT_CORE_SYMBOL_PACKAGES, ...ROOT_TEST_SYMBOL_PACKAGES]
     : [...ROOT_CORE_SYMBOL_PACKAGES];
 
-  const symbolsDir = path.join(cacheDir, 'symbols', `bc${bcMajor}`);
+  // Folder name carries the version policy so caches resolved under an older policy are never reused.
+  const symbolsDir = path.join(cacheDir, 'symbols', `bc${bcMajor}.0`);
   fs.mkdirSync(symbolsDir, { recursive: true });
   const closureMarker = path.join(symbolsDir, includeTests ? '.closure-with-tests.json' : '.closure-core.json');
 
@@ -709,7 +710,7 @@ async function ensureSymbols(bcMajor, includeTests, cacheDir) {
             // legacy marker without deps; refetch metadata below
           }
         }
-        const version = await resolveLatestVersion(MS_SYMBOLS_FLAT, pkgId, String(bcMajor));
+        const version = await resolveLatestVersion(MS_SYMBOLS_FLAT, pkgId, `${bcMajor}.0`);
         const url = `${MS_SYMBOLS_FLAT}/${pkgId}/${version}/${pkgId}.${version}.nupkg`;
         const buf = await fetchBuffer(url);
         const entries = extractZipEntries(
