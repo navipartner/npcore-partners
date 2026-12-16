@@ -5646,6 +5646,7 @@ codeunit 85260 "NPR Entria Tests"
         EntriaStoreSyncState: Record "NPR Entria Store Sync State";
         EntriaIntegrationMgt: Codeunit "NPR Entria Integration Mgt.";
         EcomAppSetWatch: Codeunit "NPR Ecom App Set Watch";
+        LibEcom: Codeunit "NPR Library Ecommerce";
     begin
         // Per test, not once per run: TestIsolation = Codeunit rolls back once, at the END of the codeunit,
         // so every write an earlier test made - committed or not - is still there for the next one. A marker
@@ -5657,7 +5658,7 @@ codeunit 85260 "NPR Entria Tests"
         EntriaOrderImpFailure.SetFilter("Store Code", '%1|%2', _StoreCodeLbl, _SecondStoreCodeLbl);
         EntriaOrderImpFailure.DeleteAll();
         EcomSalesHeader.SetFilter("Ecommerce Store Code", '%1|%2', _StoreCodeLbl, _SecondStoreCodeLbl);
-        EcomSalesHeader.DeleteAll(true);
+        LibEcom.DeleteEcomDocuments(EcomSalesHeader);
         EntriaStoreSyncState.SetFilter("Store Code", '%1|%2', _StoreCodeLbl, _SecondStoreCodeLbl);
         EntriaStoreSyncState.DeleteAll();
 

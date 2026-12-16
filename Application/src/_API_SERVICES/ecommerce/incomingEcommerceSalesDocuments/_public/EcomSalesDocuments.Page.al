@@ -10,6 +10,7 @@ page 6248189 "NPR Ecom Sales Documents"
     SourceTableView = sorting(systemCreatedAt) order(descending);
     InsertAllowed = false;
     ModifyAllowed = false;
+    DeleteAllowed = false;
     CardPageId = "NPR Ecom Sales Document";
     layout
     {

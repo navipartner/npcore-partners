@@ -75,25 +75,6 @@ codeunit 6248601 "NPR Ecom Sales Doc Utils"
         LastLineNo := EcomSalesLine."Line No.";
     end;
 
-    internal procedure DeleteSalesDocPaymentLines(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
-    begin
-        EcomSalesPmtLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
-        if not EcomSalesPmtLine.IsEmpty then
-            EcomSalesPmtLine.DeleteAll(true);
-    end;
-
-    internal procedure DeleteSalesDocSalesLines(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        EcomSalesLine: Record "NPR Ecom Sales Line";
-    begin
-        EcomSalesLine.Reset();
-        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
-        if not EcomSalesLine.IsEmpty then
-            EcomSalesLine.DeleteAll(true);
-    end;
-
     internal procedure SetSalesDocCreationStatusCreated(var EcomSalesHeader: Record "NPR Ecom Sales Header"; ModifyRecord: Boolean)
     var
         EcomSalesDocEvents: Codeunit "NPR Ecom Sales Doc Events";
@@ -490,50 +471,6 @@ codeunit 6248601 "NPR Ecom Sales Doc Utils"
             exit;
 
         LastLineNo := PaymentLine."Line No.";
-    end;
-
-    internal procedure DeleteMagentoPaymentLines(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        MagentoPaymentLine: Record "NPR Magento Payment Line";
-    begin
-        MagentoPaymentLine.Reset();
-        MagentoPaymentLine.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
-        MagentoPaymentLine.SetRange("Source Table No.", EcomSalesHeader.RecordId.TableNo);
-        if MagentoPaymentLine.IsEmpty then
-            exit;
-        MagentoPaymentLine.DeleteAll(true);
-    end;
-
-    internal procedure DeleteVoucherSalesLines(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        NpRvSalesLine: Record "NPR NpRv Sales Line";
-    begin
-        NpRvSalesLine.Reset();
-        NpRvSalesLine.SetRange("Document Source", NpRvSalesLine."Document Source"::"Sales Document");
-        NpRvSalesLine.SetRange("External Document No.", EcomSalesHeader."External No.");
-        NpRvSalesLine.SetRange("Document No.", '');
-        NpRvSalesLine.SetRange(Type, NpRvSalesLine.Type::Payment);
-        NpRvSalesLine.SetRange("Document Line No.", 0);
-        if not NpRvSalesLine.IsEmpty then
-            NpRvSalesLine.DeleteAll(true);
-    end;
-
-    internal procedure DeleteVoucherLinks(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        EcomSalesVoucherLink: Record "NPR Ecom Sales Voucher Link";
-    begin
-        EcomSalesVoucherLink.SetCurrentKey("Source System Id");
-        EcomSalesVoucherLink.SetRange("Source System Id", EcomSalesHeader.SystemId);
-        EcomSalesVoucherLink.DeleteAll(false);
-    end;
-
-    internal procedure DeleteMembershipLinks(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        EcomSalesMembershipLink: Record "NPR Ecom Sales Membership Link";
-    begin
-        EcomSalesMembershipLink.SetCurrentKey("Source System Id", "Source Line System Id");
-        EcomSalesMembershipLink.SetRange("Source System Id", EcomSalesHeader.SystemId);
-        EcomSalesMembershipLink.DeleteAll(false);
     end;
 
     internal procedure GetJTextMaxLength(Token: JsonToken; Path: Text; MaxLength: Integer; Required: Boolean): Text

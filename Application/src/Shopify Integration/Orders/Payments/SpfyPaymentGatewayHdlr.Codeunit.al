@@ -249,24 +249,6 @@ codeunit 6184821 "NPR Spfy Payment Gateway Hdlr" implements "NPR IPaymentGateway
         PmtLineBillingIds.Insert();
     end;
 
-    /// <summary>
-    /// Keeps the billing event ids of the Shopify payment lines still on an ecommerce document that is about to be deleted. Processing the order again creates new lines for the same transactions.
-    /// </summary>
-    internal procedure KeepBillingEventIds(EcomSalesHeader: Record "NPR Ecom Sales Header")
-    var
-        PaymentLine: Record "NPR Magento Payment Line";
-    begin
-        if EcomSalesHeader.IsTemporary() then
-            exit;
-        PaymentLine.SetRange("Document Table No.", Database::"NPR Ecom Sales Header");
-        PaymentLine.SetRange("Document No.", EcomSalesHeader."External No.");
-        PaymentLine.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
-        if PaymentLine.FindSet() then
-            repeat
-                KeepBillingEventIds(PaymentLine);
-            until PaymentLine.Next() = 0;
-    end;
-
     local procedure OtherUnpostedLineOfTransactionExists(PaymentLine: Record "NPR Magento Payment Line"; TransactionID: Text[30]): Boolean
     var
         OtherPaymentLine: Record "NPR Magento Payment Line";
@@ -285,7 +267,7 @@ codeunit 6184821 "NPR Spfy Payment Gateway Hdlr" implements "NPR IPaymentGateway
     end;
 
     /// <summary>
-    /// Deleting an ecommerce document leaves its payment lines behind. Such a line is no longer a line of its transaction.
+    /// Ecommerce documents deleted before deleting was blocked left their payment lines behind. Such a line is no longer a line of its transaction.
     /// </summary>
     local procedure IsLeftOnDeletedEcomDocument(PaymentLine: Record "NPR Magento Payment Line"): Boolean
     var

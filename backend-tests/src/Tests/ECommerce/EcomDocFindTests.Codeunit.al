@@ -1936,7 +1936,7 @@ codeunit 85422 "NPR Ecom Doc Find Tests"
 
         foreach BurnedEntryNo in BurnedEntryNos do begin
             BurnedEcomSalesHeader.Get(BurnedEntryNo);
-            BurnedEcomSalesHeader.Delete(true);
+            _LibEcom.DeleteEcomDocument(BurnedEcomSalesHeader);
         end;
 
         UPGEcomSalesDocs.NormalizeEcomEmails(2);

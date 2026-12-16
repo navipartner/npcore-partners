@@ -7,6 +7,7 @@ page 6248188 "NPR Ecom Sales Document"
     Caption = 'Ecommerce Sales Document';
     InsertAllowed = false;
     ModifyAllowed = false;
+    DeleteAllowed = false;
     RefreshOnActivate = true;
     DataCaptionExpression = Format(Rec."Document Type") + ' ' + Rec."External No.";
     layout

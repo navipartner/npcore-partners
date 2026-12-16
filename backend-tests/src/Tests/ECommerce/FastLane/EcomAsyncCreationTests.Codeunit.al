@@ -1296,6 +1296,25 @@ codeunit 85381 "NPR Ecom Async Creation Tests"
         _Assert.ExpectedError(PaidNotInvoicedErr);
     end;
 
+    [Test]
+    procedure EcomDocumentWithNothingCapturedCannotBeDeleted()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        CannotDeleteErr: Label 'You cannot delete %1 with %2 ''%3''.', Locked = true;
+    begin
+        Initialize();
+
+        // [Scenario] Deleting an ecommerce document with its trigger is refused, even when nothing was captured or issued for it.
+        // [Given] an ecommerce document that was never processed, so nothing is captured or issued for it
+        InsertOrderThatConverts(EcomSalesHeader);
+
+        // [When] the document is deleted with the delete trigger
+        asserterror EcomSalesHeader.Delete(true);
+
+        // [Then] the delete is refused
+        _Assert.ExpectedError(StrSubstNo(CannotDeleteErr, EcomSalesHeader.TableCaption(), EcomSalesHeader.FieldCaption("External No."), EcomSalesHeader."External No."));
+    end;
+
     // An order that cannot convert: the item is blocked after the document exists, so creation succeeds and
     // conversion fails. Each call creates its own item, so blocking one does not affect the others.
     local procedure InsertOrderThatFailsConversion(var EcomSalesHeader: Record "NPR Ecom Sales Header")

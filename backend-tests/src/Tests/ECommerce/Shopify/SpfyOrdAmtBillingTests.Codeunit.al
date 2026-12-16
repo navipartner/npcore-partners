@@ -497,74 +497,46 @@ codeunit 85576 "NPR Spfy Ord Amt Billing Tests"
     end;
 
     [Test]
-    procedure BilledEcomDocumentDeletedAndProcessedAgain_RecreatedLineIsNotBilledAgain()
+    procedure BilledOrderDeletedBesideLineOfDeletedEcomDocument_RecreatedLineIsNotBilledAgain()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
-        DeletedPaymentLine: Record "NPR Magento Payment Line";
+        SalesHeader: Record "Sales Header";
+        LeftPaymentLine: Record "NPR Magento Payment Line";
         PaymentLine: Record "NPR Magento Payment Line";
+        SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
         ShopifyTransactionID: Text[30];
         StartEntryNo: BigInteger;
     begin
-        // [SCENARIO] When an ecommerce document whose virtual item payment was billed at capture is deleted and the Shopify order is processed again, the payment line the new capture creates for the same transaction takes over the old event ids and is not billed a second time.
+        // [SCENARIO] A payment line left behind by an ecommerce document deleted before deleting was blocked does not count as another line of its transaction, so deleting a sales order of the order keeps the ids and the re-created line is not billed again.
         Initialize();
 
-        // [GIVEN] A Shopify order on the ecommerce route with a card payment line on the ecommerce document, captured and billed in both currencies
+        // [GIVEN] A Shopify order on the ecommerce route with a card payment line on the ecommerce document, captured and billed
         CreateShopifyEcomOrder(EcomSalesHeader);
-        CreateEcomDocumentPaymentLine(EcomSalesHeader, DeletedPaymentLine, 200);
+        CreateEcomDocumentPaymentLine(EcomSalesHeader, LeftPaymentLine, 200);
         ShopifyTransactionID := TransactionId();
-        ConfirmCapture(DeletedPaymentLine);
-        // [GIVEN] The user deleted the ecommerce document
-        EcomSalesHeader.Delete(true);
-        // [GIVEN] The order was processed again into a new ecommerce document, with a card line for the same Shopify transaction
-        CreateEcomDocument(EcomSalesHeader, EcomSalesHeader."External No.");
-        CreateEcomDocumentPaymentLineForTransaction(EcomSalesHeader, PaymentLine, 200, ShopifyTransactionID);
+        ConfirmCapture(LeftPaymentLine);
+        // [GIVEN] The ecommerce document was deleted before deleting was blocked, which kept the event ids and left the payment line behind
+        SpfyPaymentGatewayHdlr.KeepBillingEventIds(LeftPaymentLine);
+        EcomSalesHeader.Delete();
+        // [GIVEN] The order was processed again into a sales order whose card line for the same transaction took over the kept ids
+        CreateOrder(SalesHeader, 200, 0);
+        AddShopifyCardLineForTransaction(SalesHeader, PaymentLine, ShopifyTransactionID);
+        ConfirmCapture(PaymentLine);
+        // [GIVEN] The user deleted the sales order
+        SalesHeader.Delete(true);
+        // [GIVEN] The order was processed again, with a card line for the same transaction
+        CreateOrder(SalesHeader, 200, 0);
+        AddShopifyCardLineForTransaction(SalesHeader, PaymentLine, ShopifyTransactionID);
         StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
 
-        // [WHEN] The capture of the new line is confirmed
+        // [WHEN] The capture of the re-created line is confirmed
         ConfirmCapture(PaymentLine);
 
-        // [THEN] The new line carries the event ids of the line on the deleted document
-        _Assert.AreEqual(DeletedPaymentLine."NPR Spfy Ord.Amt.PCY Event Id", PaymentLine."NPR Spfy Ord.Amt.PCY Event Id", 'The new line must take over the presentment currency event id of the line on the deleted document.');
-        _Assert.AreEqual(DeletedPaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", PaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", 'The new line must take over the shop currency event id of the line on the deleted document.');
+        // [THEN] The re-created line carries the event ids the transaction was billed under
+        _Assert.AreEqual(LeftPaymentLine."NPR Spfy Ord.Amt.PCY Event Id", PaymentLine."NPR Spfy Ord.Amt.PCY Event Id", 'The re-created line must carry the presentment currency event id the transaction was billed under.');
+        _Assert.AreEqual(LeftPaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", PaymentLine."NPR Ecom Spfy.Ord.Amt.Event Id", 'The re-created line must carry the shop currency event id the transaction was billed under.');
         // [THEN] No further amount event is queued
-        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A transaction already billed must not be billed again when its ecommerce document is processed again.');
-    end;
-
-    [Test]
-    procedure EcomDocumentDeletedTwice_LineOfTheThirdDocumentIsNotBilledAgain()
-    var
-        EcomSalesHeader: Record "NPR Ecom Sales Header";
-        FirstPaymentLine: Record "NPR Magento Payment Line";
-        PaymentLine: Record "NPR Magento Payment Line";
-        ShopifyTransactionID: Text[30];
-        StartEntryNo: BigInteger;
-    begin
-        // [SCENARIO] A payment line left behind by an ecommerce document deleted earlier does not count as another line of its transaction, so deleting the next document of the order keeps the ids again.
-        Initialize();
-
-        // [GIVEN] A Shopify order on the ecommerce route with a card payment line on the ecommerce document, captured and billed, then the document deleted
-        CreateShopifyEcomOrder(EcomSalesHeader);
-        CreateEcomDocumentPaymentLine(EcomSalesHeader, FirstPaymentLine, 200);
-        ShopifyTransactionID := TransactionId();
-        ConfirmCapture(FirstPaymentLine);
-        EcomSalesHeader.Delete(true);
-        // [GIVEN] The order processed again, the capture of the new line for the same transaction confirmed, and that document deleted too
-        CreateEcomDocument(EcomSalesHeader, EcomSalesHeader."External No.");
-        CreateEcomDocumentPaymentLineForTransaction(EcomSalesHeader, PaymentLine, 200, ShopifyTransactionID);
-        ConfirmCapture(PaymentLine);
-        EcomSalesHeader.Delete(true);
-        // [GIVEN] The order processed a third time, with a card line for the same transaction
-        CreateEcomDocument(EcomSalesHeader, EcomSalesHeader."External No.");
-        CreateEcomDocumentPaymentLineForTransaction(EcomSalesHeader, PaymentLine, 200, ShopifyTransactionID);
-        StartEntryNo := _LibBilling.LastBillingQueueEntryNo();
-
-        // [WHEN] The capture of the third line is confirmed
-        ConfirmCapture(PaymentLine);
-
-        // [THEN] The third line carries the event ids of the first line
-        _Assert.AreEqual(FirstPaymentLine."NPR Spfy Ord.Amt.PCY Event Id", PaymentLine."NPR Spfy Ord.Amt.PCY Event Id", 'The line of the third document must carry the presentment currency event id the transaction was billed under.');
-        // [THEN] No further amount event is queued
-        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A transaction already billed must not be billed again when its ecommerce document is deleted and processed again a second time.');
+        _Assert.AreEqual(0, _LibBilling.AmountQueueEntriesSince(StartEntryNo), 'A line left on a deleted ecommerce document must not stop a deleted sales order from keeping the ids of its transaction.');
     end;
 
     [Test]

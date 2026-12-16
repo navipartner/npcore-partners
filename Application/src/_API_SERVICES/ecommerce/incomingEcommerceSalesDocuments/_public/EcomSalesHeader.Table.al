@@ -574,16 +574,11 @@ table 6151258 "NPR Ecom Sales Header"
 #if not BC17 and not BC18 and not BC19 and not BC20 and not BC21 and not BC22
     trigger OnDelete()
     var
-        EcomSalesDocUtils: Codeunit "NPR Ecom Sales Doc Utils";
-        SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
+        CannotDeleteErr: Label 'You cannot delete %1 with %2 ''%3''. Ecommerce documents are kept because payments and issued vouchers, tickets and memberships are linked to them.', Comment = '%1 = table caption, %2 = External No. field caption, %3 = External No.';
     begin
-        SpfyPaymentGatewayHdlr.KeepBillingEventIds(Rec);
-        EcomSalesDocUtils.DeleteSalesDocSalesLines(Rec);
-        EcomSalesDocUtils.DeleteSalesDocPaymentLines(Rec);
-        EcomSalesDocUtils.DeleteMagentoPaymentLines(Rec);
-        EcomSalesDocUtils.DeleteVoucherSalesLines(Rec);
-        EcomSalesDocUtils.DeleteVoucherLinks(Rec);
-        EcomSalesDocUtils.DeleteMembershipLinks(Rec);
+        if Rec.IsTemporary() then
+            exit;
+        Error(CannotDeleteErr, Rec.TableCaption(), Rec.FieldCaption("External No."), Rec."External No.");
     end;
 #endif
 

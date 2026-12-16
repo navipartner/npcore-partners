@@ -1017,6 +1017,37 @@ codeunit 85161 "NPR Library Ecommerce"
         exit(SalesHeader.Count() + SalesInvoiceHeader.Count() + SalesCrMemoHeader.Count());
     end;
 
+    procedure DeleteEcomDocuments(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    begin
+        while EcomSalesHeader.FindFirst() do
+            DeleteEcomDocument(EcomSalesHeader);
+    end;
+
+    procedure DeleteEcomDocument(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
+        NpRvSalesLine: Record "NPR NpRv Sales Line";
+        EcomSalesVoucherLink: Record "NPR Ecom Sales Voucher Link";
+        EcomSalesMembershipLink: Record "NPR Ecom Sales Membership Link";
+    begin
+        EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        EcomSalesLine.DeleteAll(true);
+        EcomSalesPmtLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        EcomSalesPmtLine.DeleteAll(true);
+        NpRvSalesLine.SetRange("Document Source", NpRvSalesLine."Document Source"::"Sales Document");
+        NpRvSalesLine.SetRange("External Document No.", EcomSalesHeader."External No.");
+        NpRvSalesLine.SetRange("Document No.", '');
+        NpRvSalesLine.SetRange(Type, NpRvSalesLine.Type::Payment);
+        NpRvSalesLine.SetRange("Document Line No.", 0);
+        NpRvSalesLine.DeleteAll(true);
+        EcomSalesVoucherLink.SetRange("Source System Id", EcomSalesHeader.SystemId);
+        EcomSalesVoucherLink.DeleteAll();
+        EcomSalesMembershipLink.SetRange("Source System Id", EcomSalesHeader.SystemId);
+        EcomSalesMembershipLink.DeleteAll();
+        EcomSalesHeader.Delete();
+    end;
+
     // A payment method captured the way a live order is: through a payment gateway. The capture job
     // queue calls the gateway, and only a successful capture marks the payment line captured - which
     // is in turn what marks a virtual-item line Captured, without which the voucher job queue skips it.

@@ -11,6 +11,7 @@ codeunit 85420 "NPR Ecom Billing Event Tests"
         _LibPaymentGateway: Codeunit "NPR Library - Payment Gateway";
         _LibSales: Codeunit "Library - Sales";
         _LibInventory: Codeunit "Library - Inventory";
+        _LibEcom: Codeunit "NPR Library Ecommerce";
         _EcomSentrySubs: Codeunit "NPR Library Ecom Sentry Subs";
         _Initialized: Boolean;
         _StoreCode: Code[20];
@@ -91,8 +92,8 @@ codeunit 85420 "NPR Ecom Billing Event Tests"
         _Assert.AreEqual(1, EcomBillingEvent.Count(), 'Setup: the capture wave must have billed 30 before the delete, otherwise the carry-forward assertion below cannot fail.');
         QueueBaselineEntryNo := LastBillingQueueEntryNo();
 
-        // [GIVEN] The ecommerce document is deleted, so the reimport creates a brand new document
-        EcomSalesHeader.Delete(true);
+        // [GIVEN] The ecommerce document was deleted before deleting ecommerce documents was blocked, so the reimport creates a brand new document
+        _LibEcom.DeleteEcomDocument(EcomSalesHeader);
 
         // [WHEN] The order is imported again
         Clear(OrdersArr);
@@ -1549,7 +1550,7 @@ codeunit 85420 "NPR Ecom Billing Event Tests"
         // and with other test codeunits, and it needs no sweeping, because every event id this suite asserts on
         // is a GUID created during the test itself.
         EcomSalesHeader.SetRange("Ecommerce Store Code", _StoreCodeLbl);
-        EcomSalesHeader.DeleteAll(true);
+        _LibEcom.DeleteEcomDocuments(EcomSalesHeader);
         EcomBillingEvent.SetRange("Store Code", _StoreCodeLbl);
         EcomBillingEvent.DeleteAll();
         // The CI gateway is SingleInstance, so its error flag outlives each test.

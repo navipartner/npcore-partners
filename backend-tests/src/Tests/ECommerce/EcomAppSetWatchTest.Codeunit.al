@@ -776,6 +776,7 @@ codeunit 85393 "NPR EcomAppSetWatchTest"
         EcomSalesHeader: Record "NPR Ecom Sales Header";
         EntriaStoreSyncState: Record "NPR Entria Store Sync State";
         EntriaIntegrationMgt: Codeunit "NPR Entria Integration Mgt.";
+        LibEcom: Codeunit "NPR Library Ecommerce";
     begin
         // Per test, not once per run: TestIsolation = Codeunit rolls back at the END of the codeunit, so
         // everything an earlier test wrote is still there for the next one. Same reasoning as the existing
@@ -783,7 +784,7 @@ codeunit 85393 "NPR EcomAppSetWatchTest"
         EntriaOrderImpFailure.SetRange("Store Code", _StoreCodeLbl);
         EntriaOrderImpFailure.DeleteAll();
         EcomSalesHeader.SetRange("Ecommerce Store Code", _StoreCodeLbl);
-        EcomSalesHeader.DeleteAll(true);
+        LibEcom.DeleteEcomDocuments(EcomSalesHeader);
         EntriaStoreSyncState.SetRange("Store Code", _StoreCodeLbl);
         EntriaStoreSyncState.DeleteAll();
         EntriaIntegrationMgt.SetRereadSetup();
