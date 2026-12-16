@@ -6,6 +6,7 @@ codeunit 85383 "NPR Library - Time Zone"
         _WSSessionMock: Codeunit "NPR Library - WS Session Mock";
         TestTimeZoneIdLbl: Label 'Central Pacific Standard Time', Locked = true;
         TestEntraAppDescriptionLbl: Label 'NPR Time Zone Test App', Locked = true;
+        TestAPIKeyDescriptionLbl: Label 'NPR Time Zone Test Key', Locked = true;
 
     procedure SetSessionEntraAppTimeZone()
     begin
@@ -38,16 +39,73 @@ codeunit 85383 "NPR Library - Time Zone"
         Commit();
     end;
 
+    procedure SetSessionEntraAppAndAPIKeyTimeZone(EntraAppTimeZoneId: Text[180]; APIKeyTimeZoneId: Text[180])
+    var
+        AADApplication: Record "AAD Application";
+        NPAPIKey: Record "NPR NaviPartner API Key";
+    begin
+        SetEntraAppTimeZone(EntraAppTimeZoneId);
+
+        NPAPIKey.Init();
+        NPAPIKey.Id := CreateGuid();
+        NPAPIKey.Description := CopyStr(TestAPIKeyDescriptionLbl, 1, MaxStrLen(NPAPIKey.Description));
+        NPAPIKey.Status := NPAPIKey.Status::Active;
+        NPAPIKey."Time Zone Id" := CopyStr(APIKeyTimeZoneId, 1, MaxStrLen(NPAPIKey."Time Zone Id"));
+        NPAPIKey.Insert(false);
+
+        AADApplication.SetRange("User ID", UserSecurityId());
+        AADApplication.SetRange(Description, CopyStr(TestEntraAppDescriptionLbl, 1, MaxStrLen(AADApplication.Description)));
+        AADApplication.FindFirst();
+        AADApplication."NPR NaviPartner API Key Id" := NPAPIKey.Id;
+        AADApplication.Modify(false);
+        Commit();
+
+        BindSubscription(_WSSessionMock);
+    end;
+
+    procedure InsertUnlinkedAPIKey(TimeZoneId: Text[180])
+    var
+        NPAPIKey: Record "NPR NaviPartner API Key";
+    begin
+        NPAPIKey.Init();
+        // The lowest possible Id, so a read of the first key returns this key.
+        Evaluate(NPAPIKey.Id, '{00000000-0000-0000-0000-000000000001}');
+        NPAPIKey.Description := CopyStr(TestAPIKeyDescriptionLbl, 1, MaxStrLen(NPAPIKey.Description));
+        NPAPIKey.Status := NPAPIKey.Status::Active;
+        NPAPIKey."Time Zone Id" := TimeZoneId;
+        NPAPIKey.Insert(false);
+        Commit();
+    end;
+
     procedure ClearSessionEntraAppTimeZone()
     var
         AADApplication: Record "AAD Application";
+        NPAPIKey: Record "NPR NaviPartner API Key";
     begin
         UnbindSubscription(_WSSessionMock);
 
         AADApplication.SetRange("User ID", UserSecurityId());
         AADApplication.SetRange(Description, CopyStr(TestEntraAppDescriptionLbl, 1, MaxStrLen(AADApplication.Description)));
         AADApplication.DeleteAll(false);
+        NPAPIKey.SetRange(Description, CopyStr(TestAPIKeyDescriptionLbl, 1, MaxStrLen(NPAPIKey.Description)));
+        NPAPIKey.DeleteAll(false);
         Commit();
+    end;
+
+    // al-runner off Windows reads a zone offset only for a moment in the session clock's year.
+    procedure CurrentYear(): Integer
+    begin
+        exit(Date2DMY(Today(), 3));
+    end;
+
+    procedure UtcMomentOn(UtcDate: Date; UtcTimeText: Text) Result: DateTime
+    begin
+        Evaluate(Result, Format(UtcDate, 0, 9) + 'T' + UtcTimeText + 'Z', 9);
+    end;
+
+    procedure LastSundayOfMonth(Month: Integer; Year: Integer): Date
+    begin
+        exit(CalcDate('<CM+1D-WD7>', DMY2Date(1, Month, Year)));
     end;
 
     procedure AssertDateTimePartsInTimeZoneRange(ActualDate: Date; ActualTime: Time; FromUtc: DateTime; ToUtc: DateTime; Context: Text)

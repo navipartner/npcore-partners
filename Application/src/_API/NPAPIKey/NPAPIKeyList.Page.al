@@ -31,6 +31,18 @@ page 6185107 "NPR NP API Key List"
                 field("Key Secret Hint"; Rec."Key Secret Hint")
                 {
                 }
+                field("Time Zone Id"; Rec."Time Zone Id")
+                {
+                    trigger OnAssistEdit()
+                    var
+                        TimeZoneSelection: Codeunit "Time Zone Selection";
+                        TimeZoneId: Text[180];
+                    begin
+                        TimeZoneId := Rec."Time Zone Id";
+                        if TimeZoneSelection.LookupTimeZone(TimeZoneId) then
+                            Rec.Validate("Time Zone Id", TimeZoneId);
+                    end;
+                }
             }
             part(NPAPIKeyPermissionSubPage; "NPR NP API Key Permission")
             {

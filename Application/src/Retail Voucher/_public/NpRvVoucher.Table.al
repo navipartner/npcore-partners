@@ -665,6 +665,7 @@
     local procedure ValidateVoucherType()
     var
         VoucherType: Record "NPR NpRv Voucher Type";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
     begin
         VoucherType.Get("Voucher Type");
         Description := VoucherType.Description;
@@ -672,12 +673,12 @@
         if "Starting Date" = 0DT then begin
             "Starting Date" := VoucherType."Starting Date";
             if "Starting Date" = 0DT then
-                "Starting Date" := CreateDateTime(Today, 0T);
+                "Starting Date" := TimeZoneMgt.GetStartOfLocalToday();
         end;
 
         "Ending Date" := VoucherType."Ending Date";
         if ((Format(VoucherType."Valid Period") <> '') and ("Ending Date" = 0DT)) then
-            "Ending Date" := CreateDateTime(CalcDate(VoucherType."Valid Period", DT2Date("Starting Date")), DT2Time("Starting Date"));
+            "Ending Date" := TimeZoneMgt.CalcLocalDateTime(VoucherType."Valid Period", "Starting Date");
 
         "No. Series" := VoucherType."No. Series";
         "Arch. No. Series" := VoucherType."Arch. No. Series";

@@ -34,6 +34,25 @@ table 6151254 "NPR NaviPartner API Key"
             ToolTip = 'Displays a partial preview of the API key for identification purposes. The full key is not stored and cannot be retrieved.';
             Editable = false;
         }
+        field(5; "Time Zone Id"; Text[180])
+        {
+            Caption = 'Time Zone';
+            DataClassification = CustomerContent;
+            ToolTip = 'Specifies the time zone of web service requests authenticated by the Microsoft Entra applications of this API key that have no time zone of their own. Business Central uses it for local dates and times, and sends it in the x-npr-bc-time-zone header of NP API responses. Leave blank to use the session time zone.';
+
+            trigger OnValidate()
+            var
+                TimeZoneSelection: Codeunit "Time Zone Selection";
+                TimeZoneId: Text[180];
+            begin
+                if "Time Zone Id" = '' then
+                    exit;
+
+                TimeZoneId := "Time Zone Id";
+                TimeZoneSelection.ValidateTimeZone(TimeZoneId);
+                "Time Zone Id" := TimeZoneId;
+            end;
+        }
     }
 
     keys

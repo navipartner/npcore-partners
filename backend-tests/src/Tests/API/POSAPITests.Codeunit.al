@@ -7025,5 +7025,124 @@ codeunit 85157 "NPR POS API Tests"
             JoinedNotes += Note;
         end;
     end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ConvertLocalToUtc_RomanceLocalMoments_UseOffsetOfThatLocalMoment()
+    var
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
+        RomanceTimeZoneId: Text[180];
+        Year: Integer;
+        SummerTimeStartDay: Date;
+        SummerTimeEndDay: Date;
+        SummerMidnightUtc: DateTime;
+        SummerStartDayMidnightUtc: DateTime;
+        SkippedLocalTimeUtc: DateTime;
+        RepeatedLocalTimeUtc: DateTime;
+        AfterSkippedHourUtc: DateTime;
+    begin
+        // [SCENARIO] A local date and time in a zone becomes UTC with the offset of that local moment; a skipped or repeated local time uses the offset from before the change.
+        // [GIVEN] S13.a, S13.b, S13.c, S13.d in the current year: local moments in Romance Standard Time on 02.06 in summer, at 00:00 on the start day of summer time (the last Sunday of March), at 02:30 in the skipped hour of that day, at 02:30 in the repeated hour of the end day (the last Sunday of October), and at 03:30 just after the skipped hour
+        RomanceTimeZoneId := 'Romance Standard Time';
+        Year := LibraryTimeZone.CurrentYear();
+        SummerTimeStartDay := LibraryTimeZone.LastSundayOfMonth(3, Year);
+        SummerTimeEndDay := LibraryTimeZone.LastSundayOfMonth(10, Year);
+
+        // [WHEN] Each local moment is converted to UTC
+        SummerMidnightUtc := TimeZoneMgt.ConvertLocalToUtc(DMY2Date(2, 6, Year), 000000T, RomanceTimeZoneId);
+        SummerStartDayMidnightUtc := TimeZoneMgt.ConvertLocalToUtc(SummerTimeStartDay, 000000T, RomanceTimeZoneId);
+        SkippedLocalTimeUtc := TimeZoneMgt.ConvertLocalToUtc(SummerTimeStartDay, 023000T, RomanceTimeZoneId);
+        RepeatedLocalTimeUtc := TimeZoneMgt.ConvertLocalToUtc(SummerTimeEndDay, 023000T, RomanceTimeZoneId);
+        AfterSkippedHourUtc := TimeZoneMgt.ConvertLocalToUtc(SummerTimeStartDay, 033000T, RomanceTimeZoneId);
+
+        // [THEN] Each UTC moment uses the offset of its local moment
+        AssertLocalToUtc(SummerMidnightUtc, LibraryTimeZone.UtcMomentOn(DMY2Date(1, 6, Year), '22:00:00'), 'S13.a: 02.06 00:00 in summer time');
+        AssertLocalToUtc(SummerStartDayMidnightUtc, LibraryTimeZone.UtcMomentOn(SummerTimeStartDay - 1, '23:00:00'), 'S13.b: 00:00 on the day summer time starts');
+        AssertLocalToUtc(SkippedLocalTimeUtc, LibraryTimeZone.UtcMomentOn(SummerTimeStartDay, '01:30:00'), 'S13.c: 02:30 on the day summer time starts, a local time that does not exist');
+        AssertLocalToUtc(RepeatedLocalTimeUtc, LibraryTimeZone.UtcMomentOn(SummerTimeEndDay, '00:30:00'), 'S13.d: 02:30 on the day summer time ends, a local time that exists twice');
+        AssertLocalToUtc(AfterSkippedHourUtc, LibraryTimeZone.UtcMomentOn(SummerTimeStartDay, '01:30:00'), 'S13: 03:30 on the day summer time starts, the first local time after the skipped hour');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CalcLocalDateTime_WebserviceSessionWithAppZone_AddsFormulaToLocalDate()
+    var
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
+        FourMonths: DateFormula;
+        SixMonths: DateFormula;
+        Year: Integer;
+        SourceDateTime: DateTime;
+        ResultDateTime: DateTime;
+        YearEndSourceDateTime: DateTime;
+        YearEndResultDateTime: DateTime;
+    begin
+        // [SCENARIO] A date formula applied in a web service session with an app zone adds the period to the local date of the moment, at its local time, and stores the result in UTC.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S6.d in the current year: the moment 01.02 23:30 UTC (00:30 Danish winter time on 02.02), the formula 4M, and a web service session whose Entra app has the zone Romance Standard Time
+        Year := LibraryTimeZone.CurrentYear();
+        SourceDateTime := LibraryTimeZone.UtcMomentOn(DMY2Date(1, 2, Year), '23:30:00');
+        Evaluate(FourMonths, '<4M>');
+        LibraryTimeZone.SetSessionEntraAppTimeZone('Romance Standard Time');
+
+        // [WHEN] The formula is applied to the moment
+        ResultDateTime := TimeZoneMgt.CalcLocalDateTime(FourMonths, SourceDateTime);
+
+        // [THEN] The result is 00:30 Danish summer time on 02.06
+        AssertLocalToUtc(ResultDateTime, LibraryTimeZone.UtcMomentOn(DMY2Date(1, 6, Year), '22:30:00'), 'S6.d: 01.02 23:30 UTC plus 4M in Romance Standard Time');
+
+        // [GIVEN] The moment 01.12 23:30 two years back, the formula 6M, and the app zone UTC, whose offset al-runner reads for any year
+        YearEndSourceDateTime := LibraryTimeZone.UtcMomentOn(DMY2Date(1, 12, Year - 2), '23:30:00');
+        Evaluate(SixMonths, '<6M>');
+        LibraryTimeZone.SetSessionEntraAppTimeZone('UTC');
+
+        // [WHEN] The formula is applied to the moment
+        YearEndResultDateTime := TimeZoneMgt.CalcLocalDateTime(SixMonths, YearEndSourceDateTime);
+
+        // [THEN] The period carries the year of the local date: 01.06 23:30 of the next year, not of the source year or of the run date's year
+        AssertLocalToUtc(YearEndResultDateTime, LibraryTimeZone.UtcMomentOn(DMY2Date(1, 6, Year - 1), '23:30:00'), 'S6.d: 01.12 23:30 UTC plus 6M in UTC carries the year');
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CalcLocalDateTime_WebserviceSessionWithAppZoneWestAndEastOfUtc_AddsFormulaToLocalDate()
+    var
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
+        FourMonths: DateFormula;
+        Year: Integer;
+        SourceDateTime: DateTime;
+        EasternResultDateTime: DateTime;
+        RomanceResultDateTime: DateTime;
+    begin
+        // [SCENARIO] A date formula applied in a web service session with an app zone west or east of UTC adds the period to the local date and time of the moment, with the offset of the new local moment.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S6.a in the current year: the moment 02.02 10:00 UTC (05:00 in New York, 11:00 in Denmark, both in winter time), the formula 4M, and a web service session whose Entra app has the zone Eastern Standard Time, then Romance Standard Time
+        Year := LibraryTimeZone.CurrentYear();
+        SourceDateTime := LibraryTimeZone.UtcMomentOn(DMY2Date(2, 2, Year), '10:00:00');
+        Evaluate(FourMonths, '<4M>');
+
+        // [WHEN] The formula is applied to the moment in each zone
+        LibraryTimeZone.SetSessionEntraAppTimeZone('Eastern Standard Time');
+        EasternResultDateTime := TimeZoneMgt.CalcLocalDateTime(FourMonths, SourceDateTime);
+        LibraryTimeZone.SetSessionEntraAppTimeZone('Romance Standard Time');
+        RomanceResultDateTime := TimeZoneMgt.CalcLocalDateTime(FourMonths, SourceDateTime);
+
+        // [THEN] Both results are the same local time on 02.06 in summer time, which is 09:00 UTC
+        AssertLocalToUtc(EasternResultDateTime, LibraryTimeZone.UtcMomentOn(DMY2Date(2, 6, Year), '09:00:00'), 'S6.a: 02.02 10:00 UTC plus 4M in Eastern Standard Time');
+        AssertLocalToUtc(RomanceResultDateTime, LibraryTimeZone.UtcMomentOn(DMY2Date(2, 6, Year), '09:00:00'), 'S6.a: 02.02 10:00 UTC plus 4M in Romance Standard Time');
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    local procedure AssertLocalToUtc(ActualDateTime: DateTime; ExpectedDateTime: DateTime; Expectation: Text)
+    var
+        Assert: Codeunit Assert;
+    begin
+        Assert.AreEqual(Format(ExpectedDateTime, 0, 9), Format(ActualDateTime, 0, 9), Expectation);
+    end;
 }
 #endif

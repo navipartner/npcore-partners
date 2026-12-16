@@ -2326,6 +2326,7 @@
     local procedure PostIssueVoucherEntry(Voucher: Record "NPR NpRv Voucher"; VoucherAmount: Decimal; VoucherType: Record "NPR NpRv Voucher Type")
     var
         VoucherEntry: Record "NPR NpRv Voucher Entry";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
     begin
         VoucherEntry.Init();
         VoucherEntry."Entry No." := 0;
@@ -2335,7 +2336,7 @@
         VoucherEntry.Amount := VoucherAmount;
         VoucherEntry."Remaining Amount" := VoucherEntry.Amount;
         VoucherEntry.Positive := VoucherEntry.Amount > 0;
-        VoucherEntry."Posting Date" := DT2Date(Voucher."Starting Date");
+        VoucherEntry."Posting Date" := TimeZoneMgt.GetLocalDate(Voucher."Starting Date");
         VoucherEntry.Open := VoucherEntry.Amount <> 0;
         VoucherEntry."Document Type" := VoucherEntry."Document Type"::Invoice;
         VoucherEntry."Partner Code" := VoucherType."Partner Code";
@@ -2420,11 +2421,12 @@
     procedure ExtendVoucherEndingDate(PostingDate: Date; NpRvVoucher: Record "NPR NpRv Voucher")
     var
         NpRvVoucherType: Record "NPR NpRv Voucher Type";
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
     begin
         NpRvVoucherType.Get(NpRvVoucher."Voucher Type");
         if not NpRvVoucherType."Top-up Extends Ending Date" then
             exit;
-        NpRvVoucher."Ending Date" := CreateDateTime(CalcDate(NpRvVoucherType."Valid Period", DT2Date(CurrentDateTime())), DT2Time(CurrentDateTime()));
+        NpRvVoucher."Ending Date" := TimeZoneMgt.CalcLocalDateTime(NpRvVoucherType."Valid Period", CurrentDateTime());
         NpRvVoucher.Modify();
     end;
 

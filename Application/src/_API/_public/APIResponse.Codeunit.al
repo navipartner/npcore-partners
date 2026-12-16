@@ -129,10 +129,16 @@ codeunit 6185053 "NPR API Response"
     end;
 
     internal procedure AddMetadataHeaders(SessionMetadata: Codeunit "NPR API Session Metadata"): Codeunit "NPR API Response";
+    var
+        TimeZoneMgt: Codeunit "NPR Time Zone Mgt.";
+        TimeZoneId: Text[180];
     begin
         AddHeader('x-npr-start-time', Format(SessionMetadata.GetStartTime(), 0, 9));
         AddHeader('x-npr-end-time', Format(CurrentDateTime(), 0, 9));
         AddHeader('x-npr-duration', Format(CurrentDateTime() - SessionMetadata.GetStartTime()));
+        TimeZoneId := TimeZoneMgt.GetWebserviceTimeZoneId();
+        if TimeZoneId <> '' then
+            AddHeader('x-npr-bc-time-zone', TimeZoneId, true);
 #if API_PERF_DEBUG
         AddHeader('x-npr-sql-rows-read-total', Format(SessionInformation.SqlRowsRead()));
         AddHeader('x-npr-sql-statements-executed-total', Format(SessionInformation.SqlStatementsExecuted()));

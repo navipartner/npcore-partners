@@ -6,7 +6,7 @@ pageextension 6014469 "NPR Entra App Time Zone Card" extends "AAD Application Ca
         {
             field("NPR Time Zone Id"; Rec."NPR Time Zone Id")
             {
-                ToolTip = 'Specifies the time zone that web service requests authenticated by this Microsoft Entra application use when they write local date and time fields. Leave blank to use the session time zone.';
+                ToolTip = 'Specifies the time zone of web service requests authenticated by this Microsoft Entra application. Business Central uses it for local dates and times, and sends it in the x-npr-bc-time-zone header of NP API responses. Leave blank to use the time zone of the NaviPartner API key, else the session time zone.';
                 ApplicationArea = NPRRetail;
 
                 trigger OnAssistEdit()

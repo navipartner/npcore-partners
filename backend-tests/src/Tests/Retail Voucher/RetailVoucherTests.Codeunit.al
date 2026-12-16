@@ -7183,4 +7183,451 @@ codeunit 85024 "NPR Retail Voucher Tests"
 
         CopyDocMgt.CopySalesDocForInvoiceCancelling(SalesInvoiceHeader."No.", SalesHeader);
     end;
+
+    #region Voucher dates in the Entra app time zone
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DefaultStart_WebserviceSessionWithAppZone_IsMidnightOfTodayInAppZone()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        TimeZoneId: Text[180];
+        NowBefore: DateTime;
+        NowAfter: DateTime;
+        DefaultStartInZoneLbl: Label 'S3.b: default start in zone %1', Locked = true, Comment = '%1 = time zone id';
+    begin
+        // [SCENARIO] A new voucher with a default start in a web service session gets 00:00 of the current date in the Entra app zone, stored in UTC.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S3.b: a voucher type with no fixed start and no valid period, and an Entra app zone whose date differs from the UTC date now (UTC+14 from 10:00 UTC, else UTC-12)
+        CreateDateVoucherType(VoucherType, 0DT, 0DT, '', false);
+        TimeZoneId := PickZoneWhoseDateDiffersFromUtc(CurrentDateTime());
+
+        // [WHEN] The voucher is created in a web service session whose Entra app has that zone
+        NowBefore := CurrentDateTime();
+        InitVoucherInWebServiceZone(VoucherType, TimeZoneId, Voucher);
+        NowAfter := CurrentDateTime();
+
+        // [THEN] The start is 00:00 of the current date in the app zone, in UTC
+        AssertMomentIsOneOf(Voucher."Starting Date", StartOfZoneDay(NowBefore, TimeZoneId), StartOfZoneDay(NowAfter, TimeZoneId), StrSubstNo(DefaultStartInZoneLbl, TimeZoneId));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DefaultStart_WebserviceSessionWithBlankAppZone_IsMidnightOfSessionToday()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        SessionMidnightBefore: DateTime;
+        SessionMidnightAfter: DateTime;
+    begin
+        // [SCENARIO] A new voucher with a default start in a web service session whose Entra app has a blank zone keeps the start of today: 00:00 of the session date.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S3.d: a voucher type with no fixed start, and an Entra app row of the session user with a blank Time Zone
+        CreateDateVoucherType(VoucherType, 0DT, 0DT, '', false);
+
+        // [WHEN] The voucher is created in a web service session
+        SessionMidnightBefore := CreateDateTime(Today(), 0T);
+        InitVoucherInWebServiceZone(VoucherType, '', Voucher);
+        SessionMidnightAfter := CreateDateTime(Today(), 0T);
+
+        // [THEN] The start is 00:00 of the session date
+        AssertDefaultStartIsSessionMidnight(Voucher, SessionMidnightBefore, SessionMidnightAfter, 'S3.d');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DefaultStart_UserSession_IsMidnightOfSessionToday()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        SessionMidnightBefore: DateTime;
+        SessionMidnightAfter: DateTime;
+    begin
+        // [SCENARIO] A new voucher with a default start in a user session keeps the start of today: 00:00 of the session date.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S3.e: a voucher type with no fixed start, in the test session, and an Entra app row of the session user with the zone Romance Standard Time, which a user session ignores
+        CreateDateVoucherType(VoucherType, 0DT, 0DT, '', false);
+        LibraryTimeZone.SetEntraAppTimeZone(RomanceTimeZoneId());
+
+        // [WHEN] The voucher is created
+        SessionMidnightBefore := CreateDateTime(Today(), 0T);
+        NpRvVoucherMgt.InitVoucher(VoucherType, NewVoucherNo(), NewReferenceNo(), 0DT, false, Voucher);
+        SessionMidnightAfter := CreateDateTime(Today(), 0T);
+
+        // [THEN] The start is 00:00 of the session date
+        AssertDefaultStartIsSessionMidnight(Voucher, SessionMidnightBefore, SessionMidnightAfter, 'S3.e');
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DefaultEnd_FixedTypeStartInAppZone_AddsValidPeriodToLocalDate()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        Assert: Codeunit Assert;
+        Year: Integer;
+    begin
+        // [SCENARIO] The default end from the valid period is the local date of the start in the app zone plus the period, at the local time of the start, stored in UTC.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S4.b in the current year: a voucher type with the fixed start 01.02 23:00 UTC (00:00 Danish winter time on 02.02), no fixed end and a valid period of 4 months
+        Year := LibraryTimeZone.CurrentYear();
+        CreateDateVoucherType(VoucherType, LibraryTimeZone.UtcMomentOn(DMY2Date(1, 2, Year), '23:00:00'), 0DT, '<4M>', false);
+
+        // [WHEN] The voucher is created in a web service session whose Entra app has the zone Romance Standard Time
+        InitVoucherInWebServiceZone(VoucherType, RomanceTimeZoneId(), Voucher);
+
+        // [THEN] The end is 00:00 Danish summer time on 02.06
+        Assert.AreEqual(Format(LibraryTimeZone.UtcMomentOn(DMY2Date(1, 6, Year), '22:00:00'), 0, 9), Format(Voucher."Ending Date", 0, 9), 'S4.b: default end of a fixed type start plus 4 months in Romance Standard Time');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FixedTypeStart_WebserviceSessionWithAppZone_KeepsFixedMoment()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] A fixed start of the voucher type stays the same moment when the voucher is created in a web service session with an app zone.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S5.a: a voucher type with the fixed start 2026-12-31T23:00:00Z
+        CreateDateVoucherType(VoucherType, UtcMoment('2026-12-31T23:00:00Z'), 0DT, '', false);
+
+        // [WHEN] The voucher is created in a web service session whose Entra app has the zone Romance Standard Time
+        InitVoucherInWebServiceZone(VoucherType, RomanceTimeZoneId(), Voucher);
+
+        // [THEN] The start is the fixed moment
+        Assert.AreEqual(Format(UtcMoment('2026-12-31T23:00:00Z'), 0, 9), Format(Voucher."Starting Date", 0, 9), 'S5.a: fixed type start');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FixedTypeEnd_WebserviceSessionWithAppZone_KeepsFixedMoment()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] A fixed end of the voucher type stays the same moment, also when the type has a valid period, in a web service session with an app zone.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S5.b: a voucher type with the fixed end 2027-12-31T23:00:00Z, no fixed start and a valid period of 6 months
+        CreateDateVoucherType(VoucherType, 0DT, UtcMoment('2027-12-31T23:00:00Z'), '<6M>', false);
+
+        // [WHEN] The voucher is created in a web service session whose Entra app has the zone Romance Standard Time
+        InitVoucherInWebServiceZone(VoucherType, RomanceTimeZoneId(), Voucher);
+
+        // [THEN] The end is the fixed moment
+        Assert.AreEqual(Format(UtcMoment('2027-12-31T23:00:00Z'), 0, 9), Format(Voucher."Ending Date", 0, 9), 'S5.b: fixed type end');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TopUpEnd_WebserviceSessionWithAppZone_AddsValidPeriodToLocalNow()
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        ValidPeriod: DateFormula;
+        TimeZoneId: Text[180];
+        NowBefore: DateTime;
+        NowAfter: DateTime;
+        TopUpEndInZoneLbl: Label 'S6.a: top-up end in zone %1', Locked = true, Comment = '%1 = time zone id';
+    begin
+        // [SCENARIO] A top-up that extends the end in a web service session with an app zone sets the end to the current local date and time in that zone plus the valid period, stored in UTC.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S6.a: a voucher whose type extends the end on top-up with a valid period of 6 months, in a web service session whose Entra app has the zone Romance Standard Time
+        Evaluate(ValidPeriod, '<6M>');
+        CreateTopUpVoucher(Voucher);
+        TimeZoneId := RomanceTimeZoneId();
+        LibraryTimeZone.SetSessionEntraAppTimeZone(TimeZoneId);
+
+        // [WHEN] The voucher is topped up
+        TopUpOnOneDate(Voucher, ValidPeriod, TimeZoneId, NowBefore, NowAfter);
+        Voucher.Get(Voucher."No.");
+
+        // [THEN] The end is the local date and time of the top-up plus 6 months, with the zone offset of that local moment
+        AssertMomentBetween(Voucher."Ending Date", ZoneLocalEnd(ValidPeriod, NowBefore, TimeZoneId), ZoneLocalEnd(ValidPeriod, NowAfter, TimeZoneId), StrSubstNo(TopUpEndInZoneLbl, TimeZoneId));
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure TopUpEnd_WebserviceSessionWithBlankAppZone_AddsValidPeriodToSessionNow()
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        ValidPeriod: DateFormula;
+        NowBefore: DateTime;
+        NowAfter: DateTime;
+    begin
+        // [SCENARIO] A top-up that extends the end in a web service session whose Entra app has a blank zone keeps the end of today: the session date plus the valid period, at the session time.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] S6.b: a voucher whose type extends the end on top-up with a valid period of 6 months, in a web service session whose Entra app row has a blank Time Zone
+        Evaluate(ValidPeriod, '<6M>');
+        CreateTopUpVoucher(Voucher);
+        LibraryTimeZone.SetSessionEntraAppTimeZone('');
+
+        // [WHEN] The voucher is topped up
+        TopUpOnOneDate(Voucher, ValidPeriod, '', NowBefore, NowAfter);
+        Voucher.Get(Voucher."No.");
+
+        // [THEN] The end is the session date and time of the top-up plus 6 months
+        AssertMomentBetween(
+            Voucher."Ending Date",
+            CreateDateTime(CalcDate(ValidPeriod, DT2Date(NowBefore)), DT2Time(NowBefore)),
+            CreateDateTime(CalcDate(ValidPeriod, DT2Date(NowAfter)), DT2Time(NowAfter)),
+            'S6.b: top-up end with a blank app zone');
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure IssueVoucher_WebserviceSessionWithAppZone_PostsIssueEntryOnLocalDate()
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        LibraryUtility: Codeunit "Library - Utility";
+    begin
+        // [SCENARIO] A voucher issued by IssueVoucher in a web service session whose Entra app has a zone gets its issue entry on the current date in that zone.
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        // [GIVEN] A voucher type with no fixed start and a number series, and the Entra app zones UTC+14 and UTC-12: their dates differ at every moment, so at least one of them differs from the session date
+        CreateDateVoucherType(VoucherType, 0DT, 0DT, '', false);
+        VoucherType."No. Series" := LibraryUtility.GetGlobalNoSeriesCode();
+        VoucherType.Modify();
+
+        // [WHEN] A voucher of that type is issued with the amount 100 in a web service session whose Entra app has each zone
+        // [THEN] The issue entry of each voucher is posted on the current date in its app zone
+        IssueVoucherInZoneAndAssertPostingDate(VoucherType, 'Line Islands Standard Time');
+        IssueVoucherInZoneAndAssertPostingDate(VoucherType, 'Dateline Standard Time');
+    end;
+
+    local procedure IssueVoucherInZoneAndAssertPostingDate(VoucherType: Record "NPR NpRv Voucher Type"; TimeZoneId: Text[180])
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        VoucherEntry: Record "NPR NpRv Voucher Entry";
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        Assert: Codeunit Assert;
+        ReferenceNo: Text[50];
+        ZoneDateBefore: Date;
+        ZoneDateAfter: Date;
+        ExpectedPostingDate: Date;
+        IssueEntryPostingDateLbl: Label 'Issue entry posting date of a voucher issued in zone %1 with the start %2', Locked = true, Comment = '%1 = time zone id, %2 = voucher start in UTC';
+    begin
+        ReferenceNo := NewReferenceNo();
+        LibraryTimeZone.SetSessionEntraAppTimeZone(TimeZoneId);
+        ZoneDateBefore := ZoneDate(CurrentDateTime(), TimeZoneId);
+        NpRvVoucherMgt.IssueVoucher(VoucherType.Code, ReferenceNo, 100);
+        ZoneDateAfter := ZoneDate(CurrentDateTime(), TimeZoneId);
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+
+        Voucher.SetRange("Reference No.", ReferenceNo);
+        Voucher.FindFirst();
+        VoucherEntry.SetRange("Voucher No.", Voucher."No.");
+        VoucherEntry.SetRange("Entry Type", VoucherEntry."Entry Type"::"Issue Voucher");
+        VoucherEntry.FindFirst();
+        ExpectedPostingDate := ZoneDateBefore;
+        if VoucherEntry."Posting Date" = ZoneDateAfter then
+            ExpectedPostingDate := ZoneDateAfter;
+        Assert.AreEqual(ExpectedPostingDate, VoucherEntry."Posting Date", StrSubstNo(IssueEntryPostingDateLbl, TimeZoneId, Format(Voucher."Starting Date", 0, 9)));
+    end;
+
+    local procedure CreateDateVoucherType(var VoucherType: Record "NPR NpRv Voucher Type"; StartingDate: DateTime; EndingDate: DateTime; ValidPeriodText: Text; TopUpExtendsEndingDate: Boolean)
+    var
+        LibraryUtility: Codeunit "Library - Utility";
+    begin
+        VoucherType.Init();
+        VoucherType.Code := LibraryUtility.GenerateRandomCode20(VoucherType.FieldNo(Code), Database::"NPR NpRv Voucher Type");
+        VoucherType.Description := VoucherType.Code;
+        VoucherType."Starting Date" := StartingDate;
+        VoucherType."Ending Date" := EndingDate;
+        if ValidPeriodText <> '' then
+            Evaluate(VoucherType."Valid Period", ValidPeriodText);
+        VoucherType."Top-up Extends Ending Date" := TopUpExtendsEndingDate;
+        VoucherType."Allow Top-up" := TopUpExtendsEndingDate;
+        VoucherType.Insert();
+    end;
+
+    local procedure CreateTopUpVoucher(var Voucher: Record "NPR NpRv Voucher")
+    var
+        VoucherType: Record "NPR NpRv Voucher Type";
+    begin
+        CreateDateVoucherType(VoucherType, 0DT, 0DT, '<6M>', true);
+        Voucher.Init();
+        Voucher."No." := NewVoucherNo();
+        Voucher."Voucher Type" := VoucherType.Code;
+        Voucher."Reference No." := NewReferenceNo();
+        Voucher."Allow Top-up" := true;
+        Voucher.Insert(true);
+    end;
+
+    local procedure InitVoucherInWebServiceZone(VoucherType: Record "NPR NpRv Voucher Type"; TimeZoneId: Text[180]; var Voucher: Record "NPR NpRv Voucher")
+    var
+        LibraryTimeZone: Codeunit "NPR Library - Time Zone";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+    begin
+        LibraryTimeZone.SetSessionEntraAppTimeZone(TimeZoneId);
+        NpRvVoucherMgt.InitVoucher(VoucherType, NewVoucherNo(), NewReferenceNo(), 0DT, false, Voucher);
+        LibraryTimeZone.ClearSessionEntraAppTimeZone();
+    end;
+
+    local procedure AssertDefaultStartIsSessionMidnight(Voucher: Record "NPR NpRv Voucher"; SessionMidnightBefore: DateTime; SessionMidnightAfter: DateTime; RowId: Text)
+    var
+        DefaultStartAtSessionMidnightLbl: Label '%1: default start at 00:00 of the session date', Locked = true, Comment = '%1 = row id';
+    begin
+        AssertMomentIsOneOf(Voucher."Starting Date", SessionMidnightBefore, SessionMidnightAfter, StrSubstNo(DefaultStartAtSessionMidnightLbl, RowId));
+    end;
+
+    local procedure AssertMomentIsOneOf(Actual: DateTime; ExpectedBefore: DateTime; ExpectedAfter: DateTime; Expectation: Text)
+    var
+        Assert: Codeunit Assert;
+    begin
+        if Format(Actual, 0, 9) = Format(ExpectedAfter, 0, 9) then
+            exit;
+        Assert.AreEqual(Format(ExpectedBefore, 0, 9), Format(Actual, 0, 9), Expectation);
+    end;
+
+    local procedure AssertMomentBetween(Actual: DateTime; ExpectedFrom: DateTime; ExpectedTo: DateTime; Expectation: Text)
+    var
+        Assert: Codeunit Assert;
+        MomentOutOfRangeLbl: Label '%1: expected from %2 to %3, actual %4', Locked = true, Comment = '%1 = expectation, %2 = earliest expected moment, %3 = latest expected moment, %4 = actual moment';
+    begin
+        // SQL Server stores a DateTime in steps of .000, .003 and .007 s, up to 2 ms off.
+        ExpectedFrom -= 3;
+        ExpectedTo += 3;
+        Assert.IsTrue(
+            (Actual >= ExpectedFrom) and (Actual <= ExpectedTo),
+            StrSubstNo(MomentOutOfRangeLbl, Expectation, Format(ExpectedFrom, 0, 9), Format(ExpectedTo, 0, 9), Format(Actual, 0, 9)));
+    end;
+
+    local procedure PickZoneWhoseDateDiffersFromUtc(NowUtc: DateTime): Text[180]
+    var
+        UtcHour: Integer;
+    begin
+        Evaluate(UtcHour, CopyStr(Format(NowUtc, 0, 9), 12, 2));
+        if UtcHour >= 10 then
+            exit('Line Islands Standard Time');
+        exit('Dateline Standard Time');
+    end;
+
+    local procedure TopUpOnOneDate(Voucher: Record "NPR NpRv Voucher"; ValidPeriod: DateFormula; TimeZoneId: Text[180]; var NowBefore: DateTime; var NowAfter: DateTime)
+    var
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+        Attempt: Integer;
+    begin
+        // A month-end clamp or a daylight saving change, now or at the end, can move the expected end back between the clock reads.
+        for Attempt := 1 to 2 do begin
+            Voucher.Get(Voucher."No.");
+            NowBefore := CurrentDateTime();
+            NpRvVoucherMgt.ExtendVoucherEndingDate(Today(), Voucher);
+            NowAfter := CurrentDateTime();
+            if ExpectedTopUpEnd(ValidPeriod, NowAfter, TimeZoneId) - ExpectedTopUpEnd(ValidPeriod, NowBefore, TimeZoneId) = NowAfter - NowBefore then
+                exit;
+        end;
+    end;
+
+    local procedure ExpectedTopUpEnd(ValidPeriod: DateFormula; NowUtc: DateTime; TimeZoneId: Text[180]): DateTime
+    begin
+        if TimeZoneId = '' then
+            exit(CreateDateTime(CalcDate(ValidPeriod, DT2Date(NowUtc)), DT2Time(NowUtc)));
+        exit(ZoneLocalEnd(ValidPeriod, NowUtc, TimeZoneId));
+    end;
+
+    local procedure StartOfZoneDay(NowUtc: DateTime; TimeZoneId: Text[180]): DateTime
+    var
+        TimeZone: Codeunit "Time Zone";
+    begin
+        exit(LocalWallClockToUtc(UtcMomentOf(UtcDatePart(NowUtc + TimeZone.GetTimezoneOffset(NowUtc, TimeZoneId)), 000000T), TimeZoneId));
+    end;
+
+    local procedure ZoneDate(NowUtc: DateTime; TimeZoneId: Text[180]): Date
+    var
+        TimeZone: Codeunit "Time Zone";
+    begin
+        exit(UtcDatePart(NowUtc + TimeZone.GetTimezoneOffset(NowUtc, TimeZoneId)));
+    end;
+
+    local procedure ZoneLocalEnd(ValidPeriod: DateFormula; NowUtc: DateTime; TimeZoneId: Text[180]): DateTime
+    var
+        TimeZone: Codeunit "Time Zone";
+        LocalWallClock: DateTime;
+    begin
+        LocalWallClock := NowUtc + TimeZone.GetTimezoneOffset(NowUtc, TimeZoneId);
+        exit(LocalWallClockToUtc(UtcMomentOf(CalcDate(ValidPeriod, UtcDatePart(LocalWallClock)), UtcTimePart(LocalWallClock)), TimeZoneId));
+    end;
+
+    local procedure LocalWallClockToUtc(LocalWallClock: DateTime; TimeZoneId: Text[180]): DateTime
+    var
+        TimeZone: Codeunit "Time Zone";
+        OffsetBefore: Duration;
+        OffsetAfter: Duration;
+        OneDay: Duration;
+    begin
+        // A repeated local time takes its first occurrence; a skipped local time keeps the offset from before the change.
+        OneDay := 24 * 60 * 60 * 1000;
+        OffsetBefore := TimeZone.GetTimezoneOffset(LocalWallClock - OneDay, TimeZoneId);
+        if TimeZone.GetTimezoneOffset(LocalWallClock - OffsetBefore, TimeZoneId) = OffsetBefore then
+            exit(LocalWallClock - OffsetBefore);
+        OffsetAfter := TimeZone.GetTimezoneOffset(LocalWallClock + OneDay, TimeZoneId);
+        if TimeZone.GetTimezoneOffset(LocalWallClock - OffsetAfter, TimeZoneId) = OffsetAfter then
+            exit(LocalWallClock - OffsetAfter);
+        exit(LocalWallClock - OffsetBefore);
+    end;
+
+    local procedure UtcDatePart(SourceDateTime: DateTime) UtcDate: Date
+    begin
+        Evaluate(UtcDate, CopyStr(Format(SourceDateTime, 0, 9), 1, 10), 9);
+    end;
+
+    local procedure UtcTimePart(SourceDateTime: DateTime) UtcTime: Time
+    begin
+        Evaluate(UtcTime, CopyStr(DelChr(Format(SourceDateTime, 0, 9), '>', 'Z'), 12), 9);
+    end;
+
+    local procedure UtcMomentOf(UtcDate: Date; UtcTime: Time) Result: DateTime
+    begin
+        Evaluate(Result, Format(UtcDate, 0, 9) + 'T' + Format(UtcTime, 0, 9) + 'Z', 9);
+    end;
+
+    local procedure UtcMoment(IsoText: Text) Result: DateTime
+    begin
+        Evaluate(Result, IsoText, 9);
+    end;
+
+    local procedure RomanceTimeZoneId(): Text[180]
+    begin
+        exit('Romance Standard Time');
+    end;
+
+    local procedure NewVoucherNo(): Code[20]
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        LibraryUtility: Codeunit "Library - Utility";
+    begin
+        exit(LibraryUtility.GenerateRandomCode20(Voucher.FieldNo("No."), Database::"NPR NpRv Voucher"));
+    end;
+
+    local procedure NewReferenceNo(): Text[50]
+    begin
+        exit(CopyStr(DelChr(Format(CreateGuid()), '=', '{}-'), 1, 20));
+    end;
+
+    #endregion
 }
