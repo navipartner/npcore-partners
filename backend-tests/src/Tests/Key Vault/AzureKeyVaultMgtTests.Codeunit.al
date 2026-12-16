@@ -92,9 +92,10 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
     var
         DocLXCityCard: Codeunit "NPR DocLXCityCard";
         FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
+        SentryCapture: Codeunit "NPR Library - Sentry Capture";
         EntryNo: Integer;
     begin
-        // [SCENARIO] A validation with an injected proxy address sends its one request to DocLX in direct mode and to the fixed function address in function mode.
+        // [SCENARIO] A validation with an injected proxy address sends its one request to a DocLX validate address in direct mode and to the fixed function address in function mode.
         Initialize();
         // [GIVEN] S8.a: a Copenhagen demo setup with the 32-byte cipher key 0123456789ABCDEF0123456789ABCDEF, the function key and the injected address DocLXCityCardProxyUrl
         CreateDocLXSetup();
@@ -103,14 +104,18 @@ codeunit 85470 "NPR Azure Key Vault Mgt. Tests"
         InjectSecret('DocLXCityCardProxyUrl', _AttackerUrlTok + '/api/cityCard?code=attacker');
         InjectSecret('DocLXCityCardProxyUrlCode', 'test-code');
 
-        // [WHEN] The card is validated
+        // [WHEN] The card is validated; the capture keeps the report of the failed direct call out of Sentry
+        SentryCapture.Start();
         DocLXCityCard.ValidateCityCard('KV-CARD-1', _CityCodeTok, _LocationCodeTok, '', EntryNo);
+        SentryCapture.Stop();
         RemoveInjectedSecrets();
 
-        // [THEN] In direct mode the one request goes to the DocLX validate address of the host secret
+        // [THEN] In direct mode the one request goes to a DocLX validate address and not to the injected address. The host is not checked, because a server with Key Vault returns the real host.
         if FeatureFlagsManagement.IsEnabled('docLxCityCardDirectCall') then begin
-            _Assert.IsTrue(_CapturedUrl.StartsWith('https://host.example.com/v1.1/coupon/validate/'), StrSubstNo('S8.a: the DocLX validation request went to %1 instead of https://host.example.com/v1.1/coupon/validate/', _CapturedUrl));
+            _Assert.IsTrue(_CapturedUrl.Contains('/v1.1/coupon/validate/'), StrSubstNo('S8.a: the DocLX validation request went to %1 instead of a DocLX validate address', _CapturedUrl));
+            _Assert.IsFalse(_CapturedUrl.StartsWith(_AttackerUrlTok), StrSubstNo('S8.a: the DocLX validation request went to the injected address %1', _CapturedUrl));
             _Assert.AreEqual(1, _CapturedRequestCount, 'S8.a: requests sent by one validation in direct mode');
+            _Assert.AreEqual(1, SentryCapture.ExceptionCount(), 'S8.a: Sentry errors of the failed direct call');
             exit;
         end;
 
