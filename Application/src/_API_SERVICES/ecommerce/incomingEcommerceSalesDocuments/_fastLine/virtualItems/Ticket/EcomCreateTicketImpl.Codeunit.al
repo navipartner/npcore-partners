@@ -579,6 +579,7 @@ codeunit 6248517 "NPR EcomCreateTicketImpl"
         MissingtokenErr: Label 'Processing Token must be set before confirming tickets.';
         MissingReservationErr: Label 'No ticket reservations found for the provided Token or it was already confirmed with another document.';
         MismatchedErr: Label 'Ticket reservations were already confirmed with another Ecommerce order.';
+        ReservationLineNotInTokenErr: Label 'Ticket line %1 cannot be processed because %2 %3 does not exist or does not belong to %4 %5.', Comment = '%1 - line no., %2 - reservation line id field caption, %3 - reservation line id, %4 - token field caption, %5 - token';
     begin
         EcomSalesHeader2.Get(EcomSalesHeader.RecordId);
 
@@ -600,11 +601,11 @@ codeunit 6248517 "NPR EcomCreateTicketImpl"
         if not EcomSalesLine.FindSet() then
             exit;
         repeat
-            if not IsNullGuid(EcomSalesLine."Ticket Reservation Line Id") then
-                if TicketRequest.GetBySystemId(EcomSalesLine."Ticket Reservation Line Id") then begin
-                    TicketRequestManager.ConfirmReservationRequestWithValidate(EcomSalesHeader2."Ticket Reservation Token", TicketRequest."Ext. Line Reference No.");
-                    UpdateTicketOnConfirm(EcomSalesHeader2, EcomSalesLine, TicketRequest);
-                end;
+            if not IsTicketReservationLineInToken(EcomSalesLine."Ticket Reservation Line Id", EcomSalesHeader2."Ticket Reservation Token") then
+                Error(ReservationLineNotInTokenErr, EcomSalesLine."Line No.", EcomSalesLine.FieldCaption("Ticket Reservation Line Id"), EcomSalesLine."Ticket Reservation Line Id", EcomSalesHeader2.FieldCaption("Ticket Reservation Token"), EcomSalesHeader2."Ticket Reservation Token");
+            TicketRequest.GetBySystemId(EcomSalesLine."Ticket Reservation Line Id");
+            TicketRequestManager.ConfirmReservationRequestWithValidate(EcomSalesHeader2."Ticket Reservation Token", TicketRequest."Ext. Line Reference No.");
+            UpdateTicketOnConfirm(EcomSalesHeader2, EcomSalesLine, TicketRequest);
         until EcomSalesLine.Next() = 0;
     end;
 
@@ -642,6 +643,7 @@ codeunit 6248517 "NPR EcomCreateTicketImpl"
         ScheduleEntry.SetRange(Cancelled, false);
         ScheduleEntry.SetRange("Admission Is", ScheduleEntry."Admission Is"::OPEN);
         repeat
+            CheckTicketReservationLineForValidation(EcomSalesHeader, EcomSalesLine);
             if not IsNullGuid(EcomSalesLine."Ticket Reservation Line Id") then
                 if TicketRequest.GetBySystemId(EcomSalesLine."Ticket Reservation Line Id") then begin
                     GroupRequest.SetRange("Ext. Line Reference No.", TicketRequest."Ext. Line Reference No.");

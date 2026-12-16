@@ -2210,6 +2210,42 @@ codeunit 85160 "NPR Ecommerce Ticket Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure TicketJobQueue_ReservationReplacedAfterCapture_LineInError()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesLine: Record "NPR Ecom Sales Line";
+        NewRequest: Record "NPR TM Ticket Reservation Req.";
+        IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
+        ReplacedLineId: Guid;
+    begin
+        // [SCENARIO] The ticket job queue refuses a captured ticket line whose reservation request a Ticketing API update replaced
+
+        // [GIVEN] A captured ticket document with its own token and reservation request
+        SetupProcessableTicketDoc(EcomSalesHeader, EcomSalesLine);
+        ReplacedLineId := EcomSalesLine."Ticket Reservation Line Id";
+
+        // [GIVEN] One failed attempt is the last retry
+        _Lib.GetIncEcomSalesDocSetup(IncEcomSalesDocSetup);
+        IncEcomSalesDocSetup."Max Virtual Item Retry Count" := 1;
+        IncEcomSalesDocSetup.Modify();
+
+        // [GIVEN] The Ticketing API updates the reservation under the same token, so the line points to a request that no longer exists
+        UpdateReservationInPlace(EcomSalesHeader, ReplacedLineId, NewRequest);
+
+        // [WHEN] The ticket job queue runs
+        _Lib.RunEcomJobQueueOnce(Codeunit::"NPR EcomCreateTicketJQ", EcomSalesHeader);
+
+        // [THEN] The line and the header are in error, the error names the replaced id, and no reservation request is confirmed
+        EcomSalesLine.Get(EcomSalesLine.RecordId);
+        Assert.AreEqual(EcomSalesLine."Virtual Item Process Status"::Error, EcomSalesLine."Virtual Item Process Status", 'The line should be in error');
+        Assert.IsTrue(StrPos(EcomSalesLine."Virtual Item Process ErrMsg", Format(ReplacedLineId)) > 0, 'The line should name the replaced reservation line id: ' + EcomSalesLine."Virtual Item Process ErrMsg");
+        EcomSalesHeader.Get(EcomSalesHeader.RecordId);
+        Assert.AreEqual(EcomSalesHeader."Ticket Processing Status"::Error, EcomSalesHeader."Ticket Processing Status", 'The ticket processing status should be Error');
+        AssertTokenStillRegistered(EcomSalesHeader."Ticket Reservation Token");
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure ConfirmTickets_SecondRequiredAdmissionPassed_Error()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
