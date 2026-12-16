@@ -24,15 +24,22 @@ page 6184890 "NPR Qr Code Scan Part"
 
     internal procedure SetQrContent(QrContent: Text)
     var
-        AFQRCode: Codeunit "NPR AF QR Code";
         Base64: Text;
     begin
-        if (AFQRCode.GenerateQRCode(QrContent, Base64)) then begin
+        if (TryGenerateQRCode(QrContent, Base64)) then begin
             Base64QrContentSrc := StrSubstNo('data:image/png;base64, %1', Base64);
             CurrPage.QR.SetSource(Base64QrContentSrc);
         end else begin
             Message(GetLastErrorText());
         end;
+    end;
+
+    [TryFunction]
+    local procedure TryGenerateQRCode(QrContent: Text; var Base64: Text)
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+    begin
+        Base64 := BarcodeFontProviderMgt.GenerateQRCodePng(QrContent, 'M', 10);
     end;
 
     internal procedure HidQrImage()

@@ -239,7 +239,7 @@
         Base64Convert: Codeunit "Base64 Convert";
         OutStr: OutStream;
     begin
-        Base64Image := BarcodeProvider.GenerateQRCodeAZ(BarCode, 'H', 'UTF8', true, true, 5);
+        Base64Image := BarcodeProvider.GenerateQRCodePng(BarCode, 'H', 5);
         TempBlob.CreateOutStream(OutStr);
         Base64Convert.FromBase64(Base64Image, OutStr);
     end;

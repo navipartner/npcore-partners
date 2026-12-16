@@ -489,7 +489,7 @@ report 6014453 "NPR RS Fiscal Bill A4 v1"
         BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
     begin
         if RSPOSAuditLogAuxInfo."Verification QR Code".HasValue() then
-            exit(BarcodeFontProviderMgt.GenerateQRCodeAZ(RSPOSAuditLogAuxInfo."Verification URL", 'M', 'UTF8', true, true, 2))
+            exit(BarcodeFontProviderMgt.GenerateQRCodePng(RSPOSAuditLogAuxInfo."Verification URL", 'M', 2))
         else
             exit(RSPOSAuditLogAuxInfo.GetQRFromJournal());
     end;

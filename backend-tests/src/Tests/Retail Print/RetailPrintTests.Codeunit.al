@@ -164,6 +164,161 @@ codeunit 85189 "NPR Retail Print Tests"
         end;
     */
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GenerateQRCodePng_EachErrorCorrectionLevelGivesADifferentCode()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        Assert: Codeunit Assert;
+        ECCLevels: List of [Text];
+        QRCodes: List of [Text];
+        ECCLevel: Text;
+        QRCodeBase64: Text;
+    begin
+        // [SCENARIO] Customer extensions pass their own error correction letter, and each letter must reach the QR generator
+        // [GIVEN] The 4 error correction letters
+        ECCLevels.Add('L');
+        ECCLevels.Add('M');
+        ECCLevels.Add('Q');
+        ECCLevels.Add('H');
+
+        // [WHEN] The same text is encoded with each letter
+        // [THEN] No two letters give the same QR code
+        foreach ECCLevel in ECCLevels do begin
+            QRCodeBase64 := BarcodeFontProviderMgt.GenerateQRCodePng('MEMBERCARD-0001', ECCLevel, 2);
+            Assert.IsFalse(QRCodes.Contains(QRCodeBase64), StrSubstNo('Error correction level %1 gives the same QR code as another level', ECCLevel));
+            QRCodes.Add(QRCodeBase64);
+        end;
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GenerateQRCodePng_PixelsPerModuleSetsTheImageSize()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        Assert: Codeunit Assert;
+        SmallWidth: Integer;
+        LargeWidth: Integer;
+    begin
+        // [SCENARIO] MPOS and some customer reports ask for 5 pixels per module, the RS fiscal bill asks for 2
+        // [WHEN] The same text is encoded with 2 and with 5 pixels per module
+        SmallWidth := GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('ORDER-1001', 'H', 2));
+        LargeWidth := GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('ORDER-1001', 'H', 5));
+
+        // [THEN] The image with 5 pixels per module is wider
+        Assert.IsTrue(LargeWidth > SmallWidth, StrSubstNo('Width with 5 pixels per module is %1, with 2 pixels per module %2', LargeWidth, SmallWidth));
+
+        // [THEN] The obsolete procedure that customer reports still call gives the same QR code
+        Assert.AreEqual(LargeWidth, GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodeAZ('ORDER-1001', 'H', 'UTF8', true, true, 5)), 'GenerateQRCodeAZ must pass its text, error correction level and pixel size on to GenerateQRCodePng');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DigitalReceiptQRCode_BuiltInBC()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        POSActionQRViewDigRcptB: Codeunit "NPR POS Action QRViewDigRcpt B";
+        Assert: Codeunit Assert;
+        QRCodeBase64: Text;
+    begin
+        // [SCENARIO] The digital receipt QR no longer calls the Azure Function
+        // [WHEN] The digital receipt QR is generated
+        QRCodeBase64 := POSActionQRViewDigRcptB.GenerateQRCode('https://receipts.example.com/r/123');
+
+        // [THEN] It is a base64 PNG of the receipt link at 2 pixels per module
+        Assert.IsTrue(IsBase64Png(QRCodeBase64), 'The digital receipt QR must be a base64 PNG');
+        Assert.AreEqual(GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('https://receipts.example.com/r/123', 'M', 2)), GetPngWidth(QRCodeBase64), 'The digital receipt QR must encode the receipt link at 2 pixels per module');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GenerateQRCodePng_PixelsPerModuleAboveBCMaximumIsCappedAt10()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        Assert: Codeunit Assert;
+        WidthAt1: Integer;
+        WidthAt50: Integer;
+    begin
+        // [SCENARIO] BC's QR encoder accepts 1 to 10 pixels per module; the Azure Function accepted more, so a larger value from another app must still give a QR code
+        // [GIVEN] The width of the same text at 1 pixel per module
+        WidthAt1 := GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('ORDER-1001', 'H', 1));
+
+        // [WHEN] The caller asks for 50 pixels per module
+        WidthAt50 := GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('ORDER-1001', 'H', 50));
+
+        // [THEN] The QR code is generated at exactly 10 pixels per module
+        Assert.AreEqual(10 * WidthAt1, WidthAt50, 'A pixel size above 10 must be capped at 10');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GenerateQRCodeAZ_EmptyTextOverwritesThePreviousCardsQRCode()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        Base64Convert: Codeunit "Base64 Convert";
+        TempBlob: Codeunit "Temp Blob";
+        Assert: Codeunit Assert;
+        QRCodeInStream: InStream;
+        QRCodeOutStream: OutStream;
+    begin
+        // [SCENARIO] Customer member card reports pass the card number without a blank check and reuse one Temp Blob for every card in a print run
+        // [GIVEN] The Temp Blob still holds the previous card's QR code
+        TempBlob.CreateOutStream(QRCodeOutStream);
+        QRCodeOutStream.WriteText('QR code of the previous member card');
+
+        // [WHEN] A card without an external card number is printed into the same Temp Blob
+        TempBlob.CreateOutStream(QRCodeOutStream);
+        Base64Convert.FromBase64(BarcodeFontProviderMgt.GenerateQRCodeAZ('', 'H', 'UTF8', true, true, 2), QRCodeOutStream);
+
+        // [THEN] No error is raised and the card gets a blank image, not the previous card's QR code
+        TempBlob.CreateInStream(QRCodeInStream);
+        Assert.AreEqual(1, GetPngWidth(Base64Convert.ToBase64(QRCodeInStream)), 'A card without a number must get the blank image, not the previous card''s QR code');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GenerateQRCodePng_EncodesUtf8WithAQuietZone()
+    var
+        BarcodeFontProviderMgt: Codeunit "NPR Barcode Font Provider Mgt.";
+        Assert: Codeunit Assert;
+        AsciiWidth: Integer;
+    begin
+        // [SCENARIO] MPOS and Emergency mPOS setup QR codes carry company, user and password text with æøå, and printed codes need a margin to scan
+        // [WHEN] 4 ASCII letters are encoded at error correction H and 1 pixel per module
+        AsciiWidth := GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('aaaa', 'H', 1));
+
+        // [THEN] The 21-module code has a 4-module quiet zone on each side
+        Assert.AreEqual(29, AsciiWidth, 'A version 1 code must have a 4-module quiet zone on each side');
+
+        // [WHEN] 4 Danish letters are encoded the same way
+        // [THEN] They take 8 bytes as UTF-8, more than version 1 holds at H, so the code is larger
+        Assert.IsTrue(GetPngWidth(BarcodeFontProviderMgt.GenerateQRCodePng('ææææ', 'H', 1)) > AsciiWidth, 'Non-ASCII text must be encoded as UTF-8');
+    end;
+
+    local procedure IsBase64Png(QRCodeBase64: Text): Boolean
+    begin
+        exit(QRCodeBase64.StartsWith('iVBORw0KGgo'));
+    end;
+
+    local procedure GetPngWidth(QRCodeBase64: Text) Width: Integer
+    var
+        Base64Convert: Codeunit "Base64 Convert";
+        TempBlob: Codeunit "Temp Blob";
+        PngInStream: InStream;
+        PngOutStream: OutStream;
+        PngByte: Byte;
+        i: Integer;
+    begin
+        TempBlob.CreateOutStream(PngOutStream);
+        Base64Convert.FromBase64(QRCodeBase64, PngOutStream);
+        TempBlob.CreateInStream(PngInStream);
+        for i := 1 to 16 do
+            PngInStream.Read(PngByte);
+        for i := 1 to 4 do begin
+            PngInStream.Read(PngByte);
+            Width := Width * 256 + PngByte;
+        end;
+    end;
 
     procedure InitializeData()
     var

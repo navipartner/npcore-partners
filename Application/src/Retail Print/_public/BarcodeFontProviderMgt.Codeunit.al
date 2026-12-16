@@ -36,43 +36,43 @@ codeunit 6014528 "NPR Barcode Font Provider Mgt."
             exit(BarcodeSimbiology::Code39);
     end;
 
-    [NonDebuggable]
+    [Obsolete('Use GenerateQRCodePng. The Azure Function is no longer called.', '2026-12-16')]
     procedure GenerateQRCodeAZ(DataToEncode: Text; ECCLevel: Text; EciMode: Text; ForceUTF8: Boolean; UTF8BOM: Boolean; PixelsPerModule: Integer): Text
-    var
-        AzureKeyVaultMgt: Codeunit "NPR Azure Key Vault Mgt.";
-        Secret: Text;
-        Client: HttpClient;
-        Content: HttpContent;
-        Headers: HttpHeaders;
-        RequestMessage: HttpRequestMessage;
-        ResponseMessage: HttpResponseMessage;
-        JsonResp: Text;
-        JsonReq: Text;
-        JsonTokValue: JsonToken;
-        JsonObj: JsonObject;
     begin
-        Secret := AzureKeyVaultMgt.GetAzureKeyVaultSecret('QRCodeGenerator');
-        JsonReq := CreateQRCodeJSON(DataToEncode, ECCLevel, EciMode, ForceUTF8, UTF8BOM, PixelsPerModule);
-        Content.WriteFrom(JsonReq);
-        Content.GetHeaders(Headers);
-        Headers.Remove('Content-Type');
-        Headers.Add('Content-Type', 'text/json; charset=utf-8');
-        RequestMessage.Content(Content);
-        RequestMessage.Method('POST');
-        RequestMessage.SetRequestUri(Secret);
-        Client.Timeout(5000);
-        if not Client.Send(RequestMessage, ResponseMessage) then
-            Error(GetLastErrorText());
-        if not ResponseMessage.IsSuccessStatusCode then
-            Error('%1 - %2', ResponseMessage.IsSuccessStatusCode, ResponseMessage.ReasonPhrase);
+        exit(GenerateQRCodePng(DataToEncode, ECCLevel, PixelsPerModule));
+    end;
 
-        Clear(Content);
-        ResponseMessage.Content.ReadAs(JsonResp);
-        if not JsonObj.ReadFrom(JsonResp) then
-            Error(JsonResp);
-
-        JsonObj.Get('QRCode', JsonTokValue);
-        exit(JsonTokValue.AsValue().AsText());
+    procedure GenerateQRCodePng(DataToEncode: Text; ECCLevel: Text; PixelsPerModule: Integer): Text
+    var
+        TempBarcodeEncodeSettings2D: Record "Barcode Encode Settings 2D" temporary;
+        QRCodeImage: Codeunit Image;
+        TempBlob: Codeunit "Temp Blob";
+        QRCodeInStream: InStream;
+        BlankPngTok: Label 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mP4DwABAQEAHLCMmQAAAABJRU5ErkJggg==', Locked = true;
+    begin
+        if DataToEncode = '' then
+            exit(BlankPngTok);
+        TempBarcodeEncodeSettings2D.Init();
+        case UpperCase(ECCLevel) of
+            'L':
+                TempBarcodeEncodeSettings2D."Error Correction Level" := TempBarcodeEncodeSettings2D."Error Correction Level"::Low;
+            'Q':
+                TempBarcodeEncodeSettings2D."Error Correction Level" := TempBarcodeEncodeSettings2D."Error Correction Level"::Quartile;
+            'H':
+                TempBarcodeEncodeSettings2D."Error Correction Level" := TempBarcodeEncodeSettings2D."Error Correction Level"::High;
+            else
+                TempBarcodeEncodeSettings2D."Error Correction Level" := TempBarcodeEncodeSettings2D."Error Correction Level"::Medium;
+        end;
+        TempBarcodeEncodeSettings2D."Module Size" := PixelsPerModule;
+        if TempBarcodeEncodeSettings2D."Module Size" > 10 then
+            TempBarcodeEncodeSettings2D."Module Size" := 10;
+        TempBarcodeEncodeSettings2D."Quite Zone Width" := 4;
+        TempBarcodeEncodeSettings2D."Code Page" := 65001;
+        TempBlob := GenerateQRCodeImage(DataToEncode, TempBarcodeEncodeSettings2D);
+        TempBlob.CreateInStream(QRCodeInStream);
+        QRCodeImage.FromStream(QRCodeInStream);
+        QRCodeImage.SetFormat(Enum::"Image Format"::Png);
+        exit(QRCodeImage.ToBase64());
     end;
 
     local procedure GenerateQRCodeImage(DataToEncode: Text; BarcodeEncodeSettings2D: Record "Barcode Encode Settings 2D"): Codeunit "Temp Blob"
@@ -92,27 +92,6 @@ codeunit 6014528 "NPR Barcode Font Provider Mgt."
         TempBlob := GenerateQRCodeImage(DataToEncode, BarcodeEncodeSettings2D);
         TempBlob.CreateInStream(QRCodeInStream);
         exit(Base64Convert.ToBase64(QRCodeInStream));
-    end;
-
-    local procedure CreateQRCodeJSON(DataToEncode: Text; ECCLevel: Text; EciMode: Text; ForceUTF8: Boolean; UTF8BOM: Boolean; PixelsPerModule: Integer) ContentText: Text
-    var
-        JObject: JsonObject;
-    begin
-        // {
-        //     "DataToEncode": "Filip Morić",
-        //     "ECCLevel": "H",
-        //     "EciMode": "default",
-        //     "ForceUTF8": true,
-        //     "UTF8BOM": true,
-        //     "PixelsPerModule": 5
-        // }
-        JObject.Add('DataToEncode', DataToEncode);
-        JObject.Add('ECCLevel', ECCLevel);
-        JObject.Add('EciMode', EciMode);
-        JObject.Add('ForceUTF8', ForceUTF8);
-        JObject.Add('UTF8BOM', UTF8BOM);
-        JObject.Add('PixelsPerModule', PixelsPerModule);
-        JObject.WriteTo(ContentText);
     end;
 
     local procedure IsValidEan13(TextToEncode: Text): Boolean

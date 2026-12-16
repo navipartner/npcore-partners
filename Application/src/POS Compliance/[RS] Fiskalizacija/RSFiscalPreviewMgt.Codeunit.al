@@ -82,7 +82,7 @@ codeunit 6059930 "NPR RS Fiscal Preview Mgt."
             if RSPOSAuditLogAuxCopy."Verification QR Code".HasValue() then
                 Base64QRCodeImage := RSPOSAuditLogAuxCopy.GetQRFromJournal()
             else
-                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodeAZ(RSPOSAuditLogAuxCopy."Verification URL", 'M', 'UTF8', true, true, 2);
+                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodePng(RSPOSAuditLogAuxCopy."Verification URL", 'M', 2);
 
         TempHtmlContent += DoubleNewLineHtml + NewLineHtml + RSPOSAuditLogAuxCopy.GetTextFromJournal().Replace(EndingLineHtmlTags, NewLineHtml).Replace(NonFiscalText + NewLineHtml, '');
         if TempHtmlContent.Substring(StrLen(TempHtmlContent) - 100).Contains(NotFiscalBillVersion1Lbl) then
@@ -131,7 +131,7 @@ codeunit 6059930 "NPR RS Fiscal Preview Mgt."
             if RSPOSAuditLogAuxInfo."Verification QR Code".HasValue() then
                 Base64QRCodeImage := RSPOSAuditLogAuxInfo.GetQRFromJournal()
             else
-                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodeAZ(RSPOSAuditLogAuxInfo."Verification URL", 'M', 'UTF8', true, true, 2);
+                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodePng(RSPOSAuditLogAuxInfo."Verification URL", 'M', 2);
         HtmlContent += DoubleNewLineHtml + NewLineHtml + RSPOSAuditLogAuxInfo.GetTextFromJournal().Replace(EndingLineHtmlTags, NewLineHtml).Replace(EndOfFiscalText + NewLineHtml, '') +
                         PreBase64ImageTag + Base64QRCodeImage + AfterBase64ImageTag + NewLineHtml;
 #else
@@ -172,7 +172,7 @@ codeunit 6059930 "NPR RS Fiscal Preview Mgt."
         OnBeforeGEnerateQRCodeAZOnAddCurrentReceipt(Base64QRCodeImage, IsHandled);
         if not IsHandled then
             if (StrLen(QRCode) = 0) then
-                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodeAZ(QRVerifyURL, 'M', 'UTF8', true, true, 2)
+                Base64QRCodeImage := BarcodeFontProviderMgt.GenerateQRCodePng(QRVerifyURL, 'M', 2)
             else
                 Base64QRCodeImage := QRCode;
 #endif
