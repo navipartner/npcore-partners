@@ -874,6 +874,162 @@ codeunit 85613 "NPR Ecom Posting Error Tests"
         UnbindSubscription(Subs);
     end;
 
+    [Test]
+    procedure ZeroAmountDeferredLinePostsWithoutDeferral()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        FreeSalesInvoiceLine: Record "Sales Invoice Line";
+        PaidSalesInvoiceLine: Record "Sales Invoice Line";
+        Lines: JsonArray;
+        ItemNo: Code[20];
+    begin
+        // [Scenario] An ecom sales order has a free line and a paid line of an item with a default deferral template.
+        //            The order posts. The free line posts without a deferral, and the paid line keeps its deferral.
+        Initialize();
+
+        // [Given] a converted ecom order with a free line and a line priced 100 of an item with a default deferral template
+        ItemNo := CreateDeferredItem();
+        AddItemLine(Lines, ItemNo, 0, 0);
+        AddItemLine(Lines, ItemNo, 100, 100);
+        CreateConvertedOrder(Lines, EcomSalesHeader, SalesHeader);
+
+        // [When] the sales order is posted (ship and invoice)
+        ShipAndInvoice(SalesHeader);
+
+        // [Then] the free invoice line has no deferral, the paid invoice line has its deferral schedule,
+        //        and no deferral schedule is left behind for the sales order
+        FindInvoiceLine(EcomSalesHeader, 0, FreeSalesInvoiceLine);
+        FindInvoiceLine(EcomSalesHeader, 100, PaidSalesInvoiceLine);
+        _Assert.AreEqual('', FreeSalesInvoiceLine."Deferral Code", 'The free invoice line must have no deferral code');
+        _Assert.IsFalse(PostedDeferralExists(FreeSalesInvoiceLine), 'The free invoice line must have no posted deferral schedule');
+        _Assert.AreEqual(DeferralCode(), PaidSalesInvoiceLine."Deferral Code", 'The paid invoice line must keep its deferral code');
+        _Assert.IsTrue(PostedDeferralExists(PaidSalesInvoiceLine), 'The paid invoice line must have a posted deferral schedule');
+        _Assert.IsFalse(DeferralScheduleExists(SalesHeader), 'No deferral schedule may be left for the sales order');
+    end;
+
+    [Test]
+    procedure FullyDiscountedDeferredLinePostsWithoutDeferral()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SalesInvoiceLine: Record "Sales Invoice Line";
+        Lines: JsonArray;
+    begin
+        // [Scenario] An ecom sales order line of an item with a default deferral template is priced 100 and discounted
+        //            to 0, as with a 100% coupon. The order posts and the line posts without a deferral.
+        Initialize();
+
+        // [Given] a converted ecom order with a line priced 100 and a line amount of 0
+        AddItemLine(Lines, CreateDeferredItem(), 100, 0);
+        CreateConvertedOrder(Lines, EcomSalesHeader, SalesHeader);
+
+        // [When] the sales order is posted (ship and invoice)
+        ShipAndInvoice(SalesHeader);
+
+        // [Then] the invoice line keeps its price, and has no deferral code and no posted deferral schedule
+        FindInvoiceLine(EcomSalesHeader, 0, SalesInvoiceLine);
+        _Assert.AreEqual(100, SalesInvoiceLine."Unit Price", 'Fixture: the line must keep its unit price of 100');
+        _Assert.AreEqual('', SalesInvoiceLine."Deferral Code", 'The discounted invoice line must have no deferral code');
+        _Assert.IsFalse(PostedDeferralExists(SalesInvoiceLine), 'The discounted invoice line must have no posted deferral schedule');
+    end;
+
+    [Test]
+    procedure ZeroAmountLinePricedBeforePostingKeepsDeferral()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        SalesInvoiceLine: Record "Sales Invoice Line";
+        Lines: JsonArray;
+    begin
+        // [Scenario] A free ecom sales order line of an item with a default deferral template gets a price on the
+        //            sales order before posting. It posts with its deferral.
+        Initialize();
+
+        // [Given] a converted ecom order with a free line, then given a unit price of 100 on the sales order
+        AddItemLine(Lines, CreateDeferredItem(), 0, 0);
+        CreateConvertedOrder(Lines, EcomSalesHeader, SalesHeader);
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.FindFirst();
+        SalesLine.Validate("Unit Price", 100);
+        SalesLine.Modify(true);
+
+        // [When] the sales order is posted (ship and invoice)
+        ShipAndInvoice(SalesHeader);
+
+        // [Then] the invoice line keeps its deferral code and has a posted deferral schedule
+        FindInvoiceLine(EcomSalesHeader, 100, SalesInvoiceLine);
+        _Assert.AreEqual(DeferralCode(), SalesInvoiceLine."Deferral Code", 'The priced invoice line must keep its deferral code');
+        _Assert.IsTrue(PostedDeferralExists(SalesInvoiceLine), 'The priced invoice line must have a posted deferral schedule');
+    end;
+
+    [Test]
+    procedure NonEcomSalesOrderWithZeroAmountDeferredLineStillFails()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        LibrarySales: Codeunit "Library - Sales";
+    begin
+        // [Scenario] A sales order that is not linked to an ecom document keeps the standard posting rule. A free line
+        //            of an item with a default deferral template still stops the posting.
+        Initialize();
+
+        // [Given] a sales order without an ecom document, with a free line of an item with a default deferral template
+        LibrarySales.CreateSalesHeader(SalesHeader, SalesHeader."Document Type"::Order, _LibEcom.CreateCustomer());
+        LibrarySales.CreateSalesLine(SalesLine, SalesHeader, SalesLine.Type::Item, CreateDeferredItem(), 1);
+        SalesLine.Validate("Unit Price", 0);
+        SalesLine.Modify(true);
+        Commit();
+
+        // [When] the sales order is posted (ship and invoice)
+        asserterror ShipAndInvoice(SalesHeader);
+
+        // [Then] posting stops on the missing deferral schedule
+        _Assert.ExpectedError('You must create a deferral schedule');
+    end;
+
+    [Test]
+    procedure FreeDeferredLineWithLineDiscountPostsWithoutDeferral()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        SalesInvoiceLine: Record "Sales Invoice Line";
+        Lines: JsonArray;
+        ItemNo: Code[20];
+    begin
+        // [Scenario] A free ecom sales order line of an item with a default deferral template, a list price of 500
+        //            and a 10% sales line discount in Business Central. The order posts and the line posts without a deferral.
+        Initialize();
+
+        // [Given] an item with a default deferral template, a list price of 500 and a 10% line discount for all customers
+        ItemNo := CreateDeferredItem();
+        SetListPriceAndLineDiscount(ItemNo, 500, 10);
+
+        // [Given] a converted ecom order with prices excluding VAT and a free line of that item
+        AddItemLine(Lines, ItemNo, 0, 0);
+        CreateConvertedOrder(Lines, true, EcomSalesHeader, SalesHeader);
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetRange(Type, SalesLine.Type::Item);
+        SalesLine.FindFirst();
+        _Assert.AreEqual(DeferralCode(), SalesLine."Deferral Code", 'Fixture: the sales line must have the deferral code');
+        _Assert.AreEqual(0, SalesLine."Unit Price", 'Fixture: the sales line must be free');
+        _Assert.AreEqual(-50, SalesLine."Line Amount", 'Fixture: the line discount of 10% of 500 must leave a line amount of -50');
+
+        // [When] the sales order is posted (ship and invoice)
+        ShipAndInvoice(SalesHeader);
+
+        // [Then] the invoice line is free, and has no deferral code and no posted deferral schedule
+        FindInvoiceLine(EcomSalesHeader, 0, SalesInvoiceLine);
+        _Assert.AreEqual(0, SalesInvoiceLine."Unit Price", 'The invoice line must be free');
+        _Assert.AreEqual('', SalesInvoiceLine."Deferral Code", 'The free invoice line must have no deferral code');
+        _Assert.IsFalse(PostedDeferralExists(SalesInvoiceLine), 'The free invoice line must have no posted deferral schedule');
+        _Assert.IsFalse(DeferralScheduleExists(SalesHeader), 'No deferral schedule may be left for the sales order');
+    end;
+
     local procedure CreateOrderWithRejectedPostingErrorWrite(var EcomSalesHeader: Record "NPR Ecom Sales Header"; var SalesHeader: Record "Sales Header"; var Subs: Codeunit "NPR Ecom Posting Test Subs")
     begin
         CreateConvertedVoucherOrder(EcomSalesHeader, SalesHeader, Subs);
@@ -1140,5 +1296,115 @@ codeunit 85613 "NPR Ecom Posting Error Tests"
     begin
         SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
         exit(not SalesHeader.IsEmpty());
+    end;
+
+    local procedure DeferralCode(): Code[10]
+    begin
+        exit('ECOMDEF');
+    end;
+
+    local procedure CreateDeferredItem(): Code[20]
+    var
+        DeferralTemplate: Record "Deferral Template";
+        Item: Record Item;
+        LibraryPOSDeferral: Codeunit "NPR Library POS Deferral";
+    begin
+        LibraryPOSDeferral.EnsureGlobalSetup();
+        LibraryPOSDeferral.CreateDeferralTemplate(DeferralCode(), 12, DeferralTemplate);
+        Item.Get(_LibEcom.CreateItem());
+        Item."Default Deferral Template Code" := DeferralTemplate."Deferral Code";
+        Item.Modify();
+        exit(Item."No.");
+    end;
+
+    local procedure SetListPriceAndLineDiscount(ItemNo: Code[20]; ListPrice: Decimal; LineDiscountPct: Decimal)
+    var
+        Item: Record Item;
+        PriceListHeader: Record "Price List Header";
+        PriceListLine: Record "Price List Line";
+        LibraryPriceCalculation: Codeunit "Library - Price Calculation";
+    begin
+        Item.Get(ItemNo);
+        Item.Validate("Unit Price", ListPrice);
+        Item.Modify(true);
+
+        LibraryPriceCalculation.CreatePriceHeader(PriceListHeader, Enum::"Price Type"::Sale, Enum::"Price Source Type"::"All Customers", '');
+        LibraryPriceCalculation.CreatePriceListLine(PriceListLine, PriceListHeader, Enum::"Price Amount Type"::Discount, Enum::"Price Asset Type"::Item, ItemNo);
+        PriceListLine."Line Discount %" := LineDiscountPct;
+        PriceListLine.Status := PriceListLine.Status::Active;
+        PriceListLine.Modify();
+        PriceListHeader.Status := PriceListHeader.Status::Active;
+        PriceListHeader.Modify();
+    end;
+
+    local procedure AddItemLine(var Lines: JsonArray; ItemNo: Code[20]; UnitPrice: Decimal; LineAmount: Decimal)
+    var
+        Line: JsonObject;
+    begin
+        Line.Add('type', 'item');
+        Line.Add('no', ItemNo);
+        Line.Add('quantity', 1);
+        Line.Add('unitPrice', UnitPrice);
+        Line.Add('vatPercent', 0);
+        Line.Add('lineAmount', LineAmount);
+        Lines.Add(Line);
+    end;
+
+    local procedure CreateConvertedOrder(Lines: JsonArray; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var SalesHeader: Record "Sales Header")
+    begin
+        CreateConvertedOrder(Lines, false, EcomSalesHeader, SalesHeader);
+    end;
+
+    local procedure CreateConvertedOrder(Lines: JsonArray; PricesExcludingVat: Boolean; var EcomSalesHeader: Record "NPR Ecom Sales Header"; var SalesHeader: Record "Sales Header")
+    var
+        EcomSalesDocProcess: Codeunit "NPR EcomSalesDocProcess";
+        Body: JsonObject;
+        ExternalNo: Code[20];
+    begin
+        ExternalNo := _LibEcom.NextExternalNo('EZD');
+        Body := _LibEcom.BuildEcomDocumentBody(ExternalNo, 'order', _LibEcom.CreateCustomer());
+        Body.Add('pricesExcludingVat', PricesExcludingVat);
+        Body.Add('salesDocumentLines', Lines);
+        _LibEcom.SubmitEcomDocumentBody(Body, ExternalNo, EcomSalesHeader);
+        Commit();
+        EcomSalesDocProcess.SetShowError(true);
+        EcomSalesDocProcess.Run(EcomSalesHeader);
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        SalesHeader.Get(SalesHeader."Document Type"::Order, EcomSalesHeader."Created Doc No.");
+    end;
+
+    local procedure ShipAndInvoice(var SalesHeader: Record "Sales Header")
+    begin
+        SalesHeader.Ship := true;
+        SalesHeader.Invoice := true;
+        Codeunit.Run(Codeunit::"Sales-Post", SalesHeader);
+    end;
+
+    local procedure FindInvoiceLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; LineAmount: Decimal; var SalesInvoiceLine: Record "Sales Invoice Line")
+    begin
+        SalesInvoiceLine.SetRange("Document No.", LastInvoiceNo(EcomSalesHeader));
+        SalesInvoiceLine.SetRange(Type, SalesInvoiceLine.Type::Item);
+        SalesInvoiceLine.SetRange("Line Amount", LineAmount);
+        SalesInvoiceLine.FindFirst();
+    end;
+
+    local procedure PostedDeferralExists(SalesInvoiceLine: Record "Sales Invoice Line"): Boolean
+    var
+        PostedDeferralHeader: Record "Posted Deferral Header";
+    begin
+        PostedDeferralHeader.SetRange("Deferral Doc. Type", PostedDeferralHeader."Deferral Doc. Type"::Sales);
+        PostedDeferralHeader.SetRange("Document No.", SalesInvoiceLine."Document No.");
+        PostedDeferralHeader.SetRange("Line No.", SalesInvoiceLine."Line No.");
+        exit(not PostedDeferralHeader.IsEmpty());
+    end;
+
+    local procedure DeferralScheduleExists(SalesHeader: Record "Sales Header"): Boolean
+    var
+        DeferralHeader: Record "Deferral Header";
+    begin
+        DeferralHeader.SetRange("Deferral Doc. Type", DeferralHeader."Deferral Doc. Type"::Sales);
+        DeferralHeader.SetRange("Document Type", SalesHeader."Document Type".AsInteger());
+        DeferralHeader.SetRange("Document No.", SalesHeader."No.");
+        exit(not DeferralHeader.IsEmpty());
     end;
 }

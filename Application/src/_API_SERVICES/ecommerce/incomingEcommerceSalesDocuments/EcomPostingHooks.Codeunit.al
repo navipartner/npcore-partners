@@ -139,6 +139,31 @@ codeunit 6184668 "NPR Ecom Posting Hooks"
         _PostedCrMemoNo := SalesCrMemoHeader."No.";
     end;
 
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnCodeOnBeforeFillTempLines', '', false, false)]
+    local procedure ClearDeferralCodeOnZeroAmountLines(var SalesHeader: Record "Sales Header")
+    var
+        SalesLine: Record "Sales Line";
+    begin
+        if SalesHeader.IsTemporary() then
+            exit;
+        if IsNullGuid(SalesHeader."NPR Inc Ecom Sale Id") then
+            exit;
+        if (SalesHeader."Document Type" <> SalesHeader."Document Type"::Order) or not SalesHeader.Invoice then
+            exit;
+
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetFilter("Deferral Code", '<>%1', '');
+        SalesLine.SetFilter("Qty. to Invoice", '<>0');
+        if SalesLine.FindSet(true) then
+            repeat
+                if (SalesLine."Unit Price" = 0) or (SalesLine.GetDeferralAmount() = 0) then begin
+                    SalesLine.Validate("Deferral Code", '');
+                    SalesLine.Modify(true);
+                end;
+            until SalesLine.Next() = 0;
+    end;
+
     internal procedure GetPostedDocumentNo(SalesHeader: Record "Sales Header"; var DocumentNo: Code[20]): Boolean
     begin
         if IsNullGuid(SalesHeader."NPR Inc Ecom Sale Id") or (SalesHeader."NPR Inc Ecom Sale Id" <> _PostedDocumentEcomId) then
