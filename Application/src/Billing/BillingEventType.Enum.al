@@ -76,5 +76,10 @@ enum 6059854 "NPR Billing Event Type"
     {
         Caption = 'BC Licensed Users Count', Locked = true;
     }
+    // Sent by the Cloudflare Worker media-r2-usage-metrics, not by Business Central.
+    value(20; MEDIA_R2_STORAGE_USAGE_GB)
+    {
+        Caption = 'Media R2 Storage Usage GB', Locked = true;
+    }
 }
 #endif
