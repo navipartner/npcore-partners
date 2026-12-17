@@ -3,17 +3,245 @@
     Access = Internal;
 
     procedure SendDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    begin
+        SendDocument(DeAuditAux, 0, false);
+    end;
+
+    internal procedure SendSaleEndDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    begin
+        SendDocument(DeAuditAux, 0, true);
+    end;
+
+    internal procedure SendCancellationDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    begin
+        SendDocument(DeAuditAux, ShortRequestTimeoutMs(), false);
+    end;
+
+    local procedure SendDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer; KeepReplacedTransaction: Boolean)
     var
         DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
+        ReplacedTransaction: JsonObject;
     begin
-        if not TrySendDocument(DeAuditAux) then
+        if not TrySendDocument(DeAuditAux, TimeoutMs, KeepReplacedTransaction, ReplacedTransaction) then
             DEAuditMgt.SetErrorMsg(DeAuditAux);
         DeAuditAux.Modify();
+        if ReplacedTransaction.Keys().Count() > 0 then
+            DEAuditMgt.InsertReplacedTransactionCancellation(DeAuditAux, ReplacedTransaction.AsToken());
     end;
 
     #region manage Transactions
+    internal procedure TrySendCancellation(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"): Boolean
+    var
+        ReplacedTransaction: JsonObject;
+    begin
+        exit(TrySendDocument(DeAuditAux, ShortRequestTimeoutMs(), false, ReplacedTransaction));
+    end;
+
     [TryFunction]
-    local procedure TrySendDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    local procedure TrySendDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer; KeepReplacedTransaction: Boolean; var ReplacedTransaction: JsonObject)
+    begin
+        CheckTransactionSetup(DeAuditAux);
+
+        if DeAuditAux."Fiscalization Status" = DeAuditAux."Fiscalization Status"::"Not Fiscalized" then
+            StartOrContinueTransaction(DeAuditAux, TimeoutMs);
+
+        EndOrReconcileTransaction(DeAuditAux, TimeoutMs, KeepReplacedTransaction, ReplacedTransaction);
+    end;
+
+    local procedure EndOrReconcileTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer; KeepReplacedTransaction: Boolean; var ReplacedTransaction: JsonObject)
+    var
+        DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
+        Sentry: Codeunit "NPR Sentry";
+        OwnsSentryTransaction: Boolean;
+        ReplacedTransactionId: Guid;
+        ResponseJson: JsonToken;
+        ClosedReceiptType: Text;
+        ClosedState: Text;
+        EndErrorText: Text;
+        ReadBackFailedLbl: Label '%1\%2', Locked = true;
+        TransactionReplacedLbl: Label 'DE Fiskaly transaction %1 of POS entry %2 was already closed at Fiskaly (state %3, receipt type %4), so the document is signed in new transaction %5. BC keeps no record of transaction %1.', Locked = true;
+        TransactionReplacedAndKeptLbl: Label 'DE Fiskaly transaction %1 of POS entry %2 was already closed at Fiskaly (state %3, receipt type %4), so the document is signed in new transaction %5. Transaction %1 is recorded as a cancellation on a new system POS entry.', Locked = true;
+        TransactionReplacedText: Text;
+        TransactionClosedWithOtherDataErr: Label 'Fiskaly already closed transaction %1 (state %2, receipt type %3) with data that does not match this document, so it cannot be finished again. Check the transaction in Fiskaly and resolve it manually.', Comment = '%1 - Fiskaly transaction ID, %2 - Fiskaly transaction state, %3 - Fiskaly receipt type';
+    begin
+        if TryEndTransaction(DeAuditAux, TimeoutMs) then
+            exit;
+        EndErrorText := GetLastErrorText();
+        if not TryGetClosedTransaction(DeAuditAux, TimeoutMs, ResponseJson, ClosedState, ClosedReceiptType) then
+            Error(ReadBackFailedLbl, EndErrorText, GetLastErrorText());
+
+        if IsSameClosedDocument(DeAuditAux, ResponseJson, ClosedState, ClosedReceiptType) then begin
+            if not DEAuditMgt.DeAuxInfoInsertResponse(DeAuditAux, ResponseJson) then
+                Error(GetLastErrorText());
+            exit;
+        end;
+
+        if not IsAbortedTransaction(ClosedState, ClosedReceiptType) then
+            Error(TransactionClosedWithOtherDataErr, Format(DeAuditAux."Transaction ID", 0, 4), ClosedState, ClosedReceiptType);
+
+        ReplacedTransactionId := DeAuditAux."Transaction ID";
+        DeAuditAux."Transaction ID" := CreateGuid();
+        DeAuditAux."Latest Revision" := 0;
+        DeAuditAux."Fiscalization Status" := DeAuditAux."Fiscalization Status"::"Not Fiscalized";
+        if KeepReplacedTransaction then begin
+            ReplacedTransaction := ResponseJson.AsObject();
+            TransactionReplacedText := StrSubstNo(TransactionReplacedAndKeptLbl, Format(ReplacedTransactionId, 0, 4), DeAuditAux."POS Entry No.", ClosedState, ClosedReceiptType, Format(DeAuditAux."Transaction ID", 0, 4));
+        end else
+            TransactionReplacedText := StrSubstNo(TransactionReplacedLbl, Format(ReplacedTransactionId, 0, 4), DeAuditAux."POS Entry No.", ClosedState, ClosedReceiptType, Format(DeAuditAux."Transaction ID", 0, 4));
+        OwnsSentryTransaction := not Sentry.HasActiveTransaction();
+        if OwnsSentryTransaction then
+            Sentry.InitScopeAndTransaction('DE Fiskaly transaction replaced', 'bc.de.fiskaly.replace-transaction', 0);
+        Sentry.AddError(TransactionReplacedText);
+        if OwnsSentryTransaction then
+            Sentry.FinalizeScope();
+        StartTransaction(DeAuditAux, TimeoutMs);
+        EndTransaction(DeAuditAux, TimeoutMs);
+    end;
+
+    [TryFunction]
+    local procedure TryEndTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
+    begin
+        EndTransaction(DeAuditAux, TimeoutMs);
+    end;
+
+    [TryFunction]
+    local procedure TryGetClosedTransaction(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer; var ResponseJson: JsonToken; var ClosedState: Text; var ClosedReceiptType: Text)
+    var
+        Token: JsonToken;
+        TransactionNotClosedErr: Label 'Fiskaly transaction %1 is not closed.', Comment = '%1 - Fiskaly transaction ID';
+    begin
+        ResponseJson := GetTransaction(DeAuditAux, 0, TimeoutMs);
+        ResponseJson.SelectToken('state', Token);
+        ClosedState := Token.AsValue().AsText();
+        if not (ClosedState in [GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::FINISHED), GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::CANCELLED)]) then
+            Error(TransactionNotClosedErr, Format(DeAuditAux."Transaction ID", 0, 4));
+        if ResponseJson.SelectToken('schema.standard_v1.receipt.receipt_type', Token) then
+            ClosedReceiptType := Token.AsValue().AsText();
+    end;
+
+    local procedure IsSameClosedDocument(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; ResponseJson: JsonToken; ClosedState: Text; ClosedReceiptType: Text): Boolean
+    var
+        DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
+        DocumentJson: JsonObject;
+    begin
+        if not IsExpectedClosedState(DeAuditAux, ClosedState) then
+            exit(false);
+        if ClosedReceiptType <> GetReceiptTypeName(DeAuditAux."Fiskaly Transaction Type") then
+            exit(false);
+        DEAuditMgt.CreateDocumentJson(DeAuditAux, GetClosingState(DeAuditAux), DocumentJson);
+        exit(SameReceiptAmounts(DocumentJson.AsToken(), ResponseJson, 'amounts_per_vat_rate') and SameReceiptAmounts(DocumentJson.AsToken(), ResponseJson, 'amounts_per_payment_type'));
+    end;
+
+    local procedure IsExpectedClosedState(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; ClosedState: Text): Boolean
+    begin
+        if DeAuditAux."Fiskaly Transaction Type" = DeAuditAux."Fiskaly Transaction Type"::CANCELLATION then
+            exit(ClosedState in [GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::CANCELLED), GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::FINISHED)]);
+        exit(ClosedState = GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::FINISHED));
+    end;
+
+    local procedure GetClosingState(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"): Enum "NPR DE Fiskaly Trx. State"
+    begin
+        if DeAuditAux."Fiskaly Transaction Type" = DeAuditAux."Fiskaly Transaction Type"::CANCELLATION then
+            exit(Enum::"NPR DE Fiskaly Trx. State"::CANCELLED);
+        exit(Enum::"NPR DE Fiskaly Trx. State"::FINISHED);
+    end;
+
+    local procedure IsAbortedTransaction(ClosedState: Text; ClosedReceiptType: Text): Boolean
+    begin
+        exit((ClosedState = GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::CANCELLED)) or (ClosedReceiptType = GetReceiptTypeName(Enum::"NPR DE Fiskaly Receipt Type"::CANCELLATION)));
+    end;
+
+    local procedure SameReceiptAmounts(DocumentToken: JsonToken; ResponseToken: JsonToken; AmountsArrayName: Text): Boolean
+    var
+        DocumentAmounts: Dictionary of [Text, Decimal];
+        ResponseAmounts: Dictionary of [Text, Decimal];
+        AmountKey: Text;
+    begin
+        GetReceiptAmounts(DocumentToken, AmountsArrayName, DocumentAmounts);
+        GetReceiptAmounts(ResponseToken, AmountsArrayName, ResponseAmounts);
+        if DocumentAmounts.Count() <> ResponseAmounts.Count() then
+            exit(false);
+        foreach AmountKey in DocumentAmounts.Keys() do begin
+            if not ResponseAmounts.ContainsKey(AmountKey) then
+                exit(false);
+            if DocumentAmounts.Get(AmountKey) <> ResponseAmounts.Get(AmountKey) then
+                exit(false);
+        end;
+        exit(true);
+    end;
+
+    local procedure GetReceiptAmounts(DocumentToken: JsonToken; AmountsArrayName: Text; var Amounts: Dictionary of [Text, Decimal])
+    var
+        AmountLine: JsonToken;
+        AmountLines: JsonToken;
+        Amount: Decimal;
+        AmountKey: Text;
+    begin
+        if not DocumentToken.SelectToken('schema.standard_v1.receipt.' + AmountsArrayName, AmountLines) then
+            exit;
+        if not AmountLines.IsArray() then
+            exit;
+        foreach AmountLine in AmountLines.AsArray() do begin
+            AmountKey := GetReceiptAmountKey(AmountLine);
+            Amount := GetReceiptAmount(AmountLine);
+            if Amounts.ContainsKey(AmountKey) then
+                Amounts.Set(AmountKey, Amounts.Get(AmountKey) + Amount)
+            else
+                Amounts.Add(AmountKey, Amount);
+        end;
+    end;
+
+    local procedure GetReceiptAmountKey(AmountLine: JsonToken): Text
+    var
+        DefaultCurrencyCodeLbl: Label 'EUR', Locked = true;
+        AmountKeyLbl: Label '%1|%2|%3', Locked = true;
+        CurrencyCode: Text;
+        PaymentType: Text;
+    begin
+        PaymentType := GetJsonText(AmountLine, 'payment_type');
+        if PaymentType <> '' then begin
+            CurrencyCode := GetJsonText(AmountLine, 'currency_code');
+            if CurrencyCode = '' then
+                CurrencyCode := DefaultCurrencyCodeLbl;
+        end;
+        exit(StrSubstNo(AmountKeyLbl, GetJsonText(AmountLine, 'vat_rate'), PaymentType, CurrencyCode));
+    end;
+
+    local procedure GetReceiptAmount(AmountLine: JsonToken) Amount: Decimal
+    begin
+        if not Evaluate(Amount, GetJsonText(AmountLine, 'amount'), 9) then
+            Amount := 0;
+    end;
+
+    local procedure GetJsonText(AmountLine: JsonToken; PropertyName: Text): Text
+    var
+        Token: JsonToken;
+    begin
+        if not AmountLine.AsObject().Get(PropertyName, Token) then
+            exit('');
+        if not Token.IsValue() then
+            exit('');
+        if Token.AsValue().IsNull() then
+            exit('');
+        exit(Token.AsValue().AsText());
+    end;
+
+    local procedure GetReceiptTypeName(ReceiptType: Enum "NPR DE Fiskaly Receipt Type"): Text
+    begin
+        if ReceiptType = ReceiptType::Unknown then
+            ReceiptType := ReceiptType::RECEIPT;
+        exit(Enum::"NPR DE Fiskaly Receipt Type".Names().Get(Enum::"NPR DE Fiskaly Receipt Type".Ordinals().IndexOf(ReceiptType.AsInteger())));
+    end;
+
+    [TryFunction]
+    internal procedure TryStartSaleTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    begin
+        DeAuditAux.Validate("TSS Code");
+        CheckTransactionSetup(DeAuditAux);
+        StartTransaction(DeAuditAux, ShortRequestTimeoutMs());
+    end;
+
+    local procedure CheckTransactionSetup(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
     var
         DETSSClient: Record "NPR DE POS Unit Aux. Info";
         DETSS: Record "NPR DE TSS";
@@ -27,32 +255,81 @@
         DETSS.Get(DeAuditAux."TSS Code");
         DETSS.TestField("Fiskaly TSS Created at");
         DeAuditAux.TestField("TSS ID", DETSS.SystemId);
-
-        if DeAuditAux."Fiscalization Status" = DeAuditAux."Fiscalization Status"::"Not Fiscalized" then
-            StartTransaction(DeAuditAux);
-
-        EndTransaction(DeAuditAux);
     end;
 
-    local procedure StartTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    local procedure StartOrContinueTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
+    var
+        ReadBackFailedLbl: Label '%1\%2', Locked = true;
+        StartErrorText: Text;
+    begin
+        if TryStartTransaction(DeAuditAux, TimeoutMs) then
+            exit;
+        StartErrorText := GetLastErrorText();
+        if not TryContinueExistingTransaction(DeAuditAux, TimeoutMs) then
+            Error(ReadBackFailedLbl, StartErrorText, GetLastErrorText());
+    end;
+
+    [TryFunction]
+    local procedure TryStartTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
+    begin
+        StartTransaction(DeAuditAux, TimeoutMs);
+    end;
+
+    [TryFunction]
+    local procedure TryContinueExistingTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
+    var
+        DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
+        ResponseJson: JsonToken;
+        RevisionToken: JsonToken;
+        StateToken: JsonToken;
+        TransactionNotActiveErr: Label 'Fiskaly transaction %1 is in state %2 and cannot be continued.', Comment = '%1 - Fiskaly transaction ID, %2 - Fiskaly transaction state';
+    begin
+        ResponseJson := GetTransaction(DeAuditAux, 0, TimeoutMs);
+        ResponseJson.SelectToken('state', StateToken);
+        case StateToken.AsValue().AsText() of
+            GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::ACTIVE):
+                if not DEAuditMgt.DeAuxInfoInsertResponse(DeAuditAux, ResponseJson) then
+                    Error(GetLastErrorText());
+            GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::FINISHED), GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::CANCELLED):
+                begin
+                    if ResponseJson.SelectToken('latest_revision', RevisionToken) then
+                        DeAuditAux."Latest Revision" := RevisionToken.AsValue().AsInteger();
+                    DeAuditAux."Fiscalization Status" := DeAuditAux."Fiscalization Status"::"Transaction Started";
+                end;
+            else
+                Error(TransactionNotActiveErr, Format(DeAuditAux."Transaction ID", 0, 4), StateToken.AsValue().AsText());
+        end;
+    end;
+
+    local procedure StartTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
     var
         RequestBody: JsonObject;
     begin
-        RequestBody.Add('state', Enum::"NPR DE Fiskaly Trx. State".Names().Get(Enum::"NPR DE Fiskaly Trx. State".Ordinals().IndexOf(Enum::"NPR DE Fiskaly Trx. State"::ACTIVE.AsInteger())));
+        RequestBody.Add('state', GetTransactionStateName(Enum::"NPR DE Fiskaly Trx. State"::ACTIVE));
         RequestBody.Add('client_id', Format(DeAuditAux."Client ID", 0, 4));
-        SendTransaction(DeAuditAux, RequestBody);
+        SendTransaction(DeAuditAux, RequestBody, TimeoutMs);
     end;
 
-    local procedure EndTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    local procedure EndTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TimeoutMs: Integer)
     var
         DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
         RequestBody: JsonObject;
     begin
-        DEAuditMgt.CreateDocumentJson(DeAuditAux, Enum::"NPR DE Fiskaly Trx. State"::FINISHED, RequestBody);
-        SendTransaction(DeAuditAux, RequestBody);
+        DEAuditMgt.CreateDocumentJson(DeAuditAux, GetClosingState(DeAuditAux), RequestBody);
+        SendTransaction(DeAuditAux, RequestBody, TimeoutMs);
     end;
 
-    local procedure SendTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; RequestBody: JsonObject)
+    local procedure GetTransactionStateName(TransactionState: Enum "NPR DE Fiskaly Trx. State"): Text
+    begin
+        exit(Enum::"NPR DE Fiskaly Trx. State".Names().Get(Enum::"NPR DE Fiskaly Trx. State".Ordinals().IndexOf(TransactionState.AsInteger())));
+    end;
+
+    local procedure ShortRequestTimeoutMs(): Integer
+    begin
+        exit(5000);
+    end;
+
+    local procedure SendTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; RequestBody: JsonObject; TimeoutMs: Integer)
     var
         ConnectionParameters: Record "NPR DE Audit Setup";
         DEAuditMgt: Codeunit "NPR DE Audit Mgt.";
@@ -68,24 +345,33 @@
         if IsHandled then
             exit;
 
-        if not SendRequest_signDE_V2(RequestBody, ResponseJson, ConnectionParameters, Enum::"Http Request Type"::PUT, Url) then
+        if not SendRequest_signDE_V2(RequestBody, ResponseJson, ConnectionParameters, Enum::"Http Request Type"::PUT, Url, TimeoutMs) then
             Error(TrxUploadErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
         if not DEAuditMgt.DeAuxInfoInsertResponse(DeAuditAux, ResponseJson) then
             Error(GetLastErrorText());
     end;
 
     procedure GetTransaction(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TransactionRevision: Integer) ResponseJson: JsonToken
+    begin
+        exit(GetTransaction(DeAuditAux, TransactionRevision, 0));
+    end;
+
+    local procedure GetTransaction(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TransactionRevision: Integer; TimeoutMs: Integer) ResponseJson: JsonToken
     var
         ConnectionParameters: Record "NPR DE Audit Setup";
+        IsHandled: Boolean;
         RequestBody: JsonObject;
         TxGetErr: Label 'Error while trying to get a transaction from Fiskaly.\%1';
         Url: Text;
     begin
         ConnectionParameters.GetSetup(DeAuditAux);
+        OnBeforeSendHttpRequestForGetTransaction(DeAuditAux, TransactionRevision, TimeoutMs, ResponseJson, IsHandled);
+        if IsHandled then
+            exit;
         Url := StrSubstNo('/tss/%1/tx/%2', Format(DeAuditAux."TSS ID", 0, 4), Format(DeAuditAux."Transaction ID", 0, 4));
         if TransactionRevision > 0 then
             Url := Url + StrSubstNo('?tx_revision=%1', TransactionRevision);
-        if not SendRequest_signDE_V2(RequestBody, ResponseJson, ConnectionParameters, Enum::"Http Request Type"::GET, Url) then
+        if not SendRequest_signDE_V2(RequestBody, ResponseJson, ConnectionParameters, Enum::"Http Request Type"::GET, Url, TimeoutMs) then
             Error(TxGetErr, StrSubstNo(ErrorDetailsTxt, GetLastErrorText()));
     end;
     #endregion
@@ -1872,7 +2158,7 @@
         ConnectionParameters.TestField("Api URL");
         HttpWebRequest.SetRequestUri(ConnectionParameters."Api URL" + UrlFunction);
         SetHttpHeaders(Enum::"Http Request Type"::GET, HttpWebRequest, Headers);
-        Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters)));
+        Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters, 0)));
 
         Client.Send(HttpWebRequest, HttpWebResponse);
         RegisterResponseStatus(ConnectionParameters, HttpWebResponse.HttpStatusCode, false);
@@ -2082,11 +2368,16 @@
     #region V2 (signDE) API request handling
     internal procedure SendRequest_signDE_V2(RequestBodyJsonIn: JsonObject; var ResponseJsonOut: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; HttpRequestType: Enum "Http Request Type"; UrlFunction: Text): Boolean
     begin
-        exit(SendRequest_signDE_V2(RequestBodyJsonIn, ResponseJsonOut, ConnectionParameters, HttpRequestType, UrlFunction, false));
+        exit(SendRequest_signDE_V2(RequestBodyJsonIn, ResponseJsonOut, ConnectionParameters, HttpRequestType, UrlFunction, false, 0));
+    end;
+
+    local procedure SendRequest_signDE_V2(RequestBodyJsonIn: JsonObject; var ResponseJsonOut: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; HttpRequestType: Enum "Http Request Type"; UrlFunction: Text; TimeoutMs: Integer): Boolean
+    begin
+        exit(SendRequest_signDE_V2(RequestBodyJsonIn, ResponseJsonOut, ConnectionParameters, HttpRequestType, UrlFunction, false, TimeoutMs));
     end;
 
     [TryFunction]
-    local procedure SendRequest_signDE_V2(RequestBodyJsonIn: JsonObject; var ResponseJsonOut: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; HttpRequestType: Enum "Http Request Type"; UrlFunction: Text; IsAuthenticationTokenRefreshRequest: Boolean)
+    local procedure SendRequest_signDE_V2(RequestBodyJsonIn: JsonObject; var ResponseJsonOut: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; HttpRequestType: Enum "Http Request Type"; UrlFunction: Text; IsAuthenticationTokenRefreshRequest: Boolean; TimeoutMs: Integer)
     var
         Client: HttpClient;
         Headers: HttpHeaders;
@@ -2105,8 +2396,10 @@
         SetHttpHeaders(HttpRequestType, HttpWebRequest, Headers);
 
         if not IsAuthenticationTokenRefreshRequest then
-            Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters)));
+            Headers.Add('Authorization', StrSubstNo(BearerTokenLbl, Get_signDE_V2_JwtToken(ConnectionParameters, TimeoutMs)));
 
+        if TimeoutMs > 0 then
+            Client.Timeout := TimeoutMs;
         Client.Send(HttpWebRequest, HttpWebResponse);
         RegisterResponseStatus(ConnectionParameters, HttpWebResponse.HttpStatusCode, IsAuthenticationTokenRefreshRequest);
         if not HttpWebResponse.Content.ReadAs(ResponseTxt) then
@@ -2118,7 +2411,7 @@
         ResponseJsonOut.ReadFrom(ResponseTxt);
     end;
 
-    local procedure Get_signDE_V2_JwtToken(ConnectionParameters: Record "NPR DE Audit Setup"): Text
+    local procedure Get_signDE_V2_JwtToken(ConnectionParameters: Record "NPR DE Audit Setup"; TimeoutMs: Integer): Text
     var
         FiskalyJWT: Codeunit "NPR FiskalyJWT";
         AccessToken: Text;
@@ -2129,34 +2422,34 @@
             exit(AccessToken);
 
         if RefreshToken <> '' then begin
-            if Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, RefreshToken, AccessToken) then
+            if Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, RefreshToken, TimeoutMs, AccessToken) then
                 exit(AccessToken);
             if not LastResponseRejectedToken() then
                 exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
             FiskalyJWT.InvalidateRefreshToken(ConnectionParameters.SystemId);
         end;
 
-        if not Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, '', AccessToken) then
+        if not Authenticate_signDE_V2(ConnectionParameters, ConnectionFingerprint, '', TimeoutMs, AccessToken) then
             exit(GetUnexpiredAccessTokenOrThrow(ConnectionParameters, ConnectionFingerprint));
         exit(AccessToken);
     end;
 
-    local procedure Authenticate_signDE_V2(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text; RefreshToken: Text; var AccessToken: Text): Boolean
+    local procedure Authenticate_signDE_V2(ConnectionParameters: Record "NPR DE Audit Setup"; ConnectionFingerprint: Text; RefreshToken: Text; TimeoutMs: Integer; var AccessToken: Text): Boolean
     var
         FiskalyJWT: Codeunit "NPR FiskalyJWT";
         JWTResponseJson: JsonToken;
     begin
         _LastHttpStatusCode := 0;
         ClearLastError();
-        if not Refresh_signDE_V2_JwtToken(CreateAuthRequestBody(ConnectionParameters, RefreshToken), JWTResponseJson, ConnectionParameters) then
+        if not Refresh_signDE_V2_JwtToken(CreateAuthRequestBody(ConnectionParameters, RefreshToken), JWTResponseJson, ConnectionParameters, TimeoutMs) then
             exit(false);
         FiskalyJWT.SetJWT(ConnectionParameters.SystemId, ConnectionFingerprint, JWTResponseJson, AccessToken);
         exit(true);
     end;
 
-    local procedure Refresh_signDE_V2_JwtToken(RefreshTokenJson: JsonObject; var JWTResponseJson: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"): Boolean
+    local procedure Refresh_signDE_V2_JwtToken(RefreshTokenJson: JsonObject; var JWTResponseJson: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; TimeoutMs: Integer): Boolean
     begin
-        exit(SendRequest_signDE_V2(RefreshTokenJson, JWTResponseJson, ConnectionParameters, Enum::"Http Request Type"::POST, '/auth', true));
+        exit(SendRequest_signDE_V2(RefreshTokenJson, JWTResponseJson, ConnectionParameters, Enum::"Http Request Type"::POST, '/auth', true, TimeoutMs));
     end;
     #endregion
 
@@ -2538,6 +2831,11 @@
 
     [IntegrationEvent(true, false)]
     local procedure OnBeforeSendHttpRequestForSendTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; RequestBody: JsonObject; ResponseJson: JsonToken; ConnectionParameters: Record "NPR DE Audit Setup"; var IsHandled: Boolean)
+    begin
+    end;
+
+    [IntegrationEvent(false, false)]
+    local procedure OnBeforeSendHttpRequestForGetTransaction(DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; TransactionRevision: Integer; TimeoutMs: Integer; var ResponseJson: JsonToken; var IsHandled: Boolean)
     begin
     end;
 

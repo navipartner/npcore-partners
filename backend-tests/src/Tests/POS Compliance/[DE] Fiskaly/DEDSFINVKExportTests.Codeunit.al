@@ -57,6 +57,46 @@ codeunit 85515 "NPR DE DSFINVK Export Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure AbortedTransactionIsExportedAsAVBelegabbruch()
+    var
+        DSFINVKClosing: Record "NPR DSFINVK Closing";
+        DEFiskalyDSFINVK: Codeunit "NPR DE Fiskaly DSFINVK";
+        DSFINVKJson: JsonObject;
+        ExportIds: List of [Text];
+        AbortedHead: JsonObject;
+        SaleHead: JsonObject;
+        ClosingDate: Date;
+        AbortedEntryNo: Integer;
+    begin
+        // [Scenario] DSFinV-K 2.4: "AVBelegabbruch" marks every process aborted after the TSE transaction
+        //            started, e.g. a parked sale. Such transactions must not be exported as a sale (AVRechnung).
+
+        // [GIVEN] a fiscalized sale and an aborted transaction recorded on a system POS entry without fiscal no.
+        ClosingDate := DMY2Date(15, 3, 2003);
+        ResetPOSUnit(_POSUnitNoTxt);
+        InsertFiscalizedEntry(_POSUnitNoTxt, ClosingDate, 'DSFVK-0001', 10);
+        AbortedEntryNo := InsertAbortedEntry(_POSUnitNoTxt, ClosingDate);
+        InitClosing(DSFINVKClosing, _POSUnitNoTxt, ClosingDate, 0);
+
+        // [WHEN] the DSFinV-K cash point closing document is created
+        _Assert.IsTrue(DEFiskalyDSFINVK.CreateDSFINVKDocument(DSFINVKJson, DSFINVKClosing), GetLastErrorText());
+
+        // [THEN] the sale stays AVRechnung and the aborted transaction is AVBelegabbruch, not a storno
+        SaleHead := GetTransactionHead(DSFINVKJson, 0);
+        AbortedHead := GetTransactionHead(DSFINVKJson, 1);
+        _Assert.AreEqual('AVRechnung', SaleHead.GetText('type'), 'A sale must be exported as AVRechnung.');
+        _Assert.AreEqual('AVBelegabbruch', AbortedHead.GetText('type'), 'An aborted transaction must be exported as AVBelegabbruch.');
+        _Assert.IsFalse(AbortedHead.GetBoolean('storno'), 'An aborted transaction is not a storno.');
+
+        // [THEN] the aborted transaction still gets a unique, non-empty export id, and it closes the range
+        ExportIds := GetTransactionExportIds(DSFINVKJson);
+        _Assert.AreEqual('E-' + Format(AbortedEntryNo), ExportIds.Get(2), 'A transaction without fiscal no. must be exported with its POS entry no.');
+        _Assert.AreEqual('DSFVK-0001', GetHeadText(DSFINVKJson, 'first_transaction_export_id'), 'First export id must be the sale.');
+        _Assert.AreEqual('E-' + Format(AbortedEntryNo), GetHeadText(DSFINVKJson, 'last_transaction_export_id'), 'Last export id must be the aborted transaction.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure ClosingExcludesOtherPOSUnitTransactions()
     var
         DSFINVKClosing: Record "NPR DSFINVK Closing";
@@ -586,6 +626,37 @@ codeunit 85515 "NPR DE DSFINVK Export Tests"
         POSEntryTaxLine."Tax Base Amount" := Round(TotalAmount / 1.19);
         POSEntryTaxLine."Tax Amount" := TotalAmount - POSEntryTaxLine."Tax Base Amount";
         POSEntryTaxLine.Insert();
+    end;
+
+    local procedure InsertAbortedEntry(POSUnitNo: Code[10]; EntryDate: Date): Integer
+    var
+        DEAuditLog: Record "NPR DE POS Audit Log Aux. Info";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        POSEntry.Init();
+        POSEntry."POS Unit No." := POSUnitNo;
+        POSEntry."Entry Date" := EntryDate;
+        POSEntry."Entry Type" := POSEntry."Entry Type"::Other;
+        POSEntry."System Entry" := true;
+        POSEntry.Insert();
+
+        DEAuditLog.Init();
+        DEAuditLog."POS Entry No." := POSEntry."Entry No.";
+        DEAuditLog."Transaction ID" := CreateGuid();
+        DEAuditLog."Client ID" := CreateGuid();
+        DEAuditLog."Fiskaly Transaction Type" := DEAuditLog."Fiskaly Transaction Type"::CANCELLATION;
+        DEAuditLog."Start Time" := CreateDateTime(EntryDate, 110000T);
+        DEAuditLog."Finish Time" := CreateDateTime(EntryDate, 110100T);
+        DEAuditLog.Insert();
+        exit(POSEntry."Entry No.");
+    end;
+
+    local procedure GetTransactionHead(DSFINVKJson: JsonObject; Index: Integer): JsonObject
+    var
+        TransactionToken: JsonToken;
+    begin
+        DSFINVKJson.GetArray('transactions').Get(Index, TransactionToken);
+        exit(TransactionToken.AsObject().GetObject('head'));
     end;
 
     local procedure EnsureVATMapper()

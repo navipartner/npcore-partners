@@ -252,6 +252,7 @@
                 ClearSaleHdrNPREPresetFields(SalePOS, true);
                 RemoveSaleHdrPOSInfo(SalePOS."Register No.", SalePOS."Sales Ticket No.");
                 SaleCleanupSuccessful := true;
+                OnAfterCleanupSaleMovedToWaiterPad(SalePOS);
             end;
         if not SaleLinesExist then begin
             Span.Finish();
@@ -1753,6 +1754,11 @@
 
     [IntegrationEvent(true, false)]
     internal procedure OnAfterMoveSaleFromPosToWaiterPad(var WaiterPad: Record "NPR NPRE Waiter Pad"; var WaiterPadLine: Record "NPR NPRE Waiter Pad Line")
+    begin
+    end;
+
+    [IntegrationEvent(false, false)]
+    internal procedure OnAfterCleanupSaleMovedToWaiterPad(var SalePOS: Record "NPR POS Sale")
     begin
     end;
 }

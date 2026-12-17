@@ -3,6 +3,9 @@
     Access = Internal;
     SingleInstance = true;
 
+    var
+        _SaleTransactionStartSuppressed: Boolean;
+
     procedure HandlerCode(): Code[20]
     begin
         exit('DE_FISKALY');
@@ -156,18 +159,257 @@
             POSAuditLog."Action Type"::DIRECT_SALE_END:
                 begin
                     InitDeAuxInfo(DeAuditAux, DETSSClient, POSAuditLog, Enum::"NPR DE Fiskaly Receipt Type"::RECEIPT);
+                    ContinueStartedSaleTransaction(DeAuditAux);
                     OnHandleDEAuditAuxLogBeforeInsert(DeAuditAux);
                     DeAuditAux.Insert(true);
-                    DEFiskalyCommunication.SendDocument(DeAuditAux);
+                    DEFiskalyCommunication.SendSaleEndDocument(DeAuditAux);
                 end;
             POSAuditLog."Action Type"::CANCEL_SALE_END:
                 begin
                     InitDeAuxInfo(DeAuditAux, DETSSClient, POSAuditLog, Enum::"NPR DE Fiskaly Receipt Type"::CANCELLATION);
+                    ContinueStartedSaleTransaction(DeAuditAux);
                     OnHandleDEAuditAuxLogBeforeInsert(DeAuditAux);
                     DeAuditAux.Insert(true);
-                    DEFiskalyCommunication.SendDocument(DeAuditAux);
+                    DEFiskalyCommunication.SendSaleEndDocument(DeAuditAux);
                 end;
+            POSAuditLog."Action Type"::SALE_PARK:
+                CloseParkedSaleTransaction(DETSSClient, POSAuditLog);
         end;
+    end;
+
+    local procedure CloseParkedSaleTransaction(DETSSClient: Record "NPR DE POS Unit Aux. Info"; POSAuditLog: Record "NPR POS Audit Log")
+    var
+        DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx";
+    begin
+        DEPOSSaleFiskalyTrx.SetCurrentKey("POS Unit No.", "Park Requested");
+        DEPOSSaleFiskalyTrx.SetRange("POS Unit No.", POSAuditLog."Active POS Unit No.");
+        DEPOSSaleFiskalyTrx.SetRange("Park Requested", true);
+        if not DEPOSSaleFiskalyTrx.FindFirst() then
+            exit;
+
+        CloseStartedSaleTransaction(DEPOSSaleFiskalyTrx, DETSSClient, POSAuditLog."Acted on POS Entry No.");
+        DEPOSSaleFiskalyTrx.Delete();
+    end;
+
+    local procedure AbortSaleTransaction(SalePOS: Record "NPR POS Sale"; RestartOnNextLine: Boolean)
+    var
+        DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx";
+        DETSSClient: Record "NPR DE POS Unit Aux. Info";
+        POSCreateEntry: Codeunit "NPR POS Create Entry";
+    begin
+        if not DEPOSSaleFiskalyTrx.Get(SalePOS.SystemId) then
+            exit;
+
+        if not DEPOSSaleFiskalyTrx."Restart Pending" then
+            if DETSSClient.Get(DEPOSSaleFiskalyTrx."POS Unit No.") then
+                CloseStartedSaleTransaction(DEPOSSaleFiskalyTrx, DETSSClient, POSCreateEntry.InsertSaleAbortEntry(DEPOSSaleFiskalyTrx."POS Unit No.", SalePOS."Salesperson Code", SalePOS."Sales Ticket No."));
+
+        if not RestartOnNextLine then begin
+            DEPOSSaleFiskalyTrx.Delete();
+            exit;
+        end;
+
+        DEPOSSaleFiskalyTrx."Fiskaly Transaction ID" := CreateGuid();
+        DEPOSSaleFiskalyTrx."Latest Revision" := 0;
+        DEPOSSaleFiskalyTrx."Park Requested" := false;
+        DEPOSSaleFiskalyTrx."Restart Pending" := true;
+        DEPOSSaleFiskalyTrx.Modify();
+    end;
+
+    local procedure CloseStartedSaleTransaction(DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx"; DETSSClient: Record "NPR DE POS Unit Aux. Info"; POSEntryNo: Integer)
+    var
+        DeAuditAux: Record "NPR DE POS Audit Log Aux. Info";
+        TempDeAuditAux: Record "NPR DE POS Audit Log Aux. Info" temporary;
+        DEFiskalyCommunication: Codeunit "NPR DE Fiskaly Communication";
+        Sentry: Codeunit "NPR Sentry";
+    begin
+        if DEPOSSaleFiskalyTrx."Restart Pending" then
+            exit;
+
+        if POSEntryNo = 0 then begin
+            InitSaleTransactionAuxInfo(TempDeAuditAux, DETSSClient, 0, DEPOSSaleFiskalyTrx);
+            if not DEFiskalyCommunication.TrySendCancellation(TempDeAuditAux) then
+                Sentry.AddLastErrorIfProgrammingBug();
+            exit;
+        end;
+
+        InitSaleTransactionAuxInfo(DeAuditAux, DETSSClient, POSEntryNo, DEPOSSaleFiskalyTrx);
+        OnHandleDEAuditAuxLogBeforeInsert(DeAuditAux);
+        DeAuditAux.Insert(true);
+        DEFiskalyCommunication.SendCancellationDocument(DeAuditAux);
+    end;
+
+    internal procedure InsertReplacedTransactionCancellation(SaleDeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; ReplacedTransaction: JsonToken)
+    var
+        DeAuditAux: Record "NPR DE POS Audit Log Aux. Info";
+        DETSSClient: Record "NPR DE POS Unit Aux. Info";
+        POSEntry: Record "NPR POS Entry";
+        POSCreateEntry: Codeunit "NPR POS Create Entry";
+        TransactionIdToken: JsonToken;
+        ReplacedTransactionId: Guid;
+        AbortEntryNo: Integer;
+    begin
+        if not ReplacedTransaction.SelectToken('_id', TransactionIdToken) then
+            exit;
+        ReplacedTransactionId := TransactionIdToken.AsValue().AsText();
+        if not POSEntry.Get(SaleDeAuditAux."POS Entry No.") then
+            exit;
+        if not DETSSClient.Get(POSEntry."POS Unit No.") then
+            exit;
+        AbortEntryNo := POSCreateEntry.InsertSaleAbortEntry(POSEntry."POS Unit No.", POSEntry."Salesperson Code", POSEntry."Document No.");
+        if AbortEntryNo = 0 then
+            exit;
+
+        InitDeAuxInfo(DeAuditAux, DETSSClient, AbortEntryNo, ReplacedTransactionId, Enum::"NPR DE Fiskaly Receipt Type"::CANCELLATION);
+        if not DeAuxInfoInsertResponse(DeAuditAux, ReplacedTransaction) then begin
+            InitDeAuxInfo(DeAuditAux, DETSSClient, AbortEntryNo, ReplacedTransactionId, Enum::"NPR DE Fiskaly Receipt Type"::CANCELLATION);
+            SetErrorMsg(DeAuditAux);
+        end;
+        OnHandleDEAuditAuxLogBeforeInsert(DeAuditAux);
+        DeAuditAux.Insert(true);
+    end;
+
+    local procedure InitSaleTransactionAuxInfo(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; DETSSClient: Record "NPR DE POS Unit Aux. Info"; POSEntryNo: Integer; DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx")
+    begin
+        InitDeAuxInfo(DeAuditAux, DETSSClient, POSEntryNo, DEPOSSaleFiskalyTrx."Fiskaly Transaction ID", Enum::"NPR DE Fiskaly Receipt Type"::CANCELLATION);
+        if DEPOSSaleFiskalyTrx."Latest Revision" > 0 then
+            SetSaleTransactionStarted(DeAuditAux, DEPOSSaleFiskalyTrx);
+    end;
+
+    local procedure ContinueStartedSaleTransaction(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info")
+    var
+        DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx";
+    begin
+        if not DEPOSSaleFiskalyTrx.Get(DeAuditAux."Transaction ID") then
+            exit;
+        DeAuditAux."Transaction ID" := DEPOSSaleFiskalyTrx."Fiskaly Transaction ID";
+        if DEPOSSaleFiskalyTrx."Latest Revision" > 0 then
+            SetSaleTransactionStarted(DeAuditAux, DEPOSSaleFiskalyTrx);
+        DEPOSSaleFiskalyTrx.Delete();
+    end;
+
+    local procedure SetSaleTransactionStarted(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx")
+    begin
+        DeAuditAux."Latest Revision" := DEPOSSaleFiskalyTrx."Latest Revision";
+        DeAuditAux."Fiskaly Transaction State" := DeAuditAux."Fiskaly Transaction State"::ACTIVE;
+        DeAuditAux."Fiscalization Status" := DeAuditAux."Fiscalization Status"::"Transaction Started";
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale Line", 'OnAfterInsertPOSSaleLineAfterCommit', '', false, false)]
+    local procedure OnAfterInsertPOSSaleLineAfterCommit(var SaleLinePOS: Record "NPR POS Sale Line")
+    var
+        SalePOS: Record "NPR POS Sale";
+    begin
+        if not IsFiscalizationEnabled() then
+            exit;
+        if not SalePOS.Get(SaleLinePOS."Register No.", SaleLinePOS."Sales Ticket No.") then
+            exit;
+        if StartSaleTransaction(SalePOS, SalePOS.SystemId) then
+            Commit();
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Action: LoadPOSSvSl B", 'OnAfterLoadFromQuote', '', false, false)]
+    local procedure OnAfterLoadFromQuote(POSQuoteEntry: Record "NPR POS Saved Sale Entry"; var SalePOS: Record "NPR POS Sale")
+    begin
+        if not IsFiscalizationEnabled() then
+            exit;
+        StartSaleTransaction(SalePOS, CreateGuid());
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Action: SavePOSSvSl B", 'OnBeforeSaveAsQuote', '', false, false)]
+    local procedure OnBeforeSaveAsQuote(var SalePOS: Record "NPR POS Sale")
+    var
+        DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx";
+    begin
+        if not IsFiscalizationEnabled() then
+            exit;
+        if not DEPOSSaleFiskalyTrx.Get(SalePOS.SystemId) then
+            exit;
+        DEPOSSaleFiskalyTrx."Park Requested" := true;
+        DEPOSSaleFiskalyTrx.Modify();
+    end;
+
+    [EventSubscriber(ObjectType::Table, Database::"NPR POS Sale", 'OnAfterDeleteEvent', '', false, false)]
+    local procedure OnAfterDeletePOSSale(var Rec: Record "NPR POS Sale"; RunTrigger: Boolean)
+    begin
+        if Rec.IsTemporary() then
+            exit;
+        if not IsFiscalizationEnabled() then
+            exit;
+        AbortSaleTransaction(Rec, false);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR NPRE Waiter Pad POS Mgt.", 'OnAfterCleanupSaleMovedToWaiterPad', '', false, false)]
+    local procedure OnAfterCleanupSaleMovedToWaiterPad(var SalePOS: Record "NPR POS Sale")
+    begin
+        if not IsFiscalizationEnabled() then
+            exit;
+        AbortSaleTransaction(SalePOS, true);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR NpDc Non-POS App. Mgt.", 'OnBeforeRunRolledBackCouponApplication', '', false, false)]
+    local procedure OnBeforeRunRolledBackCouponApplication()
+    begin
+        _SaleTransactionStartSuppressed := true;
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR NpDc Non-POS App. Mgt.", 'OnAfterRunRolledBackCouponApplication', '', false, false)]
+    local procedure OnAfterRunRolledBackCouponApplication()
+    begin
+        _SaleTransactionStartSuppressed := false;
+    end;
+
+    local procedure StartSaleTransaction(SalePOS: Record "NPR POS Sale"; FiskalyTransactionId: Guid): Boolean
+    var
+        TempDeAuditAux: Record "NPR DE POS Audit Log Aux. Info" temporary;
+        DEPOSSaleFiskalyTrx: Record "NPR DE POS Sale Fiskaly Trx";
+        DETSSClient: Record "NPR DE POS Unit Aux. Info";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSUnit: Record "NPR POS Unit";
+        DEFiskalyCommunication: Codeunit "NPR DE Fiskaly Communication";
+        Sentry: Codeunit "NPR Sentry";
+        RestartPending: Boolean;
+    begin
+        if _SaleTransactionStartSuppressed then
+            exit(false);
+        if IsNullGuid(SalePOS.SystemId) then
+            exit(false);
+        if DEPOSSaleFiskalyTrx.Get(SalePOS.SystemId) then begin
+            if not DEPOSSaleFiskalyTrx."Restart Pending" then
+                exit(false);
+            RestartPending := true;
+            FiskalyTransactionId := DEPOSSaleFiskalyTrx."Fiskaly Transaction ID";
+        end;
+        if not DETSSClient.Get(SalePOS."Register No.") then
+            exit(false);
+        if not POSUnit.Get(SalePOS."Register No.") then
+            exit(false);
+        if not POSAuditProfile.Get(POSUnit."POS Audit Profile") then
+            exit(false);
+        if not (IsAuditEnabled(POSAuditProfile) and POSAuditProfile."Audit Log Enabled") then
+            exit(false);
+
+        TempDeAuditAux.Init();
+        TempDeAuditAux."Transaction ID" := FiskalyTransactionId;
+        TempDeAuditAux."Client ID" := DETSSClient.SystemId;
+        TempDeAuditAux."TSS Code" := DETSSClient."TSS Code";
+
+        if not RestartPending then begin
+            DEPOSSaleFiskalyTrx.Init();
+            DEPOSSaleFiskalyTrx."POS Sale SystemId" := SalePOS.SystemId;
+            DEPOSSaleFiskalyTrx."POS Unit No." := SalePOS."Register No.";
+            DEPOSSaleFiskalyTrx."Fiskaly Transaction ID" := FiskalyTransactionId;
+        end;
+        DEPOSSaleFiskalyTrx."Restart Pending" := false;
+        if DEFiskalyCommunication.TryStartSaleTransaction(TempDeAuditAux) then
+            DEPOSSaleFiskalyTrx."Latest Revision" := TempDeAuditAux."Latest Revision"
+        else
+            Sentry.AddLastErrorIfProgrammingBug();
+        if RestartPending then
+            DEPOSSaleFiskalyTrx.Modify()
+        else
+            DEPOSSaleFiskalyTrx.Insert();
+        exit(true);
     end;
 
     procedure CreateDeFiskalyOnSale(SalePOS: Record "NPR POS Sale")
@@ -257,17 +499,22 @@
     end;
 
     local procedure InitDeAuxInfo(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; DETSSClient: Record "NPR DE POS Unit Aux. Info"; POSAuditLog: Record "NPR POS Audit Log"; FiskalyTransactionType: Enum "NPR DE Fiskaly Receipt Type")
+    begin
+        InitDeAuxInfo(DeAuditAux, DETSSClient, POSAuditLog."Acted on POS Entry No.", POSAuditLog."Active POS Sale SystemId", FiskalyTransactionType);
+    end;
+
+    local procedure InitDeAuxInfo(var DeAuditAux: Record "NPR DE POS Audit Log Aux. Info"; DETSSClient: Record "NPR DE POS Unit Aux. Info"; POSEntryNo: Integer; TransactionId: Guid; FiskalyTransactionType: Enum "NPR DE Fiskaly Receipt Type")
     var
         Licenseinformation: Codeunit "NPR License Information";
     begin
         DeAuditAux.Init();
-        DeAuditAux."POS Entry No." := POSAuditLog."Acted on POS Entry No.";
+        DeAuditAux."POS Entry No." := POSEntryNo;
         DeAuditAux."NPR Version" := CopyStr(Licenseinformation.GetRetailVersion(), 1, MaxStrLen(DeAuditAux."NPR Version"));
         DeAuditAux.Validate("TSS Code", DETSSClient."TSS Code");
         DeAuditAux."Client ID" := DETSSClient.SystemId;
         DeAuditAux."Serial Number" := DETSSClient."Serial Number";
         DeAuditAux."Fiskaly Transaction Type" := FiskalyTransactionType;
-        DeAuditAux."Transaction ID" := POSAuditLog."Active POS Sale SystemId";
+        DeAuditAux."Transaction ID" := TransactionId;
         if IsNullGuid(DeAuditAux."Transaction ID") then
             DeAuditAux."Transaction ID" := CreateGuid();
         DeAuditAux."Has Error" := true;
@@ -434,6 +681,7 @@
         POSFiscalPermCheck.AddRead(Database::"NPR Payment Method Mapper");
         POSFiscalPermCheck.AddRead(Database::"NPR VAT Post. Group Mapper");
         POSFiscalPermCheck.AddWrite(Database::"NPR DE POS Audit Log Aux. Info");
+        POSFiscalPermCheck.AddWrite(Database::"NPR DE POS Sale Fiskaly Trx");
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Workshift Checkpoint", 'OnAfterEndWorkshift', '', true, true)]

@@ -71,8 +71,8 @@
                     Error(DeAuditError, DeAuditLog."POS Entry No.");
 
                 if FirstFiscalNo = '' then
-                    FirstFiscalNo := POSEntry."Fiscal No.";
-                LastFiscalNo := POSEntry."Fiscal No.";
+                    FirstFiscalNo := GetTransactionExportId(POSEntry);
+                LastFiscalNo := GetTransactionExportId(POSEntry);
 
                 FillTmpPayment(POSEntry, DeAuditLog);
                 FillTmpVat(POSEntry, DeAuditLog);
@@ -288,19 +288,33 @@
 
         TransactionHeadBuyer.Add('type', 'Kunde');
 
-        TransactionHeader.Add('type', 'AVRechnung'); //We only use simple sale for now
-        if POSEntry."Amount Incl. Tax" > 0 then
-            TransactionHeader.Add('storno', false)
-        else
-            TransactionHeader.Add('storno', true);
+        if DeAuditLog."Fiskaly Transaction Type" = DeAuditLog."Fiskaly Transaction Type"::CANCELLATION then begin
+            TransactionHeader.Add('type', 'AVBelegabbruch');
+            TransactionHeader.Add('storno', false);
+        end else begin
+            TransactionHeader.Add('type', 'AVRechnung');
+            if POSEntry."Amount Incl. Tax" > 0 then
+                TransactionHeader.Add('storno', false)
+            else
+                TransactionHeader.Add('storno', true);
+        end;
         TransactionHeader.Add('number', POSEntry."Entry No.");
         TransactionHeader.Add('timestamp_start', GetUnixTime(DeAuditLog."Start Time"));
         TransactionHeader.Add('timestamp_end', GetUnixTime(DeAuditLog."Finish Time"));
         TransactionHeader.Add('user', TransactionHeadUser);
         TransactionHeader.Add('buyer', TransactionHeadBuyer);
         TransactionHeader.Add('tx_id', Format(DeAuditLog."Transaction ID", 0, 4));
-        TransactionHeader.Add('transaction_export_id', POSEntry."Fiscal No.");
+        TransactionHeader.Add('transaction_export_id', GetTransactionExportId(POSEntry));
         TransactionHeader.Add('closing_client_id', Format(DeAuditLog."Client ID", 0, 4));
+    end;
+
+    local procedure GetTransactionExportId(POSEntry: Record "NPR POS Entry"): Text
+    var
+        EntryExportIdLbl: Label 'E-%1', Locked = true;
+    begin
+        if POSEntry."Fiscal No." <> '' then
+            exit(POSEntry."Fiscal No.");
+        exit(StrSubstNo(EntryExportIdLbl, POSEntry."Entry No."));
     end;
 
     local procedure CreateTransactionData(POSEntry: Record "NPR POS Entry"; DeAuditLog: Record "NPR DE POS Audit Log Aux. Info") TransactionData: JsonObject

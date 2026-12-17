@@ -1184,6 +1184,17 @@
         POSAuditLogMgt.CreateEntry(POSEntry.RecordId, POSAuditLog."Action Type"::SALE_PARK, POSEntry."Entry No.", POSEntry."Fiscal No.", POSEntry."POS Unit No.");
     end;
 
+    internal procedure InsertSaleAbortEntry(POSUnitNo: Code[10]; SalespersonCode: Code[20]; SalesTicketNo: Code[20]): Integer
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSPeriodRegister: Record "NPR POS Period Register";
+        SaleAbortLbl: Label '[System Event] Sale %1 aborted', Locked = true;
+    begin
+        if not GetPOSPeriodRegisterForPOSUnit(POSUnitNo, POSPeriodRegister, false) then
+            exit(0);
+        exit(CreatePOSSystemEntry(POSUnitNo, SalespersonCode, CopyStr(StrSubstNo(SaleAbortLbl, SalesTicketNo), 1, MaxStrLen(POSEntry.Description))));
+    end;
+
     internal procedure InsertParkedSaleRetrievalEntry(POSUnitNo: Code[10]; SalespersonCode: Code[20]; ParkedSalesTicketNo: Code[20]; NewSalesTicketNo: Code[20]) EntryNo: Integer
     var
         POSAuditLog: Record "NPR POS Audit Log";

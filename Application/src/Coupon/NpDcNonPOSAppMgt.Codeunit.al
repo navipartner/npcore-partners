@@ -31,7 +31,9 @@
 
         ClearLastError();
 
+        OnBeforeRunRolledBackCouponApplication();
         if Self.Run() then;
+        OnAfterRunRolledBackCouponApplication();
 
         LastErrorText := GetLastErrorText();
         if (LastErrorText <> '') then
@@ -306,5 +308,15 @@
             exit;
 
         WebServiceManagement.CreateTenantWebService(WebService."Object Type"::Codeunit, Codeunit::"NPR NpDc Non-POS Coupon WS", 'discount_coupon_service', true);
+    end;
+
+    [IntegrationEvent(false, false)]
+    internal procedure OnBeforeRunRolledBackCouponApplication()
+    begin
+    end;
+
+    [IntegrationEvent(false, false)]
+    internal procedure OnAfterRunRolledBackCouponApplication()
+    begin
     end;
 }
