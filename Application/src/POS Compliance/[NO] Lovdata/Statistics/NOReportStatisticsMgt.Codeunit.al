@@ -13,7 +13,7 @@ codeunit 6060034 "NPR NO Report Statistics Mgt."
     begin
         Clear(AmountCards);
         Clear(CountCards);
-        POSEntryPaymentLine.SetLoadFields(Amount, "POS Payment Method Code");
+        POSEntryPaymentLine.SetLoadFields("Amount (LCY)", "POS Payment Method Code");
         POSEntry.SetLoadFields("Document No.", "POS Unit No.");
         if POSEntry.FindSet() then
             repeat
@@ -27,7 +27,7 @@ codeunit 6060034 "NPR NO Report Statistics Mgt."
                         repeat
                             POSPaymentMethod.Get(POSEntryPaymentLine."POS Payment Method Code");
                             if POSPaymentMethod."Processing Type" = POSPaymentMethod."Processing Type"::EFT then
-                                Amount += POSEntryPaymentLine.Amount;
+                                Amount += POSEntryPaymentLine."Amount (LCY)";
                         until POSEntryPaymentLine.Next() = 0;
 
                     if Amount > 0 then begin
@@ -44,17 +44,19 @@ codeunit 6060034 "NPR NO Report Statistics Mgt."
         POSPaymentMethod: Record "NPR POS Payment Method";
         Amount: Decimal;
     begin
+        Clear(AmountOther);
+        Clear(CountOther);
         POSEntry.SetLoadFields("Entry No.");
         if POSEntry.FindSet() then
             repeat
                 Clear(Amount);
-                POSEntryPaymentLine.SetLoadFields(Amount, "POS Payment Method Code");
+                POSEntryPaymentLine.SetLoadFields("Amount (LCY)", "POS Payment Method Code");
                 POSEntryPaymentLine.SetRange("POS Entry No.", POSEntry."Entry No.");
                 if POSEntryPaymentLine.FindSet() then
                     repeat
                         POSPaymentMethod.Get(POSEntryPaymentLine."POS Payment Method Code");
                         if POSPaymentMethod."Processing Type" <> POSPaymentMethod."Processing Type"::EFT then
-                            Amount += POSEntryPaymentLine.Amount;
+                            Amount += POSEntryPaymentLine."Amount (LCY)";
                     until POSEntryPaymentLine.Next() = 0;
 
                 if Amount > 0 then begin
@@ -62,6 +64,55 @@ codeunit 6060034 "NPR NO Report Statistics Mgt."
                     CountOther += 1;
                 end;
             until POSEntry.Next() = 0;
+    end;
+
+    internal procedure CalcPaymentMethodAmountAndQuantity(var POSEntry: Record "NPR POS Entry"; POSPaymentMethodCode: Code[10]; var TotalAmount: Decimal; var Quantity: Integer)
+    var
+        POSEntryPaymentLine: Record "NPR POS Entry Payment Line";
+        Amount: Decimal;
+    begin
+        Clear(TotalAmount);
+        Clear(Quantity);
+        POSEntryPaymentLine.SetLoadFields("Amount (LCY)", "POS Payment Method Code");
+        POSEntry.SetLoadFields("Entry No.");
+        if POSEntry.FindSet() then
+            repeat
+                Clear(Amount);
+                POSEntryPaymentLine.SetRange("POS Entry No.", POSEntry."Entry No.");
+                POSEntryPaymentLine.SetRange("POS Payment Method Code", POSPaymentMethodCode);
+                if POSEntryPaymentLine.FindSet() then
+                    repeat
+                        Amount += POSEntryPaymentLine."Amount (LCY)";
+                    until POSEntryPaymentLine.Next() = 0;
+                if Amount > 0 then begin
+                    TotalAmount += Amount;
+                    Quantity += 1;
+                end;
+            until POSEntry.Next() = 0;
+    end;
+
+    internal procedure GetPaymentMethodsInCheckpoint(WorkshiftCheckpointEntryNo: Integer; IncludeEFTPaymentMethods: Boolean; var TempPOSPaymentMethod: Record "NPR POS Payment Method" temporary)
+    var
+        PaymentBinCheckpoint: Record "NPR POS Payment Bin Checkp.";
+        POSPaymentMethod: Record "NPR POS Payment Method";
+        IsEFTPaymentMethod: Boolean;
+    begin
+        TempPOSPaymentMethod.Reset();
+        TempPOSPaymentMethod.DeleteAll();
+        PaymentBinCheckpoint.SetRange("Workshift Checkpoint Entry No.", WorkshiftCheckpointEntryNo);
+        PaymentBinCheckpoint.SetLoadFields("Payment Method No.");
+        if not PaymentBinCheckpoint.FindSet() then
+            exit;
+        repeat
+            if not TempPOSPaymentMethod.Get(PaymentBinCheckpoint."Payment Method No.") then begin
+                POSPaymentMethod.Get(PaymentBinCheckpoint."Payment Method No.");
+                IsEFTPaymentMethod := POSPaymentMethod."Processing Type" = POSPaymentMethod."Processing Type"::EFT;
+                if IsEFTPaymentMethod = IncludeEFTPaymentMethods then begin
+                    TempPOSPaymentMethod := POSPaymentMethod;
+                    TempPOSPaymentMethod.Insert();
+                end;
+            end;
+        until PaymentBinCheckpoint.Next() = 0;
     end;
 
     internal procedure CalcReturnsAndSalesAmount(var POSEntry: Record "NPR POS Entry"; var Amount: Decimal; var ReturnAmount: Decimal)
@@ -333,14 +384,32 @@ codeunit 6060034 "NPR NO Report Statistics Mgt."
         PaymentBinCheckpoint.SetRange("Workshift Checkpoint Entry No.", WorkshiftCheckpointEntryNo);
         PaymentBinCheckpoint.SetRange("Include In Counting", PaymentBinCheckpoint."Include In Counting"::YES);
 
-        PaymentBinCheckpoint.SetLoadFields("Bank Deposit Amount");
+        PaymentBinCheckpoint.SetLoadFields("Bank Deposit Amount", "Currency Code", "Payment Method No.", "Checkpoint Date");
         if PaymentBinCheckpoint.IsEmpty() then
             exit;
 
         PaymentBinCheckpoint.FindSet();
         repeat
-            Result += PaymentBinCheckpoint."Bank Deposit Amount";
+            Result += CalcBinAmountLCY(PaymentBinCheckpoint."Payment Method No.", PaymentBinCheckpoint."Currency Code", PaymentBinCheckpoint."Checkpoint Date", PaymentBinCheckpoint."Bank Deposit Amount");
         until PaymentBinCheckpoint.Next() = 0;
+    end;
+
+    local procedure CalcBinAmountLCY(PaymentMethodCode: Code[10]; CurrencyCode: Code[10]; TransactionDate: Date; Amount: Decimal) AmountLCY: Decimal
+    var
+        CurrExchRate: Record "Currency Exchange Rate";
+        POSPaymentMethod: Record "NPR POS Payment Method";
+    begin
+        AmountLCY := Amount;
+        if (Amount = 0) or (CurrencyCode = '') then
+            exit;
+        if not POSPaymentMethod.Get(PaymentMethodCode) then
+            exit;
+
+        if POSPaymentMethod."Use Stand. Exc. Rate for Bal." then
+            AmountLCY := Round(CurrExchRate.ExchangeAmtFCYToLCY(TransactionDate, CurrencyCode, Amount, CurrExchRate.ExchangeRate(TransactionDate, CurrencyCode)))
+        else
+            if POSPaymentMethod."Fixed Rate" <> 0 then
+                AmountLCY := Round(Amount * POSPaymentMethod."Fixed Rate" / 100);
     end;
 
     internal procedure GetAppVersionText(var AppVerTxt: Text)

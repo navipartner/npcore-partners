@@ -637,56 +637,25 @@ codeunit 6184562 "NPR NO Fiscal Thermal Print"
 
     local procedure PrintPaymentsQuantityOrAmount(var Printer: Codeunit "NPR RP Line Print"; var POSEntry: Record "NPR POS Entry"; POSWorkshiftCheckpointEntryNo: Integer; PrintQuantity: Boolean; IncludeEFTPaymentMethods: Boolean)
     var
-        POSEntryPaymentLine: Record "NPR POS Entry Payment Line";
-        PaymentBinCheckpoint: Record "NPR POS Payment Bin Checkp.";
-        POSPaymentMethod: Record "NPR POS Payment Method";
-        IsEFTPaymentMethod: Boolean;
-        Amount: Decimal;
+        TempPOSPaymentMethod: Record "NPR POS Payment Method" temporary;
         TotalAmount: Decimal;
         Quantity: Integer;
         PrintTxt: Text;
     begin
-        PaymentBinCheckpoint.SetCurrentKey("Workshift Checkpoint Entry No.", "Payment Method No.", "Payment Bin No.");
-        PaymentBinCheckpoint.SetRange("Workshift Checkpoint Entry No.", POSWorkshiftCheckpointEntryNo);
-
-        if PaymentBinCheckpoint.IsEmpty() then
+        NOReportStatisticsMgt.GetPaymentMethodsInCheckpoint(POSWorkshiftCheckpointEntryNo, IncludeEFTPaymentMethods, TempPOSPaymentMethod);
+        if not TempPOSPaymentMethod.FindSet() then
             exit;
 
-        PaymentBinCheckpoint.FindSet();
         repeat
-            if POSPaymentMethod.Code <> PaymentBinCheckpoint."Payment Method No." then begin
-                POSPaymentMethod.Get(PaymentBinCheckpoint."Payment Method No.");
-                IsEFTPaymentMethod := POSPaymentMethod."Processing Type" = POSPaymentMethod."Processing Type"::EFT;
-                Clear(TotalAmount);
-                Clear(Quantity);
-            end;
+            NOReportStatisticsMgt.CalcPaymentMethodAmountAndQuantity(POSEntry, TempPOSPaymentMethod.Code, TotalAmount, Quantity);
 
-            if (IncludeEFTPaymentMethods and IsEFTPaymentMethod) or (not IncludeEFTPaymentMethods and (not IsEFTPaymentMethod)) then begin
-                POSEntryPaymentLine.SetLoadFields(Amount, "POS Payment Method Code");
-                POSEntry.SetLoadFields("Entry No.");
-                if POSEntry.FindSet() then
-                    repeat
-                        Clear(Amount);
-                        POSEntryPaymentLine.SetRange("POS Entry No.", POSEntry."Entry No.");
-                        POSEntryPaymentLine.SetRange(POSEntryPaymentLine."POS Payment Method Code", POSPaymentMethod.Code);
-                        if POSEntryPaymentLine.FindSet() then
-                            repeat
-                                Amount += POSEntryPaymentLine.Amount;
-                            until POSEntryPaymentLine.Next() = 0;
-                        if Amount > 0 then begin
-                            TotalAmount += Amount;
-                            Quantity += 1;
-                        end
-                    until POSEntry.Next() = 0;
-
-                if PrintQuantity then
-                    PrintTxt := Format(Quantity)
-                else
-                    PrintTxt := FormatNumber(TotalAmount);
-                if Quantity > 0 then
-                    PrintThermalLine(Printer, CaptionValueFormat(PaymentBinCheckpoint."Payment Method No.", PrintTxt), 'A11', false, 'LEFT', true, false);
-            end;
-        until PaymentBinCheckpoint.Next() = 0;
+            if PrintQuantity then
+                PrintTxt := Format(Quantity)
+            else
+                PrintTxt := FormatNumber(TotalAmount);
+            if Quantity > 0 then
+                PrintThermalLine(Printer, CaptionValueFormat(TempPOSPaymentMethod.Code, PrintTxt), 'A11', false, 'LEFT', true, false);
+        until TempPOSPaymentMethod.Next() = 0;
     end;
 
     local procedure PrintGeneralInfo(var Printer: Codeunit "NPR RP Line Print"; SalespersonPurchaserCode: Code[20]; POSWorkshiftCheckpoint: Record "NPR POS Workshift Checkpoint")
