@@ -4,7 +4,7 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
     SingleInstance = true;
 
     var
-        _AccessTokens: Dictionary of [Text, Text];
+        _AccessTokens: Dictionary of [Text, SecretText];
         _AccessTokensExpiresAt: Dictionary of [Text, DateTime];
 
     internal procedure ClearCachedAccessTokens()
@@ -13,14 +13,14 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
         clear(_AccessTokensExpiresAt);
     end;
 
-    internal procedure SetCachedAccessToken(client_id: Text; token: Text; expiresAt: DateTime)
+    internal procedure SetCachedAccessToken(client_id: Text; token: SecretText; expiresAt: DateTime)
     begin
         _AccessTokens.Set(client_id, token);
         _AccessTokensExpiresAt.Set(client_id, expiresAt);
     end;
 
     [TryFunction]
-    internal procedure GetAccessToken(VippsMpStore: Record "NPR Vipps Mp Store"; var AccessToken: Text)
+    internal procedure GetAccessToken(VippsMpStore: Record "NPR Vipps Mp Store"; var AccessToken: SecretText)
     var
         ExpiresAt: DateTime;
     begin
@@ -28,12 +28,12 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
     end;
 
     [TryFunction]
-    internal procedure GetAccessToken(VippsMpStore: Record "NPR Vipps Mp Store"; var AccessToken: Text; var ExpiresAt: DateTime)
+    internal procedure GetAccessToken(VippsMpStore: Record "NPR Vipps Mp Store"; var AccessToken: SecretText; var ExpiresAt: DateTime)
     var
         VippsMpUtil: Codeunit "NPR Vipps Mp Util";
         Partner_client_id: Text;
-        Partner_client_secret: Text;
-        Partner_client_sub: Text;
+        Partner_client_secret: SecretText;
+        Partner_client_sub: SecretText;
     begin
         if (VippsMpStore."Partner API Enabled") then begin
             if (VippsMpStore.Sandbox) then Error('Can''t use Partner keys in Sandbox mode.');
@@ -47,7 +47,7 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
     end;
 
     [TryFunction]
-    internal procedure GetAccessToken(Msn: Text; ClientId: Text; ClientSecret: Text; SubscriptionKey: Text; Sandbox: Boolean; var AccessToken: Text)
+    internal procedure GetAccessToken(Msn: Text; ClientId: Text; ClientSecret: SecretText; SubscriptionKey: SecretText; Sandbox: Boolean; var AccessToken: SecretText)
     var
         ExpiresAt: DateTime;
     begin
@@ -55,7 +55,8 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
     end;
 
     [TryFunction]
-    internal procedure GetAccessToken(Msn: Text; ClientId: Text; ClientSecret: Text; SubscriptionKey: Text; Sandbox: Boolean; var AccessToken: Text; var ExpiresAt: DateTime)
+    [NonDebuggable]
+    internal procedure GetAccessToken(Msn: Text; ClientId: Text; ClientSecret: SecretText; SubscriptionKey: SecretText; Sandbox: Boolean; var AccessToken: SecretText; var ExpiresAt: DateTime)
     var
         VippsMpUtil: Codeunit "NPR Vipps Mp Util";
         VippsMpResponseHandler: Codeunit "NPR Vipps Mp Response Handler";
@@ -66,6 +67,7 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
         Response: JsonObject;
         Token1: JsonToken;
         Token2: JsonToken;
+        TokenErr: Label 'Vipps refused the access token request.\Status Code: %1 - %2\Error: %3', Comment = '%1 = http status code, %2 = http reason phrase, %3 = error description';
     begin
         if (ValidateAccessToken(ClientId)) then begin
             AccessToken := _AccessTokens.Get(ClientId);
@@ -88,8 +90,10 @@ codeunit 6184709 "NPR Vipps Mp AccessToken API"
             ExpiresAt := CurrentDateTime + (Token2.AsValue().AsInteger() * 1000) - (10 * 60 * 1000);
             SetCachedAccessToken(ClientId, AccessToken, ExpiresAt);
         end else begin
-            VippsMpResponseHandler.HttpErrorResponseMessage(Response, HttpResponseTxt);
-            Error(HttpResponseTxt);
+            // An unexpected body shape keeps the raw answer rather than replacing it with a parse error
+            if Response.ReadFrom(HttpResponseTxt) then
+                if VippsMpResponseHandler.HttpErrorResponseMessage(Response, HttpResponseTxt) then;
+            Error(TokenErr, HttpResponse.HttpStatusCode(), HttpResponse.ReasonPhrase(), HttpResponseTxt);
         end;
     end;
 

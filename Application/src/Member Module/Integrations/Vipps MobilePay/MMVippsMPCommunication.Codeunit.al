@@ -125,7 +125,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
         LoginHintType := 'urn:msisdn:';
         AddInfoReqMgt.UpperCaseUrlEncode(LoginHintType);
 
-        HttpHeaders.Add('authorization', 'Basic ' + GenerateBasicAuth());
+        HttpHeaders.Add('authorization', SecretStrSubstNo('Basic %1', GenerateBasicAuth()));
         HttpContent.WriteFrom(StrSubstNo(BasicRequest, LoginHintType, PhoneNo, Scope));
 
         HttpContent.GetHeaders(ContentHeaders);
@@ -182,7 +182,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
         GrantType := 'urn:openid:params:grant-type:ciba';
         AddInfoReqMgt.UpperCaseUrlEncode(GrantType);
 
-        HttpHeaders.Add('authorization', 'Basic ' + GenerateBasicAuth());
+        HttpHeaders.Add('authorization', SecretStrSubstNo('Basic %1', GenerateBasicAuth()));
         HttpContent.WriteFrom(StrSubstNo(BasicRequest, GrantType, AuthRequestId));
 
         PollRequest(AccessTokenEndpoint, HttpClient, HttpContent, Interval, ResponseMessage);
@@ -378,8 +378,8 @@ codeunit 6185092 "NPR MM VippsMP Communication"
         UserDataExchangeEndpoint: Label 'https://api.vipps.no/qr/v1/exchange', Locked = true;
         JWTAuthenticationTESTEndpoint: Label 'https://apitest.vipps.no/accesstoken/get', Locked = true; // Testing purposes
         UserDataExchangeTESTEndpoint: Label 'https://apitest.vipps.no/qr/v1/exchange', Locked = true; // Testing purposes
-        ClientSubscriptionKey: Text;
-        JWTAccessToken: Text;
+        ClientSubscriptionKey: SecretText;
+        JWTAccessToken: SecretText;
     begin
         ClientSubscriptionKey := VippsMpUtil.VippsPartnerSubkey();
 
@@ -393,7 +393,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure FetchJWTAccessToken(JWTAccessTokenUrl: Text; ClientSubscriptionKey: Text): Text
+    local procedure FetchJWTAccessToken(JWTAccessTokenUrl: Text; ClientSubscriptionKey: SecretText): SecretText
     var
         ResponseMessageText: Text;
     begin
@@ -402,11 +402,11 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure RequestJWTAccessToken(JWTAccessTokenEndpoint: Text; var ResponseMessageText: Text; ClientSubscriptionKey: Text)
+    local procedure RequestJWTAccessToken(JWTAccessTokenEndpoint: Text; var ResponseMessageText: Text; ClientSubscriptionKey: SecretText)
     var
         VippsMpUtil: Codeunit "NPR Vipps Mp Util";
         PartnerClientId: Text;
-        PartnerClientSecret: Text;
+        PartnerClientSecret: SecretText;
         HttpClient: HttpClient;
         HttpHeaders: HttpHeaders;
         HttpContent: HttpContent;
@@ -432,7 +432,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure ParseJWTAccessToken(ResponseMessageText: Text): Text
+    local procedure ParseJWTAccessToken(ResponseMessageText: Text): SecretText
     var
         JsonObject: JsonObject;
         JsonValueToken: JsonToken;
@@ -443,7 +443,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure ExchangeQrCodeForMSIDN(UserDataExchangeURL: Text; QRCode: Text; JWTAccessToken: Text; ClientSubscriptionKey: Text): Text
+    local procedure ExchangeQrCodeForMSIDN(UserDataExchangeURL: Text; QRCode: Text; JWTAccessToken: SecretText; ClientSubscriptionKey: SecretText): Text
     var
         ResponseMessageText: Text;
     begin
@@ -452,7 +452,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure RequestUserMSIDN(UserDataExchangeURL: Text; QRCode: Text; JWTAccessToken: Text; ClientSubscriptionKey: Text; var ResponseMessageText: Text): Text[30]
+    local procedure RequestUserMSIDN(UserDataExchangeURL: Text; QRCode: Text; JWTAccessToken: SecretText; ClientSubscriptionKey: SecretText; var ResponseMessageText: Text): Text[30]
     var
         HttpClient: HttpClient;
         HttpHeaders: HttpHeaders;
@@ -465,7 +465,7 @@ codeunit 6185092 "NPR MM VippsMP Communication"
         HttpHeaders := HttpClient.DefaultRequestHeaders();
         HttpHeaders.Clear();
         HttpHeaders.Add('accept', 'application/json');
-        HttpHeaders.Add('authorization', 'Bearer ' + JWTAccessToken);
+        HttpHeaders.Add('authorization', SecretStrSubstNo('Bearer %1', JWTAccessToken));
         HttpHeaders.Add('ocp-apim-subscription-key', ClientSubscriptionKey);
 
         HttpContent.WriteFrom(StrSubstNo(RequestBody, QRCode));
@@ -493,17 +493,17 @@ codeunit 6185092 "NPR MM VippsMP Communication"
     end;
 
     [NonDebuggable]
-    local procedure GenerateBasicAuth(): Text
+    local procedure GenerateBasicAuth(): SecretText
     var
         VippsMPUtil: Codeunit "NPR Vipps Mp Util";
         Base64Convert: Codeunit "Base64 Convert";
         PartnerClientId: Text;
-        PartnerClientSecret: Text;
+        PartnerClientSecret: SecretText;
         UsernamePwd: Label '%1:%2', Locked = true;
     begin
         PartnerClientId := VippsMPUtil.VippsPartnerClientId();
         PartnerClientSecret := VippsMPUtil.VippsPartnerClientSecret();
-        exit(Base64Convert.ToBase64(StrSubstNo(UsernamePwd, PartnerClientId, PartnerClientSecret)));
+        exit(Base64Convert.ToBase64(SecretStrSubstNo(UsernamePwd, PartnerClientId, PartnerClientSecret)));
     end;
 
     local procedure HandleCommunicationError(RequestResult: Boolean; ResponseMessage: HttpResponseMessage)

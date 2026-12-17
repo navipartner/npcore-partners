@@ -60,8 +60,7 @@ table 6059841 "NPR PG Vipps Setup"
     var
         ValueMissingErr: Label 'A value for field %1 must be specified on %2', Comment = '%1 = field caption, %2 = vipps setup table caption';
 
-    [NonDebuggable]
-    procedure SetOcpApimSubscriptionKey(NewKey: Text)
+    procedure SetOcpApimSubscriptionKey(NewKey: SecretText)
     begin
         if (IsNullGuid(Rec."Ocp-Apim-Subscription-Key Key")) then
             Rec."Ocp-Apim-Subscription-Key Key" := CreateGuid();
@@ -80,11 +79,10 @@ table 6059841 "NPR PG Vipps Setup"
         exit(IsolatedStorage.Contains(Rec."Ocp-Apim-Subscription-Key Key", DataScope::Company));
     end;
 
-    [NonDebuggable]
-    procedure GetOcpApimSubscriptionKey() KeyValue: Text
+    procedure GetOcpApimSubscriptionKey() KeyValue: SecretText
     begin
         if (IsNullGuid(Rec."Ocp-Apim-Subscription-Key Key")) then
-            exit('');
+            exit;
 
         if (IsolatedStorage.Get(Rec."Ocp-Apim-Subscription-Key Key", DataScope::Company, KeyValue)) then;
     end;
@@ -104,8 +102,7 @@ table 6059841 "NPR PG Vipps Setup"
             Rec.FieldError(Rec."Ocp-Apim-Subscription-Key Key", StrSubstNo(ValueMissingErr, Rec.FieldCaption("Ocp-Apim-Subscription-Key Key"), Rec.TableCaption()));
     end;
 
-    [NonDebuggable]
-    procedure SetAPIClientSecret(NewSecret: Text)
+    procedure SetAPIClientSecret(NewSecret: SecretText)
     begin
         if (IsNullGuid(Rec."API Client Secret Key")) then
             Rec."API Client Secret Key" := CreateGuid();
@@ -124,11 +121,10 @@ table 6059841 "NPR PG Vipps Setup"
         exit(IsolatedStorage.Contains(Rec."API Client Secret Key", DataScope::Company));
     end;
 
-    [NonDebuggable]
-    procedure GetAPIClientSecret() Secret: Text
+    procedure GetAPIClientSecret() Secret: SecretText
     begin
         if (IsNullGuid(Rec."API Client Secret Key")) then
-            exit('');
+            exit;
 
         if (IsolatedStorage.Get(Rec."API Client Secret Key", DataScope::Company, Secret)) then;
     end;

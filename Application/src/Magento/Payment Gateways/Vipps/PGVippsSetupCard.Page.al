@@ -114,13 +114,12 @@ page 6150804 "NPR PG Vipps Setup Card"
                 trigger OnAction()
                 var
                     VippsIntegration: Codeunit "NPR PG Vipps Integration Mgt.";
-                    [NonDebuggable]
-                    AccessToken: Text;
-                    ConnectionFailedLbl: Label 'Connection failed!';
+                    AccessToken: SecretText;
+                    ConnectionFailedLbl: Label 'Connection failed!\\%1', Comment = '%1 = error message';
                     ConnectionOKLbl: Label 'Connection OK!';
                 begin
-                    if (not VippsIntegration.TryGetAccessToken(Rec, AccessToken)) or (AccessToken = '') then
-                        Message(ConnectionFailedLbl)
+                    if (not VippsIntegration.TryGetAccessToken(Rec, AccessToken)) or AccessToken.IsEmpty() then
+                        Message(ConnectionFailedLbl, GetLastErrorText())
                     else
                         Message(ConnectionOKLbl);
                 end;
@@ -130,10 +129,10 @@ page 6150804 "NPR PG Vipps Setup Card"
 
     trigger OnAfterGetRecord()
     begin
-        if (Rec.GetOcpApimSubscriptionKey() <> '') then
+        if (Rec.HasOcpApimSubscriptionKey()) then
             OcpApimSubscriptionKeyTxt := '***';
 
-        if (Rec.GetAPIClientSecret() <> '') then
+        if (Rec.HasAPIClientSecret()) then
             ClientSecretTxt := '***';
     end;
 

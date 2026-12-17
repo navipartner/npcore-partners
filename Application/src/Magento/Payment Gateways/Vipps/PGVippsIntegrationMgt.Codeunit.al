@@ -3,273 +3,233 @@ codeunit 6150920 "NPR PG Vipps Integration Mgt." implements "NPR IPaymentGateway
     Access = Internal;
 
     var
-        _ProductionBaseUrlTok: Label 'https://api.vipps.no', Locked = true;
-        _TestBaseUrlTok: Label 'https://apitest.vipps.no', Locked = true;
-        _UnsupportedOptionValueErr: Label 'The provided option value is not valid. This is a programming error, not user error. Please contact system vendor';
-        _APIErr: Label 'The Vipps API returned an error\Url: %1\Status Code: %2 - %3\Body: %4', Comment = '%1 = Url, %2 = http status code, %3 = http reason phrase, %4 = response body';
-        WrongTableSuppliedErr: Label 'The table supplied (%1) is wrong. Expected table no. in (%2).', Comment = '%1 = actual table no., %2 = expected table no. or range of numbers';
-        _TransportErr: Label 'An error happened while calling the API.\\Error message: %1', Comment = '%1 = last error message';
+        _CaptureTok: Label 'capture', Locked = true;
+        _RefundTok: Label 'refund', Locked = true;
+        _CancelTok: Label 'cancel', Locked = true;
 
     #region Payment Integration
-    local procedure CancelInternal(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
+    // Uses the ePayment API, which also handles payments created through the legacy eCom API.
+    // Ref: https://developer.vippsmobilepay.com/docs/APIs/epayment-api/migration
+    local procedure SendOperation(Operation: Text; var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
     var
         VippsSetup: Record "NPR PG Vipps Setup";
         Client: HttpClient;
-        ContentTxt: Text;
-        Url: Text;
-        TransactionTxt: Text[100];
-    begin
-        VippsSetup.Get(Request."Payment Gateway Code");
-        InitWebRequest(VippsSetup, Client, Request."Payment Line System Id");
-        InitUrlAndTransactionText(VippsSetup, Request, 'cancel', TransactionTxt, Url);
-
-        ContentTxt :=
-            '{' +
-                '"merchantInfo": {' +
-                    '"merchantSerialNumber":"' + VippsSetup."Merchant Serial Number" + '"' +
-                '},' +
-                '"transaction": {' +
-                    '"transactionText":"' + TransactionTxt + '"' +
-                '}' +
-            '}';
-
-        SendWebRequest(Client, ContentTxt, 'cancel', Url, Request, Response);
-    end;
-
-    local procedure CaptureInternal(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
-    var
-        VippsSetup: Record "NPR PG Vipps Setup";
-        Client: HttpClient;
-        ContentTxt: Text;
-        Url: Text;
-        TransactionTxt: Text[100];
-    begin
-        VippsSetup.Get(Request."Payment Gateway Code");
-        InitWebRequest(VippsSetup, Client, Request."Payment Line System Id");
-        InitUrlAndTransactionText(VippsSetup, Request, 'capture', TransactionTxt, Url);
-
-        ContentTxt :=
-            '{' +
-                '"merchantInfo": {' +
-                    '"merchantSerialNumber":"' + VippsSetup."Merchant Serial Number" + '"' +
-                '},' +
-                '"transaction": {' +
-                    '"amount":' + Format(GetVippsAmount(Request."Request Amount"), 0, 9) + ',' +
-                    '"transactionText":"' + TransactionTxt + '"' +
-                '}' +
-            '}';
-
-        SendWebRequest(Client, ContentTxt, 'capture', Url, Request, Response);
-    end;
-
-    local procedure RefundInternal(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
-    var
-        VippsSetup: Record "NPR PG Vipps Setup";
-        Client: HttpClient;
-        ContentTxt: Text;
-        Url: Text;
-        TransactionTxt: Text[100];
-    begin
-        VippsSetup.Get(Request."Payment Gateway Code");
-        InitWebRequest(VippsSetup, Client, Request."Payment Line System Id");
-        InitUrlAndTransactionText(VippsSetup, Request, 'refund', TransactionTxt, Url);
-
-        ContentTxt :=
-            '{' +
-                '"merchantInfo": {' +
-                    '"merchantSerialNumber":"' + VippsSetup."Merchant Serial Number" + '"' +
-                '},' +
-                '"transaction": {' +
-                    '"amount": ' + Format(GetVippsAmount(Request."Request Amount"), 0, 9) + ',' +
-                    '"transactionText":"' + TransactionTxt + '"' +
-                '}' +
-            '}';
-
-        SendWebRequest(Client, ContentTxt, 'refund', Url, Request, Response);
-    end;
-    #endregion
-
-    #region aux
-    local procedure InitWebRequest(VippsSetup: Record "NPR PG Vipps Setup"; Client: HttpClient; PaymentLineSystemId: Guid)
-    var
-        AccessToken: Text;
-        ClientHeaders: HttpHeaders;
-    begin
-        TryGetAccessToken(VippsSetup, AccessToken);
-        ClientHeaders := Client.DefaultRequestHeaders();
-        SetHeader(ClientHeaders, 'Authorization', 'Bearer ' + AccessToken);
-        SetHeader(ClientHeaders, 'Ocp-Apim-Subscription-Key', VippsSetup.GetOcpApimSubscriptionKey());
-        SetHeader(ClientHeaders, 'X-Request-Id', PaymentLineSystemId);
-        SetHeader(ClientHeaders, 'Merchant-Serial-Number', VippsSetup."Merchant Serial Number");
-        SetHeader(ClientHeaders, 'User-Agent', 'Microsoft-Dynamics-365-Business-Central-NP-Retail');
-    end;
-
-    local procedure InitUrlAndTransactionText(VippsSetup: Record "NPR PG Vipps Setup"; Request: Record "NPR PG Payment Request"; RequestService: Text; var TransactionTxt: Text[100]; var Url: Text)
-    var
-        SalesHeader: Record "Sales Header";
-        SalesInvHeader: Record "Sales Invoice Header";
-        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
-        PaymentCapturedLbl: Label 'Payment for %1 %2', Comment = '%1 = document type, %2 = document no.';
-        PaymentRefundLbl: Label 'Payment refund for %1 %2', Comment = '%1 = document type, %2 = document no.';
-        UnknownRequestServiceErr: Label 'RequestService type %1 is not supported. Valid options are "cancel","capture" and "refund".', Comment = '%1 = RequestService type', Locked = true;
-        InvoiceLbl: Label 'Invoice';
-        CreditMemoLbl: Label 'Credit Memo';
-        TransactionTextPlaceHolder: Text;
-    begin
-        case RequestService of
-            'cancel':
-                TransactionTxt := CopyStr(Request."Request Description", 1, MaxStrLen(TransactionTxt));
-            'capture':
-                TransactionTextPlaceHolder := PaymentCapturedLbl;
-            'refund':
-                TransactionTextPlaceHolder := PaymentRefundLbl;
-            else
-                Error(UnknownRequestServiceErr, RequestService);
-        end;
-
-        case Request."Document Table No." of
-            Database::"Sales Invoice Header":
-                if TransactionTxt = '' then
-                    if SalesInvHeader.GetBySystemId(Request."Document System Id") then
-                        TransactionTxt := CopyStr(StrSubstNo(TransactionTextPlaceHolder, InvoiceLbl, SalesInvHeader."No."), 1, MaxStrLen(TransactionTxt));
-            Database::"Sales Cr.Memo Header":
-                if TransactionTxt = '' then
-                    if SalesCrMemoHeader.GetBySystemId(Request."Document System Id") then
-                        TransactionTxt := CopyStr(StrSubstNo(TransactionTextPlaceHolder, CreditMemoLbl, SalesCrMemoHeader."No."), 1, MaxStrLen(TransactionTxt));
-            Database::"Sales Header":
-                if TransactionTxt = '' then
-                    if SalesHeader.GetBySystemId(Request."Document System Id") then
-                        TransactionTxt := CopyStr(StrSubstNo(TransactionTextPlaceHolder, Format(SalesHeader."Document Type"), SalesHeader."No."), 1, MaxStrLen(TransactionTxt));
-            else
-                Error(WrongTableSuppliedErr, Request."Document Table No.", StrSubstNo('%1, %2', Database::"Sales Header", Database::"Sales Invoice Header"));
-        end;
-
-        if TransactionTxt = '' then
-            TransactionTxt := CopyStr(Request."Request Description", 1, MaxStrLen(TransactionTxt));
-
-        Url := GetBaseUrl(VippsSetup.Environment) + StrSubstNo('/ecomm/v2/payments/%1/%2', Request."Transaction ID", RequestService);
-    end;
-
-    local procedure SendWebRequest(Client: HttpClient; ContentTxt: text; RequestService: text; Url: Text; var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
-    var
-        ResponseTxt: Text;
         Content: HttpContent;
         ContentHeaders: HttpHeaders;
         ResponseMsg: HttpResponseMessage;
-        UnknownRequestServiceErr: Label 'RequestService type %1 is not supported. Valid options are "cancel","capture" and "refund".', Comment = '%1 = RequestService type', Locked = true;
+        ContentTxt: Text;
+        Path: Text;
+        ResponseTxt: Text;
+        TransportErr: Label 'An error happened while calling the API.\\Error message: %1', Comment = '%1 = last error message';
     begin
+        VippsSetup.Get(Request."Payment Gateway Code");
+        ContentTxt := BuildRequestBody(Operation, Request);
+        Path := BuildOperationPath(Operation, Request."Transaction ID");
+        InitClient(VippsSetup, BuildIdempotencyKey(Operation, Request."Payment Line System Id"), Client);
+
         Request.AddBody(ContentTxt);
         Content.WriteFrom(ContentTxt);
-
         Content.GetHeaders(ContentHeaders);
-        SetHeader(ContentHeaders, 'Content-Type', 'application/json');
+        ContentHeaders.Clear();
+        ContentHeaders.Add('Content-Type', 'application/json');
 
-        case RequestService of
-            'cancel':
-                begin
-                    if not Client.Put(Url, Content, ResponseMsg) then
-                        Error(_TransportErr, GetLastErrorText());
-                end;
-            'capture', 'refund':
-                begin
-                    if not Client.Post(Url, Content, ResponseMsg) then
-                        Error(_TransportErr, GetLastErrorText());
-                end;
-            else
-                Error(UnknownRequestServiceErr, RequestService);
-        end;
+        if not Client.Post(Path, Content, ResponseMsg) then
+            Error(TransportErr, GetLastErrorText());
 
         ResponseMsg.Content.ReadAs(ResponseTxt);
         Response.AddResponse(ResponseTxt);
+        HandleResponse(Operation, Path, Request."Request Amount", ResponseMsg, ResponseTxt, Response);
+    end;
 
-        // According to API docs only 200 is a valid code for all RequestService types.
-        // for cancel: Ref: https://vippsas.github.io/vipps-developer-docs/api/ecom/#tag/Vipps-eCom-API/operation/cancelPaymentRequestUsingPUT
-        // for capture: Ref: https://vippsas.github.io/vipps-developer-docs/api/ecom/#tag/Vipps-eCom-API/operation/capturePaymentUsingPOST
-        // for refund: Ref: https://vippsas.github.io/vipps-developer-docs/api/ecom/#tag/Vipps-eCom-API/operation/refundPaymentUsingPOST
-        if (ResponseMsg.HttpStatusCode() <> 200) then
-            Error(_APIErr, Url, ResponseMsg.HttpStatusCode(), ResponseMsg.ReasonPhrase(), ResponseTxt);
+    internal procedure BuildRequestBody(Operation: Text; Request: Record "NPR PG Payment Request") Body: Text
+    var
+        Json: JsonObject;
+        ModificationAmount: JsonObject;
+        UnknownOperationErr: Label 'Vipps operation %1 is not supported. This is a programming bug.', Comment = '%1 = operation', Locked = true;
+    begin
+        case Operation of
+            _CaptureTok, _RefundTok:
+                begin
+                    ModificationAmount.Add('value', GetVippsAmount(Request."Request Amount"));
+                    ModificationAmount.Add('currency', GetCurrencyISOCode(Request."Payment Line System Id"));
+                    Json.Add('modificationAmount', ModificationAmount);
+                end;
+            _CancelTok:
+                // false also releases an amount the customer has already authorized
+                Json.Add('cancelTransactionOnly', false);
+            else
+                Error(UnknownOperationErr, Operation);
+        end;
+        Json.WriteTo(Body);
+    end;
+
+    internal procedure BuildOperationPath(Operation: Text; Reference: Text): Text
+    var
+        Uri: Codeunit Uri;
+    begin
+        exit(StrSubstNo('epayment/v1/payments/%1/%2', Uri.EscapeDataString(Reference), Operation));
+    end;
+
+    /// <summary>
+    /// One key per payment line and operation: a retry after a timeout reuses it, so Vipps does not repeat the operation,
+    /// while every partial capture or refund lives on its own payment line and gets its own key.
+    /// </summary>
+    internal procedure BuildIdempotencyKey(Operation: Text; PaymentLineSystemId: Guid): Text[50]
+    var
+        VippsMpUtil: Codeunit "NPR Vipps Mp Util";
+        NoPaymentLineErr: Label 'The Vipps %1 request has no payment line to derive its idempotency key from. This is a programming bug.', Comment = '%1 = operation', Locked = true;
+    begin
+        if IsNullGuid(PaymentLineSystemId) then
+            Error(NoPaymentLineErr, Operation);
+        exit(CopyStr(Operation + '-' + LowerCase(VippsMpUtil.RemoveCurlyBraces(PaymentLineSystemId)), 1, 50));
+    end;
+
+    local procedure HandleResponse(Operation: Text; Path: Text; RequestAmount: Decimal; ResponseMsg: HttpResponseMessage; ResponseTxt: Text; var Response: Record "NPR PG Payment Response")
+    var
+        APIErr: Label 'The Vipps API returned an error\Request: %1\Status Code: %2 - %3\Error: %4', Comment = '%1 = request path, %2 = http status code, %3 = http reason phrase, %4 = error description';
+    begin
+        // Capture, refund and cancel all answer 200 on success. Ref: https://developer.vippsmobilepay.com/api/epayment
+        if ResponseMsg.HttpStatusCode() <> 200 then
+            Error(APIErr, Path, ResponseMsg.HttpStatusCode(), ResponseMsg.ReasonPhrase(), ErrorDescription(ResponseTxt));
+
+        // Must come before Response Success is set: the caller reads that flag even when this run ends in an error
+        case Operation of
+            _CaptureTok:
+                CheckConfirmedAmount(Path, 'aggregate.capturedAmount.value', RequestAmount, ResponseTxt);
+            _RefundTok:
+                CheckConfirmedAmount(Path, 'aggregate.refundedAmount.value', RequestAmount, ResponseTxt);
+        end;
 
         Response."Response Success" := true;
     end;
 
-    [TryFunction]
-    [NonDebuggable]
-    procedure TryGetAccessToken(VippsSetup: Record "NPR PG Vipps Setup"; var TokenOut: Text)
+    /// <summary>
+    /// Vipps states that the status code alone does not confirm the amount. The aggregate is the running total of the payment,
+    /// so after an earlier partial capture or refund this is a lower bound.
+    /// </summary>
+    local procedure CheckConfirmedAmount(Path: Text; TotalAmountPath: Text; RequestAmount: Decimal; ResponseTxt: Text)
     var
-        Client: HttpClient;
+        Json: JsonObject;
+        Token: JsonToken;
+        TotalAmount: Integer;
+        AmountNotConfirmedErr: Label 'Vipps accepted the request %1 for %2, but reports only %3 in total for the payment. Check the payment in the Vipps portal.', Comment = '%1 = request path, %2 = requested amount, %3 = total amount reported by Vipps';
+    begin
+        if Json.ReadFrom(ResponseTxt) then
+            if Json.SelectToken(TotalAmountPath, Token) then
+                TotalAmount := Token.AsValue().AsInteger();
+
+        if TotalAmount < GetVippsAmount(RequestAmount) then
+            Error(AmountNotConfirmedErr, Path, RequestAmount, TotalAmount / 100);
+    end;
+
+    local procedure ErrorDescription(ResponseTxt: Text) Description: Text
+    var
+        VippsMpResponseHandler: Codeunit "NPR Vipps Mp Response Handler";
+        ProblemJson: JsonObject;
+    begin
+        if not ProblemJson.ReadFrom(ResponseTxt) then
+            exit(ResponseTxt);
+        if not VippsMpResponseHandler.HttpErrorResponseMessage(ProblemJson, Description) then
+            Description := ResponseTxt;
+    end;
+    #endregion
+
+    #region aux
+    local procedure InitClient(VippsSetup: Record "NPR PG Vipps Setup"; IdempotencyKey: Text; var Client: HttpClient)
+    var
+        VippsMpUtil: Codeunit "NPR Vipps Mp Util";
         Headers: HttpHeaders;
-        Content: HttpContent;
-        ResponseMsg: HttpResponseMessage;
-        ResponseTxt: Text;
-        Url: Text;
-        ResponseJObject: JsonObject;
-        AccessTokenJToken: JsonToken;
+        AccessToken: SecretText;
+        AccessTokenErr: Label 'Could not get an access token from Vipps for %1 %2.\\%3', Comment = '%1 = Vipps setup table caption, %2 = payment gateway code, %3 = error message';
+    begin
+        if not GetAccessToken(VippsSetup, AccessToken) then
+            Error(AccessTokenErr, VippsSetup.TableCaption(), VippsSetup.Code, GetLastErrorText());
+
+        VippsMpUtil.InitHttpClient(Client, IsSandbox(VippsSetup));
+        Headers := Client.DefaultRequestHeaders();
+        Headers.Add('Authorization', SecretStrSubstNo('Bearer %1', AccessToken));
+        Headers.Add(VippsMpUtil.HeaderNameClientSubKey(), VippsSetup.GetOcpApimSubscriptionKey());
+        Headers.Add(VippsMpUtil.HeaderNameMerchantSerialNo(), VippsSetup."Merchant Serial Number");
+        Headers.Add(VippsMpUtil.HeaderNameIdempotencyKey(), IdempotencyKey);
+    end;
+
+    [TryFunction]
+    procedure TryGetAccessToken(VippsSetup: Record "NPR PG Vipps Setup"; var TokenOut: SecretText)
+    var
+        AccessTokenAPI: Codeunit "NPR Vipps Mp AccessToken API";
     begin
         Clear(TokenOut);
+        // Test the credentials as they are entered now, not a token cached for earlier ones
+        AccessTokenAPI.ClearCachedAccessTokens();
+        GetAccessToken(VippsSetup, TokenOut);
+    end;
 
+    [TryFunction]
+    local procedure GetAccessToken(VippsSetup: Record "NPR PG Vipps Setup"; var AccessToken: SecretText)
+    var
+        AccessTokenAPI: Codeunit "NPR Vipps Mp AccessToken API";
+    begin
+        VippsSetup.TestField("Merchant Serial Number");
         VippsSetup.TestField("API Client ID");
         VippsSetup.VerifyHasAPIClientSecret();
         VippsSetup.VerifyHasOcpApimSubscriptionKey();
 
-        Headers := Client.DefaultRequestHeaders();
-        SetHeader(Headers, 'client_id', VippsSetup."API Client ID");
-        SetHeader(Headers, 'client_secret', VippsSetup.GetAPIClientSecret());
-        SetHeader(Headers, 'Ocp-Apim-Subscription-Key', VippsSetup.GetOcpApimSubscriptionKey());
-
-        Url := GetBaseUrl(VippsSetup.Environment) + '/accesstoken/get';
-        Client.Post(Url, Content, ResponseMsg);
-
-        ResponseMsg.Content.ReadAs(ResponseTxt);
-
-        // According to API docs only 200 is a valid code
-        // Ref: https://vippsas.github.io/vipps-developer-docs/api/ecom/#tag/Authorization-Service/operation/fetchAuthorizationTokenUsingPost
-        if (ResponseMsg.HttpStatusCode <> 200) then
-            Error(_APIErr, Url, ResponseMsg.HttpStatusCode(), ResponseMsg.ReasonPhrase(), ResponseTxt);
-
-        ResponseJObject.ReadFrom(ResponseTxt);
-        ResponseJObject.SelectToken('access_token', AccessTokenJToken);
-        TokenOut := AccessTokenJToken.AsValue().AsText();
+        AccessTokenAPI.GetAccessToken(VippsSetup."Merchant Serial Number", VippsSetup."API Client ID", VippsSetup.GetAPIClientSecret(), VippsSetup.GetOcpApimSubscriptionKey(), IsSandbox(VippsSetup), AccessToken);
     end;
 
-    local procedure GetBaseUrl(Environment: Option Test,Production): Text
+    local procedure IsSandbox(VippsSetup: Record "NPR PG Vipps Setup"): Boolean
     begin
-        case Environment of
-            Environment::Test:
-                exit(_TestBaseUrlTok);
-            Environment::Production:
-                exit(_ProductionBaseUrlTok);
-            else
-                Error(_UnsupportedOptionValueErr);
-        end;
+        exit(VippsSetup.Environment = VippsSetup.Environment::Test);
+    end;
+
+    local procedure GetCurrencyISOCode(PaymentLineSystemId: Guid): Code[3]
+    var
+        Currency: Record Currency;
+        GLSetup: Record "General Ledger Setup";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CurrencyCode: Code[10];
+        ISOCode: Code[3];
+        PaymentLineNotFoundErr: Label 'Payment line %1 of the Vipps request was not found. This is a programming bug.', Comment = '%1 = payment line system id', Locked = true;
+        NoISOCodeErr: Label 'Vipps needs the ISO code of currency %1. Fill in %2 on currency %1.', Comment = '%1 = currency code, %2 = ISO Code field caption';
+        UnsupportedCurrencyErr: Label 'Vipps accepts payments in NOK, DKK and EUR only. This payment is in currency %1, read as ISO code %2. If that ISO code is wrong, fill in %3 on currency %1, or for the local currency correct %4 in %5.', Comment = '%1 = currency code, %2 = ISO code, %3 = ISO Code field caption, %4 = LCY Code field caption, %5 = General Ledger Setup table caption';
+    begin
+        if not PaymentLine.GetBySystemId(PaymentLineSystemId) then
+            Error(PaymentLineNotFoundErr, PaymentLineSystemId);
+
+        CurrencyCode := PaymentLine.TransactionCurrencyCode(false);
+        Currency.SetLoadFields("ISO Code");
+        if Currency.Get(CurrencyCode) then
+            ISOCode := Currency."ISO Code";
+        if (ISOCode = '') and (StrLen(CurrencyCode) = MaxStrLen(ISOCode)) then
+            ISOCode := CopyStr(CurrencyCode, 1, MaxStrLen(ISOCode));
+        if ISOCode = '' then
+            Error(NoISOCodeErr, CurrencyCode, Currency.FieldCaption("ISO Code"));
+
+        if not (ISOCode in ['NOK', 'DKK', 'EUR']) then
+            Error(UnsupportedCurrencyErr, CurrencyCode, ISOCode, Currency.FieldCaption("ISO Code"), GLSetup.FieldCaption("LCY Code"), GLSetup.TableCaption());
+        exit(ISOCode);
     end;
 
     local procedure GetVippsAmount(Amount: Decimal): Integer
     begin
         exit(Round(Amount, 0.01) * 100);
     end;
-
-    local procedure SetHeader(var Headers: HttpHeaders; HeaderName: Text; HeaderValue: Text)
-    begin
-        if (Headers.Contains(HeaderName)) then
-            Headers.Remove(HeaderName);
-        Headers.Add(HeaderName, HeaderValue);
-    end;
     #endregion
 
     #region Interface implementation
     procedure Capture(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
     begin
-        CaptureInternal(Request, Response);
+        SendOperation(_CaptureTok, Request, Response);
     end;
 
     procedure Refund(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
     begin
-        RefundInternal(Request, Response);
+        SendOperation(_RefundTok, Request, Response);
     end;
 
     procedure Cancel(var Request: Record "NPR PG Payment Request"; var Response: Record "NPR PG Payment Response")
     begin
-        CancelInternal(Request, Response);
+        SendOperation(_CancelTok, Request, Response);
     end;
 
     procedure RunSetupCard(PaymentGatewayCode: Code[10]);

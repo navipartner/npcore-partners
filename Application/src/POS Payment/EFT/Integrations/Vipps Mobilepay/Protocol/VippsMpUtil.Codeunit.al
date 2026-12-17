@@ -42,7 +42,7 @@ codeunit 6184710 "NPR Vipps Mp Util"
     end;
 
     [NonDebuggable]
-    internal procedure VippsPartnerClientSecret(): Text
+    internal procedure VippsPartnerClientSecret(): SecretText
     var
         azureVault: Codeunit "NPR Azure Key Vault Mgt.";
         clientSecret: Text;
@@ -56,7 +56,7 @@ codeunit 6184710 "NPR Vipps Mp Util"
     end;
 
     [NonDebuggable]
-    internal procedure VippsPartnerSubkey(): Text
+    internal procedure VippsPartnerSubkey(): SecretText
     var
         azureVault: Codeunit "NPR Azure Key Vault Mgt.";
         subKey: Text;
@@ -81,13 +81,13 @@ codeunit 6184710 "NPR Vipps Mp Util"
     internal procedure InitHttpClient(var http: HttpClient; VippsMpStore: Record "NPR Vipps Mp Store"; WithAccessToken: Boolean)
     var
         accessTokenApi: Codeunit "NPR Vipps Mp AccessToken API";
-        accessToken: Text;
-        partner_client_sub: Text;
+        accessToken: SecretText;
+        partner_client_sub: SecretText;
     begin
         InitHttpClient(http, VippsMpStore.Sandbox);
         if (WithAccessToken) then begin
             accessTokenApi.GetAccessToken(VippsMpStore, accessToken);
-            http.DefaultRequestHeaders().Add('Authorization', 'Bearer ' + accessToken);
+            http.DefaultRequestHeaders().Add('Authorization', SecretStrSubstNo('Bearer %1', accessToken));
         end;
         if (VippsMpStore."Partner API Enabled") then begin
             partner_client_sub := VippsPartnerSubkey();
@@ -102,17 +102,17 @@ codeunit 6184710 "NPR Vipps Mp Util"
     internal procedure InitPartnerHttpClient(var http: HttpClient; Msn: Text)
     var
         accessTokenApi: Codeunit "NPR Vipps Mp AccessToken API";
-        accessToken: Text;
+        accessToken: SecretText;
         partner_client_id: Text;
-        partner_client_secret: Text;
-        partner_client_sub: Text;
+        partner_client_secret: SecretText;
+        partner_client_sub: SecretText;
     begin
         InitHttpClient(http, False);
         partner_client_id := VippsPartnerClientId();
         partner_client_secret := VippsPartnerClientSecret();
         partner_client_sub := VippsPartnerSubkey();
         accessTokenApi.GetAccessToken(Msn, partner_client_id, partner_client_secret, partner_client_sub, False, accessToken);
-        http.DefaultRequestHeaders().Add('Authorization', 'Bearer ' + accessToken);
+        http.DefaultRequestHeaders().Add('Authorization', SecretStrSubstNo('Bearer %1', accessToken));
         http.DefaultRequestHeaders().Add(HeaderNameClientSubKey(), partner_client_sub);
         http.DefaultRequestHeaders().Add(HeaderNameMerchantSerialNo(), Msn);
     end;
