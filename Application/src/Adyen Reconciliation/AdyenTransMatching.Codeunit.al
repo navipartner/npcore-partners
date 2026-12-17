@@ -14,7 +14,7 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         CurrentMerchantAccount: Text;
         CurrentBatchNumber: Integer;
         EntryAmount: Integer;
-        DroppedRebookings: Integer;
+        DroppedDuplicates: Integer;
     begin
         ReportWebhookRequest.TestField(ID);
         _AdyenManagement.CheckReportTypeSupported(ReportWebhookRequest."Report Type", ReportWebhookRequest."Report Name");
@@ -48,12 +48,12 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
             end;
 
             if InitReconciliationHeader(ReconciliationHeader, RecreateExistingDocument, CurrentBatchNumber, CurrentMerchantAccount, ExistingDocumentNo, ReportWebhookRequest) then begin
-                Clear(DroppedRebookings);
-                EntryAmount := InsertReconciliationLines(CurrentMerchantAccount, CurrentBatchNumber, ReconciliationHeader, ReportWebhookRequest, DroppedRebookings);
+                Clear(DroppedDuplicates);
+                EntryAmount := InsertReconciliationLines(CurrentMerchantAccount, CurrentBatchNumber, ReconciliationHeader, ReportWebhookRequest, DroppedDuplicates);
 
                 if (EntryAmount > 0) then begin
-                    if DroppedRebookings > 0 then
-                        _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false, StrSubstNo(ImportLinesError05, ReconciliationHeader."Document No.", Format(EntryAmount), Format(DroppedRebookings)), ReportWebhookRequest.ID)
+                    if DroppedDuplicates > 0 then
+                        _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false, StrSubstNo(ImportLinesError05, ReconciliationHeader."Document No.", Format(EntryAmount), Format(DroppedDuplicates)), ReportWebhookRequest.ID)
                     else
                         _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", true, StrSubstNo(ImportLinesSuccess01, ReconciliationHeader."Document No.", Format(EntryAmount)), ReportWebhookRequest.ID);
                     NewDocumentsList.Add(ReconciliationHeader."Document No.");
@@ -71,7 +71,7 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         RecLine: Record "NPR Adyen Recon. Line";
         WebhookRequest: Record "NPR AF Rec. Webhook Request";
         InsertedEntryAmount: Integer;
-        DroppedRebookings: Integer;
+        DroppedDuplicates: Integer;
         WebhookRequestDoesNotExistLbl: Label 'Webhook Request with ID %1 does not exist anymore.';
         DocumentIsPostedLbl: Label 'Document %1 is already posted.';
         NoUnpostedEntriesLbl: Label 'Document %1 is not yet posted, however there are no unposted entries to recreate.';
@@ -101,9 +101,9 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
             RecLine.DeleteAll(true);
 
         GetReportData(WebhookRequest, true);
-        InsertedEntryAmount := InsertReconciliationLines(RecHeader."Merchant Account", RecHeader."Batch Number", RecHeader, WebhookRequest, DroppedRebookings);
-        if DroppedRebookings > 0 then
-            _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false, StrSubstNo(ImportLinesError05, RecHeader."Document No.", Format(InsertedEntryAmount), Format(DroppedRebookings)), WebhookRequest.ID);
+        InsertedEntryAmount := InsertReconciliationLines(RecHeader."Merchant Account", RecHeader."Batch Number", RecHeader, WebhookRequest, DroppedDuplicates);
+        if DroppedDuplicates > 0 then
+            _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false, StrSubstNo(ImportLinesError05, RecHeader."Document No.", Format(InsertedEntryAmount), Format(DroppedDuplicates)), WebhookRequest.ID);
 
         if (InsertedEntryAmount > 0) and (RecHeader.Status <> RecHeader.Status::Unmatched) then begin
             RecHeader.Status := RecHeader.Status::Unmatched;
@@ -172,12 +172,13 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
             ReconciliationLine."Line No." += xReconciliationLine."Line No.";
     end;
 
-    local procedure InsertReconciliationLine(var ReconciliationLine: Record "NPR Adyen Recon. Line"; var ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr"; BatchNumber: Integer; MerchantAccount: Text; ReportWebhookRequest: Record "NPR AF Rec. Webhook Request"; LineNo: Integer; var EntryAmount: Integer; var DroppedAsRebooking: Boolean): Boolean
+    local procedure InsertReconciliationLine(var ReconciliationLine: Record "NPR Adyen Recon. Line"; var ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr"; BatchNumber: Integer; MerchantAccount: Text; ReportWebhookRequest: Record "NPR AF Rec. Webhook Request"; LineNo: Integer; var EntryAmount: Integer; var DroppedAsDuplicate: Boolean): Boolean
     var
         TypeHelper: Codeunit "Type Helper";
         UTCOffset: Integer;
         UserTimeZoneOffset: Duration;
     begin
+        DroppedAsDuplicate := false;
         InitReconciliationLine(ReconciliationHeader, ReconciliationLine);
         if ReconciliationHeader."Document Type" = ReconciliationHeader."Document Type"::"Settlement details" then
             if Evaluate(ReconciliationLine."Payment Fees (NC)", GetValueAtCell(LineNo, GetColumnIndex(ReconciliationLine.FieldName("Payment Fees (NC)"), ReportWebhookRequest."Report Type")), 9) then;
@@ -371,7 +372,7 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         ReconciliationLine."Webhook Request ID" := ReportWebhookRequest.ID;
         ReconciliationLine."Matching Table Name" := ReconciliationLine."Matching Table Name"::"To Be Determined";
 
-        if ReconLineIsUnique(ReconciliationLine, DroppedAsRebooking) then begin
+        if ReconLineIsUnique(ReconciliationLine, DroppedAsDuplicate) then begin
             if _GLSetup."LCY Code" <> ReconciliationLine."Adyen Acc. Currency Code" then
                 CalculateLCYAmounts(ReconciliationLine)
             else
@@ -386,6 +387,13 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
 
     local procedure LogSkippedReportRow(ReconciliationLine: Record "NPR Adyen Recon. Line"; ReportWebhookRequest: Record "NPR AF Rec. Webhook Request"; LineNo: Integer)
     begin
+        if ReconciliationLine."PSP Reference" = '' then begin
+            _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false,
+                StrSubstNo(ImportLinesError07, Format(ReconciliationLine."Transaction Type"), Format(ReconciliationLine."Amount(AAC)"), ReconciliationLine.FieldCaption("Modification Reference"), ReconciliationLine."Modification Reference", LineNo),
+                ReportWebhookRequest.ID);
+            exit;
+        end;
+
         if SalesDayPayoutReversalExists(ReconciliationLine) then
             _AdyenManagement.CreateReconciliationLog(_LogType::"Import Lines", false,
                 StrSubstNo(ImportLinesError04, Format(ReconciliationLine."Transaction Type"), ReconciliationLine."PSP Reference", Format(ReconciliationLine."Amount (TCY)"), LineNo),
@@ -425,13 +433,13 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         ReconciliationHeader.Modify();
     end;
 
-    local procedure InsertReconciliationLines(CurrentMerchantAccount: Text; CurrentBatchNumber: Integer; var ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr"; ReportWebhookRequest: Record "NPR AF Rec. Webhook Request"; var DroppedRebookings: Integer) EntryAmount: Integer
+    local procedure InsertReconciliationLines(CurrentMerchantAccount: Text; CurrentBatchNumber: Integer; var ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr"; ReportWebhookRequest: Record "NPR AF Rec. Webhook Request"; var DroppedDuplicates: Integer) EntryAmount: Integer
     var
         ReconciliationLine: Record "NPR Adyen Recon. Line";
         DeferredRows: List of [Integer];
         LineNo: Integer;
         ReportFirstLineNo: Integer;
-        DroppedAsRebooking: Boolean;
+        DroppedAsDuplicate: Boolean;
     begin
         EntryAmount := 0;
         case ReportWebhookRequest."Report Type" of
@@ -450,8 +458,8 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
                         'Balancetransfer':
                             InsertBalanceTransfer(ReconciliationHeader, LineNo);
                         else begin
-                            InsertReconciliationLine(ReconciliationLine, ReconciliationHeader, CurrentBatchNumber, CurrentMerchantAccount, ReportWebhookRequest, LineNo, EntryAmount, DroppedAsRebooking);
-                            if DroppedAsRebooking then
+                            InsertReconciliationLine(ReconciliationLine, ReconciliationHeader, CurrentBatchNumber, CurrentMerchantAccount, ReportWebhookRequest, LineNo, EntryAmount, DroppedAsDuplicate);
+                            if DroppedAsDuplicate then
                                 DeferredRows.Add(LineNo);
                         end;
                     end;
@@ -460,9 +468,9 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         end;
 
         foreach LineNo in DeferredRows do begin
-            InsertReconciliationLine(ReconciliationLine, ReconciliationHeader, CurrentBatchNumber, CurrentMerchantAccount, ReportWebhookRequest, LineNo, EntryAmount, DroppedAsRebooking);
-            if DroppedAsRebooking then begin
-                DroppedRebookings += 1;
+            InsertReconciliationLine(ReconciliationLine, ReconciliationHeader, CurrentBatchNumber, CurrentMerchantAccount, ReportWebhookRequest, LineNo, EntryAmount, DroppedAsDuplicate);
+            if DroppedAsDuplicate then begin
+                DroppedDuplicates += 1;
                 LogSkippedReportRow(ReconciliationLine, ReportWebhookRequest, LineNo);
             end;
         end;
@@ -1667,11 +1675,11 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         ReconciliationLine."Other Commissions (LCY)" := ReconciliationLine."Other Commissions (NC)";
     end;
 
-    local procedure ReconLineIsUnique(ReconciliationLine: Record "NPR Adyen Recon. Line"; var DroppedAsRebooking: Boolean): Boolean
+    local procedure ReconLineIsUnique(ReconciliationLine: Record "NPR Adyen Recon. Line"; var DroppedAsDuplicate: Boolean): Boolean
     var
         RecLine: Record "NPR Adyen Recon. Line";
     begin
-        DroppedAsRebooking := false;
+        DroppedAsDuplicate := false;
         RecLine.Reset();
         RecLine.SetRange("Transaction Type", ReconciliationLine."Transaction Type");
         RecLine.SetRange("Merchant Account", ReconciliationLine."Merchant Account");
@@ -1682,6 +1690,9 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         end else begin
             RecLine.SetRange("Modification Reference", ReconciliationLine."Modification Reference");
             RecLine.SetRange("Amount(AAC)", ReconciliationLine."Amount(AAC)");
+            // The Modification Reference of these rows is a text that repeats from one settlement to the next, so only the
+            // batch tells an equal amount in a later settlement apart from the same row coming round again.
+            RecLine.SetRange("Batch Number", ReconciliationLine."Batch Number");
         end;
         if RecLine.IsEmpty() then
             exit(true);
@@ -1698,7 +1709,7 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
 
         if SalesDayPayoutRebookingAllowed(ReconciliationLine) then
             exit(true);
-        DroppedAsRebooking := TakesPartInSalesDayPayoutCycle(ReconciliationLine."Transaction Type");
+        DroppedAsDuplicate := true;
     end;
 
     local procedure SalesDayPayoutRebookingAllowed(ReconciliationLine: Record "NPR Adyen Recon. Line"): Boolean
@@ -2277,6 +2288,7 @@ codeunit 6184779 "NPR Adyen Trans. Matching"
         ImportLinesError03: Label 'Unsupported Journal Type: %1.\Entry was skipped.';
         ImportLinesError04: Label '%1 of %3 for PSP Reference ''%2'' on report row %4 already exists and was skipped. If Adyen re-booked this transaction, import the payout report holding its Sales Day Payout reversal first, then recreate this document.', Comment = '%1 = journal (transaction) type, %2 = PSP reference, %3 = transaction amount, %4 = row number in the settlement report';
         ImportLinesError06: Label '%1 of %3 for PSP Reference ''%2'' on report row %4 already exists and was skipped.', Comment = '%1 = journal (transaction) type, %2 = PSP reference, %3 = transaction amount, %4 = row number in the settlement report';
+        ImportLinesError07: Label '%1 of %2 with %3 ''%4'' on report row %5 already exists and was skipped.', Comment = '%1 = journal (transaction) type, %2 = amount in the acquirer account currency, %3 = Modification Reference field caption, %4 = modification reference, %5 = row number in the settlement report';
         ImportLinesSuccess01: Label 'NP Pay Reconciliation Document %1 was successfully created with %2 transaction entries.';
         ImportLinesError05: Label 'NP Pay Reconciliation Document %1 is incomplete: %2 transaction entries were imported and %3 were skipped. Each skipped transaction has its own entry in this document''s reconciliation log.', Comment = '%1 = document no., %2 = number of imported entries, %3 = number of skipped entries';
         MatchTransactionsError01: Label 'Failed to match with EFT Transaction Request No. %1 because one of the conditions failed:\\ -Amounts aren''t equal.\\ -EFT Transaction Request has no Financial Impact.';

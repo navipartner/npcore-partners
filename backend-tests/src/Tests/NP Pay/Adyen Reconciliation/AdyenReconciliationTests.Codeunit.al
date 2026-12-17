@@ -23,6 +23,9 @@ codeunit 85154 "NPR Adyen Reconciliation Tests"
         _RefundFailedTypeLbl: Label 'RefundFailed', Locked = true;
         _RefundNotClearedTypeLbl: Label 'RefundNotCleared', Locked = true;
         _FeeTypeLbl: Label 'Fee', Locked = true;
+        _ChargebackTypeLbl: Label 'Chargeback', Locked = true;
+        _DepositCorrectionTypeLbl: Label 'DepositCorrection', Locked = true;
+        _DepositCorrectionReferenceLbl: Label 'Deposit Correction', Locked = true;
         _CompanyAccountLbl: Label 'NPCompanyTestAccount', Locked = true;
         _LocalFileLbl: Label 'Local File Upload', Locked = true;
         _DataSheetLbl: Label 'data', Locked = true;
@@ -156,6 +159,210 @@ codeunit 85154 "NPR Adyen Reconciliation Tests"
         _Assert.IsFalse(
             ReconErrorLoggedFor(BaselineLogId, 'already exist', ''),
             'Deduplicated merchant+batch pairs should not log spurious "already exist" errors.');
+    end;
+
+    [Test]
+    procedure ImportProcess_DepositCorrection_SameAmountInLaterBatch_ImportsAndPosts()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        AdyenRecReportProcess: Codeunit "NPR Adyen Rec. Report Process";
+        FirstBatch: Integer;
+        SecondBatch: Integer;
+        DepositCorrectionAmount: Decimal;
+        DepositBalance: Decimal;
+    begin
+        Initialize();
+        FirstBatch := GenerateUniqueBatchNumber();
+        SecondBatch := GenerateUniqueBatchNumber();
+        DepositCorrectionAmount := 25000;
+        DepositBalance := GLAccountBalance(_AdyenMerchantSetup."Deposit G/L Account");
+
+        BuildDepositCorrectionWebhookRequest(AFRecWebhookRequest, FirstBatch, DepositCorrectionAmount);
+        AdyenRecReportProcess.Run(AFRecWebhookRequest);
+        BuildDepositCorrectionWebhookRequest(AFRecWebhookRequest, SecondBatch, DepositCorrectionAmount);
+        AdyenRecReportProcess.Run(AFRecWebhookRequest);
+
+        AssertPostedDepositCorrection(FirstBatch, DepositCorrectionAmount);
+        AssertPostedDepositCorrection(SecondBatch, DepositCorrectionAmount);
+        _Assert.AreEqual(-2 * DepositCorrectionAmount, GLAccountBalance(_AdyenMerchantSetup."Deposit G/L Account") - DepositBalance, 'The deposit correction of each batch should be posted to the deposit account.');
+    end;
+
+    [Test]
+    procedure ImportProcess_DepositCorrection_RecreateDocument_KeepsThePostedLineOnce()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr";
+        AdyenRecReportProcess: Codeunit "NPR Adyen Rec. Report Process";
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        BatchNumber: Integer;
+        DepositCorrectionAmount: Decimal;
+        BaselineLogId: Integer;
+    begin
+        Initialize();
+        BatchNumber := GenerateUniqueBatchNumber();
+        DepositCorrectionAmount := 25000;
+        BuildDepositCorrectionWebhookRequest(AFRecWebhookRequest, BatchNumber, DepositCorrectionAmount);
+        AdyenRecReportProcess.Run(AFRecWebhookRequest);
+        AssertPostedDepositCorrection(BatchNumber, DepositCorrectionAmount);
+
+        // The Settled row of the report has no payment to match, which leaves the document open for Recreate Document.
+        ReconciliationHeader.SetRange("Merchant Account", _MerchantAccount);
+        ReconciliationHeader.SetRange("Batch Number", BatchNumber);
+        ReconciliationHeader.FindFirst();
+        BaselineLogId := LastReconLogId();
+        _Assert.AreEqual(1, AdyenTransMatching.RecreateDocumentEntries(ReconciliationHeader), 'Only the unposted Settled row should be imported again.');
+
+        AssertPostedDepositCorrection(BatchNumber, DepositCorrectionAmount);
+        _Assert.IsFalse(ReconErrorLoggedFor(BaselineLogId, 'was skipped', ''), 'A posted line that Recreate Document reads again should not be logged as a skipped row.');
+    end;
+
+    [Test]
+    procedure ImportProcess_DepositCorrection_RecreateDocument_ImportsLineWithAmountPostedInEarlierBatch()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        ReconciliationHeader: Record "NPR Adyen Reconciliation Hdr";
+        ReconciliationLine: Record "NPR Adyen Recon. Line";
+        AdyenRecReportProcess: Codeunit "NPR Adyen Rec. Report Process";
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        EarlierBatch: Integer;
+        LaterBatch: Integer;
+        DepositCorrectionAmount: Decimal;
+    begin
+        Initialize();
+        EarlierBatch := GenerateUniqueBatchNumber();
+        LaterBatch := GenerateUniqueBatchNumber();
+        DepositCorrectionAmount := 25000;
+        BuildDepositCorrectionWebhookRequest(AFRecWebhookRequest, EarlierBatch, DepositCorrectionAmount);
+        AdyenRecReportProcess.Run(AFRecWebhookRequest);
+        AssertPostedDepositCorrection(EarlierBatch, DepositCorrectionAmount);
+
+        BuildDepositCorrectionWebhookRequest(AFRecWebhookRequest, LaterBatch, DepositCorrectionAmount);
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        ReconciliationHeader.SetRange("Merchant Account", _MerchantAccount);
+        ReconciliationHeader.SetRange("Batch Number", LaterBatch);
+        ReconciliationHeader.FindFirst();
+        _Assert.AreEqual(2, AdyenTransMatching.RecreateDocumentEntries(ReconciliationHeader), 'Both unposted rows of the later batch should be imported again.');
+
+        FindOnlyDepositCorrection(ReconciliationLine, LaterBatch);
+        ReconciliationLine.TestField("Amount(AAC)", DepositCorrectionAmount);
+    end;
+
+    [Test]
+    procedure ImportProcess_FeeWithoutPSPReference_SameAmountInLaterBatch_Imports()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        ReconciliationLine: Record "NPR Adyen Recon. Line";
+        TempFirstWorkbook: Record "Excel Buffer" temporary;
+        TempSecondWorkbook: Record "Excel Buffer" temporary;
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        ModificationReference: Text;
+        FirstBatch: Integer;
+        SecondBatch: Integer;
+        BaselineLogId: Integer;
+    begin
+        Initialize();
+        ModificationReference := 'FEE-' + GenerateUniquePSPReference();
+        FirstBatch := GenerateUniqueBatchNumber();
+        SecondBatch := GenerateUniqueBatchNumber();
+        BaselineLogId := LastReconLogId();
+
+        WriteHeaderRow(TempFirstWorkbook);
+        WriteAdjustmentRow(TempFirstWorkbook, 2, FirstBatch, _FeeTypeLbl, ModificationReference, 7, 0);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempFirstWorkbook, FirstBatch);
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        WriteHeaderRow(TempSecondWorkbook);
+        WriteAdjustmentRow(TempSecondWorkbook, 2, SecondBatch, _FeeTypeLbl, ModificationReference, 7, 0);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempSecondWorkbook, SecondBatch);
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        ReconciliationLine.SetRange("Modification Reference", ModificationReference);
+        ReconciliationLine.SetRange("Batch Number", FirstBatch);
+        _Assert.AreEqual(1, ReconciliationLine.Count(), 'The Fee row of the first batch should be imported.');
+        ReconciliationLine.SetRange("Batch Number", SecondBatch);
+        _Assert.AreEqual(1, ReconciliationLine.Count(), 'A Fee row that repeats the modification reference and amount of an earlier batch should be imported.');
+        _Assert.IsFalse(ReconErrorLoggedFor(BaselineLogId, 'was skipped', ''), 'Neither Fee row should be logged as a skipped row.');
+    end;
+
+    [Test]
+    procedure ImportProcess_RefusedRowWithoutPSPReference_IsNamedInLogAndCountedOnce()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        ReconciliationLine: Record "NPR Adyen Recon. Line";
+        TempExcelBuf: Record "Excel Buffer" temporary;
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        ModificationReference: Text;
+        BatchNumber: Integer;
+        BaselineLogId: Integer;
+    begin
+        Initialize();
+        ModificationReference := 'FEE-' + GenerateUniquePSPReference();
+        BatchNumber := GenerateUniqueBatchNumber();
+
+        WriteHeaderRow(TempExcelBuf);
+        WriteAdjustmentRow(TempExcelBuf, 2, BatchNumber, _FeeTypeLbl, ModificationReference, 7, 0);
+        WriteAdjustmentRow(TempExcelBuf, 3, BatchNumber, _FeeTypeLbl, ModificationReference, 7, 0);
+        WriteJournalRow(TempExcelBuf, 4, BatchNumber, GenerateUniquePSPReference(), 'UnknownJournalType', 1, 0);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempExcelBuf, BatchNumber);
+        BaselineLogId := LastReconLogId();
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        ReconciliationLine.SetRange("Modification Reference", ModificationReference);
+        _Assert.AreEqual(1, ReconciliationLine.Count(), 'A second Fee row with the same modification reference and amount in one batch is still refused.');
+        _Assert.IsTrue(ReconErrorLoggedFor(BaselineLogId, ModificationReference, 'was skipped'), 'The refused row must be named in the reconciliation log by its modification reference.');
+        _Assert.IsTrue(ReconErrorLoggedFor(BaselineLogId, 'is incomplete', 'and 1 were skipped'), 'Only the refused row counts as skipped, not the row of the unknown journal type that follows it.');
+    end;
+
+    [Test]
+    procedure ImportProcess_RefusedChargebackRow_IsNamedInLogAndCounted()
+    var
+        AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request";
+        TempFirstWorkbook: Record "Excel Buffer" temporary;
+        TempSecondWorkbook: Record "Excel Buffer" temporary;
+        AdyenTransMatching: Codeunit "NPR Adyen Trans. Matching";
+        PSPReference: Code[16];
+        BatchNumber: Integer;
+        BaselineLogId: Integer;
+    begin
+        Initialize();
+        PSPReference := GenerateUniquePSPReference();
+
+        BatchNumber := GenerateUniqueBatchNumber();
+        WriteHeaderRow(TempFirstWorkbook);
+        WriteJournalRow(TempFirstWorkbook, 2, BatchNumber, PSPReference, _ChargebackTypeLbl, 50, 0);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempFirstWorkbook, BatchNumber);
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        BatchNumber := GenerateUniqueBatchNumber();
+        WriteHeaderRow(TempSecondWorkbook);
+        WriteJournalRow(TempSecondWorkbook, 2, BatchNumber, PSPReference, _ChargebackTypeLbl, 50, 0);
+        WriteSettledRow(TempSecondWorkbook, 3, BatchNumber, GenerateUniquePSPReference(), 'ORD-' + Format(BatchNumber), 100, 2);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempSecondWorkbook, BatchNumber);
+        BaselineLogId := LastReconLogId();
+        AdyenTransMatching.CreateSettlementDocuments(AFRecWebhookRequest, false, '');
+
+        _Assert.AreEqual(1, ReconLineCount(PSPReference, Enum::"NPR Adyen Rec. Trans. Type"::Chargeback), 'A Chargeback row that repeats the PSP reference and amount of an earlier batch is still refused.');
+        _Assert.IsTrue(ReconErrorLoggedFor(BaselineLogId, PSPReference, 'was skipped'), 'The refused row must be named in the reconciliation log by its PSP reference.');
+        _Assert.IsTrue(ReconErrorLoggedFor(BaselineLogId, 'is incomplete', 'and 1 were skipped'), 'The document must be reported as incomplete, with the refused row counted.');
+    end;
+
+    local procedure AssertPostedDepositCorrection(BatchNumber: Integer; ExpectedAmount: Decimal)
+    var
+        ReconciliationLine: Record "NPR Adyen Recon. Line";
+    begin
+        FindOnlyDepositCorrection(ReconciliationLine, BatchNumber);
+        ReconciliationLine.TestField("Amount(AAC)", ExpectedAmount);
+        ReconciliationLine.TestField(Status, ReconciliationLine.Status::Posted);
+    end;
+
+    local procedure FindOnlyDepositCorrection(var ReconciliationLine: Record "NPR Adyen Recon. Line"; BatchNumber: Integer)
+    begin
+        ReconciliationLine.SetRange("Merchant Account", _MerchantAccount);
+        ReconciliationLine.SetRange("Batch Number", BatchNumber);
+        ReconciliationLine.SetRange("Transaction Type", ReconciliationLine."Transaction Type"::DepositCorrection);
+        _Assert.AreEqual(1, ReconciliationLine.Count(), StrSubstNo('Batch %1 should hold exactly one deposit correction line.', BatchNumber));
+        ReconciliationLine.FindFirst();
     end;
 
     [Test]
@@ -3368,6 +3575,46 @@ codeunit 85154 "NPR Adyen Reconciliation Tests"
         SetCell(TempExcelBuf, RowNo, 26, '0');
         SetCell(TempExcelBuf, RowNo, 27, '0');
         // Midday keeps the posting date on Today() after the import subtracts the Amsterdam offset, at any time the test runs.
+        SetCell(TempExcelBuf, RowNo, 28, FormatDateTimeIso(CreateDateTime(Today(), 120000T)));
+    end;
+
+    local procedure BuildDepositCorrectionWebhookRequest(var AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request"; BatchNumber: Integer; NetCredit: Decimal)
+    var
+        TempExcelBuf: Record "Excel Buffer" temporary;
+    begin
+        WriteHeaderRow(TempExcelBuf);
+        WriteSettledRow(TempExcelBuf, 2, BatchNumber, GenerateUniquePSPReference(), 'ORD-' + Format(BatchNumber), 100, 2);
+        WriteAdjustmentRow(TempExcelBuf, 3, BatchNumber, _DepositCorrectionTypeLbl, _DepositCorrectionReferenceLbl, 0, NetCredit);
+        InitWebhookRequestFromWorkbook(AFRecWebhookRequest, TempExcelBuf, BatchNumber);
+    end;
+
+    local procedure InitWebhookRequestFromWorkbook(var AFRecWebhookRequest: Record "NPR AF Rec. Webhook Request"; var TempExcelBuf: Record "Excel Buffer" temporary; BatchNumber: Integer)
+    var
+        TempBlob: Codeunit "Temp Blob";
+        BlobInStr: InStream;
+        BlobOutStr: OutStream;
+    begin
+        TempExcelBuf.CreateNewBook(_DataSheetLbl);
+        TempExcelBuf.WriteSheet(_DataSheetLbl, CompanyName(), UserId());
+        TempExcelBuf.CloseBook();
+
+        TempBlob.CreateOutStream(BlobOutStr);
+        TempExcelBuf.SaveToStream(BlobOutStr, true);
+        TempBlob.CreateInStream(BlobInStr);
+        InitJournalWebhookRequest(AFRecWebhookRequest, BatchNumber, BlobInStr);
+    end;
+
+    local procedure WriteAdjustmentRow(var TempExcelBuf: Record "Excel Buffer" temporary; RowNo: Integer; BatchNumber: Integer; JournalType: Text; ModificationReference: Text; NetDebit: Decimal; NetCredit: Decimal)
+    begin
+        // As in a real report, a row without a PSP reference leaves the payment and gross amount columns empty.
+        SetCell(TempExcelBuf, RowNo, 1, _CompanyAccountLbl);
+        SetCell(TempExcelBuf, RowNo, 2, _MerchantAccount);
+        SetCell(TempExcelBuf, RowNo, 8, JournalType);
+        SetCell(TempExcelBuf, RowNo, 9, ModificationReference);
+        SetCell(TempExcelBuf, RowNo, 14, _NetCurrency);
+        SetCell(TempExcelBuf, RowNo, 15, FormatDecimal(NetDebit));
+        SetCell(TempExcelBuf, RowNo, 16, FormatDecimal(NetCredit));
+        SetCell(TempExcelBuf, RowNo, 21, Format(BatchNumber));
         SetCell(TempExcelBuf, RowNo, 28, FormatDateTimeIso(CreateDateTime(Today(), 120000T)));
     end;
 
