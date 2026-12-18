@@ -25,6 +25,16 @@ codeunit 85575 "NPR Library - Spfy Billing"
         exit(BillingQueueEntry.Count());
     end;
 
+    procedure AmountQueueQuantitySince(StartEntryNo: BigInteger; EventType: Enum "NPR Billing Event Type"): Decimal
+    var
+        BillingQueueEntry: Record "NPR Billing Queue Entry";
+    begin
+        BillingQueueEntry.SetFilter("Entry No.", '>%1', StartEntryNo);
+        BillingQueueEntry.SetRange("Feature ID", EventType.AsInteger());
+        BillingQueueEntry.CalcSums(Quantity);
+        exit(BillingQueueEntry.Quantity);
+    end;
+
     procedure AssertSingleAmountQueueEntry(EventId: Guid; EventType: Enum "NPR Billing Event Type"; ExpectedQuantity: Decimal)
     var
         BillingQueueEntry: Record "NPR Billing Queue Entry";

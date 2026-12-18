@@ -704,6 +704,8 @@ codeunit 6248601 "NPR Ecom Sales Doc Utils"
                     ValidateImportedPaymentLine(EcomSalesHeader, EcomSalesPmtLine);
             until EcomSalesPmtLine.Next() = 0
         else begin
+            if EcomSalesHeader."Document Source" = EcomSalesHeader."Document Source"::Shopify then
+                exit; // Shopify imports unpaid orders of manual payment methods and payment terms with no payment line.
             EcomSalesHeader.CalcFields(Amount);
             if EcomSalesHeader.Amount = 0 then
                 exit; // Allow zero-value orders without payment lines.

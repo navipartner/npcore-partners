@@ -779,10 +779,22 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         ExternalPaymentTypeID.SetRange("Payment Gateway", CopyStr(ShopifyPmtGateway, 1, MaxStrLen(ExternalPaymentTypeID."Payment Gateway")));
         ExternalPaymentTypeID.SetRange("Credit Card Company", CopyStr(CreditCardCompany, 1, MaxStrLen(ExternalPaymentTypeID."Credit Card Company")));
         if ExternalPaymentTypeID.FindFirst() then
-            if PaymentMapping.Get('Shopify', ExternalPaymentTypeID."External Payment Type ID") then
+            if GetShopifyPaymentMapping(ExternalPaymentTypeID."External Payment Type ID", PaymentMapping) then
                 exit(true);
 
-        exit(PaymentMapping.Get('Shopify', LowerCase(StrSubstNo(ExternalPmtTypeFormatTok, ShopifyStoreCode, ShopifyPmtGateway))));
+        exit(GetShopifyPaymentMapping(LowerCase(StrSubstNo(ExternalPmtTypeFormatTok, ShopifyStoreCode, ShopifyPmtGateway)), PaymentMapping));
+    end;
+
+    internal procedure GetShopifyPaymentMapping(ExternalPaymentType: Text; var PaymentMapping: Record "NPR Magento Payment Mapping"): Boolean
+    begin
+        exit(PaymentMapping.Get(ShopifyExternalPaymentMethodCode(), ExternalPaymentType));
+    end;
+
+    internal procedure ShopifyExternalPaymentMethodCode(): Text
+    var
+        ShopifyExternalPaymentMethodCodeTok: Label 'Shopify', Locked = true;
+    begin
+        exit(ShopifyExternalPaymentMethodCodeTok);
     end;
 
     local procedure SetDateAuthorized(Transaction: JsonToken; var PaymentLine: Record "NPR Magento Payment Line")
@@ -1053,10 +1065,10 @@ codeunit 6184804 "NPR Spfy Capture Payment"
         if CurrencyRetrieved and (Currency.Code = CurrencyCode) then
             exit;
 
-        if CurrencyCode <> '' then
-            Currency.Get(CurrencyCode)
-        else begin
-            Clear(Currency);
+        Clear(Currency);
+        if not Currency.Get(CurrencyCode) then begin
+            if not SpfyPaymentGatewayHdlr.IsLCY(CurrencyCode) then
+                Currency.Get(CurrencyCode); // raises the standard error
             Currency.InitRoundingPrecision();
         end;
         CurrencyRetrieved := true;
@@ -1070,6 +1082,15 @@ codeunit 6184804 "NPR Spfy Capture Payment"
     internal procedure IsSaleTransaction(TransactionKind: Text): Boolean
     begin
         exit(TransactionKind = 'SALE');
+    end;
+
+    internal procedure IsPendingManualSale(Transaction: JsonToken): Boolean
+    begin
+        if JsonHelper.GetJText(Transaction, 'status', false).ToUpper() <> 'PENDING' then
+            exit(false);
+        if not IsSaleTransaction(JsonHelper.GetJText(Transaction, 'kind', false).ToUpper()) then
+            exit(false);
+        exit(JsonHelper.GetJBoolean(Transaction, 'manualPaymentGateway', false));
     end;
 
     internal procedure IsRefundTransaction(TransactionKind: Text): Boolean

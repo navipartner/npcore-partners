@@ -97,6 +97,7 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
         LocationCode: Code[10];
         RecordRef: RecordRef;
         PaymentMethodCodeUpdated: Boolean;
+        IsShopifyOrder: Boolean;
     begin
         if not IsShopifyDocument then begin
             BindSubscription(EcomDocManualSubs);
@@ -224,28 +225,34 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
 
         if IsShopifyDocument then
             SpfyEcomSalesDocPrcssr.RefreshShopifySalesHeaderShipmentAndLocationFields(SalesHeader, EcomSalesHeader, ShipmentMapping);
-        if SalesHeader."Payment Method Code" = '' then begin
+        IsShopifyOrder := IsShopifyDocument and (EcomSalesHeader."Document Type" = EcomSalesHeader."Document Type"::Order);
+        if (SalesHeader."Payment Method Code" = '') or IsShopifyOrder then begin
             Clear(PaymentMethodCodeUpdated);
 
             EcomSalesPmtLine.Reset();
             EcomSalesPmtLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
             EcomSalesPmtLine.SetRange("Payment Method Type", EcomSalesPmtLine."Payment Method Type"::"Payment Method");
-            EcomSalesPmtLine.SetLoadFields("External Payment Method Code", "External Payment Type");
+            EcomSalesPmtLine.SetLoadFields("External Payment Method Code", "External Payment Type", "External Payment Gateway", "Card Brand");
             if EcomSalesPmtLine.FindSet() then
                 repeat
                     PaymentMapping.Reset();
                     PaymentMapping.SetRange("External Payment Method Code", EcomSalesPmtLine."External Payment Method Code");
                     PaymentMapping.SetRange("External Payment Type", EcomSalesPmtLine."External Payment Type");
-                    if not PaymentMapping.FindFirst() then begin
-                        PaymentMapping.SetRange("External Payment Type");
-                        PaymentMapping.FindFirst();
-                    end;
+                    if not PaymentMapping.FindFirst() then
+                        if IsShopifyOrder then
+                            SpfyEcomSalesDocPrcssr.GetShopifyOrderPaymentMapping(EcomSalesHeader, EcomSalesPmtLine, PaymentMapping)
+                        else begin
+                            PaymentMapping.SetRange("External Payment Type");
+                            PaymentMapping.FindFirst();
+                        end;
                     if (PaymentMapping."Payment Method Code" <> '') then begin
                         SalesHeader.Validate("Payment Method Code", PaymentMapping."Payment Method Code");
                         PaymentMethodCodeUpdated := true;
                     end;
-                until (EcomSalesPmtLine.Next() = 0) or PaymentMethodCodeUpdated;
-
+                until (EcomSalesPmtLine.Next() = 0) or PaymentMethodCodeUpdated
+            else
+                if IsShopifyOrder then
+                    SpfyEcomSalesDocPrcssr.SetPaymentMethodFromPendingManualSale(SalesHeader, EcomSalesHeader);
         end;
         if IsShopifyDocument then
             SpfyEcomSalesDocPrcssr.RefreshShopifySalesHeaderPostingDate(SalesHeader, EcomSalesHeader);

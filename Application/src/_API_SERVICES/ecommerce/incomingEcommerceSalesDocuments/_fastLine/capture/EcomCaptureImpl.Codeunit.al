@@ -430,7 +430,7 @@ codeunit 6248646 "NPR EcomCaptureImpl"
         exit(CurrencyExchangeRate.ExchangeRate(EcomSalesHeader."Received Date", EcomSalesHeader."Currency Code"));
     end;
 
-    local procedure CalculateAmountToCapture(EcomSalesHeader: Record "NPR Ecom Sales Header") AmountToCapture: Decimal
+    internal procedure CalculateAmountToCapture(EcomSalesHeader: Record "NPR Ecom Sales Header") AmountToCapture: Decimal
     var
         EcomSalesLine: Record "NPR Ecom Sales Line";
         EcomVirtualItemMgt: Codeunit "NPR Ecom Virtual Item Mgt";

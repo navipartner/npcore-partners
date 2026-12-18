@@ -496,6 +496,34 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         exit(EcomSalesHeader."Document Source" = EcomSalesHeader."Document Source"::Shopify);
     end;
 
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnBeforePostSalesDoc', '', false, false)]
+    local procedure ClearBalAccountOfUnpaidShopifyOrder(var SalesHeader: Record "Sales Header")
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        MagentoPmtMgt: Codeunit "NPR Magento Pmt. Mgt.";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        IsShopifyOrder: Boolean;
+    begin
+        if SalesHeader.IsTemporary() then
+            exit;
+        if (SalesHeader."Document Type" <> SalesHeader."Document Type"::Order) or (not SalesHeader.Invoice) then
+            exit;
+        if (SalesHeader."Bal. Account No." = '') or IsNullGuid(SalesHeader."NPR Inc Ecom Sale Id") then
+            exit;
+        if MagentoPmtMgt.HasMagentoPayment(Database::"Sales Header", SalesHeader."Document Type", SalesHeader."No.", PaymentLine) then
+            exit;
+        EcomSalesHeader.SetLoadFields("Document Source");
+        if EcomSalesHeader.GetBySystemId(SalesHeader."NPR Inc Ecom Sale Id") then
+            IsShopifyOrder := IsShopifyDocument(EcomSalesHeader)
+        else
+            IsShopifyOrder := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code") <> '';
+        if not IsShopifyOrder then
+            exit;
+        SalesHeader."Bal. Account No." := '';
+        SalesHeader.Modify();
+    end;
+
     internal procedure GetShopifyLogEntry(EcomSalesHeader: Record "NPR Ecom Sales Header"; var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Boolean
     begin
         Clear(SpfyEventLogEntry);
@@ -549,12 +577,12 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     local procedure RoundStoreCurrencyAmount(var PaymentLine: Record "NPR Magento Payment Line"; AvailableAmountToCapture: Decimal)
     var
         Currency: Record Currency;
+        SpfyPaymentGatewayHdlr: Codeunit "NPR Spfy Payment Gateway Hdlr";
     begin
         //Update when PaymentLine.Amount < AvailableAmountToCapture
-        if PaymentLine."Store Currency Code" <> '' then
-            Currency.Get(PaymentLine."Store Currency Code")
-        else begin
-            Clear(Currency);
+        if not Currency.Get(PaymentLine."Store Currency Code") then begin
+            if not SpfyPaymentGatewayHdlr.IsLCY(PaymentLine."Store Currency Code") then
+                Currency.Get(PaymentLine."Store Currency Code"); // raises the standard error
             Currency.InitRoundingPrecision();
         end;
         PaymentLine."Amount (Store Currency)" := Round(PaymentLine."Amount (Store Currency)" * PaymentLine.Amount / AvailableAmountToCapture, Currency."Amount Rounding Precision");
@@ -733,6 +761,70 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
                     exit(true);
             until OrderDataEntry.Next() = 0;
         exit(false);
+    end;
+
+    /// <summary>Without stored order data or a pending manual sale, the sales order keeps the customer card's payment method.</summary>
+    internal procedure SetPaymentMethodFromPendingManualSale(var SalesHeader: Record "Sales Header"; EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        OrderDataEntry: Record "NPR Spfy Event Log Entry";
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAPIEventLogMgt: Codeunit "NPR Spfy Event Log Mgt.";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        OrderData: JsonToken;
+        Transaction: JsonToken;
+        Transactions: JsonToken;
+    begin
+        if not GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry) then
+            exit;
+        if not FindNewestEntryWithOrderData(SpfyEventLogEntry, OrderDataEntry) then
+            exit;
+        if not OrderData.ReadFrom(SpfyAPIEventLogMgt.GetOrderData(OrderDataEntry)) then
+            exit;
+        if not OrderData.SelectToken('data.order.transactions', Transactions) then
+            exit;
+        if not Transactions.IsArray() then
+            exit;
+        if not FindPendingManualSale(Transactions.AsArray(), Transaction) then
+            exit;
+        SpfyCapturePayment.GetPaymentMapping(Transaction, OrderDataEntry."Store Code", PaymentMapping);
+        PaymentMapping.TestField("Payment Method Code");
+        SalesHeader.Validate("Payment Method Code", PaymentMapping."Payment Method Code");
+    end;
+
+    internal procedure FindPendingManualSale(Transactions: JsonArray; var Transaction: JsonToken): Boolean
+    var
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+    begin
+        foreach Transaction in Transactions do
+            if SpfyCapturePayment.IsPendingManualSale(Transaction) then
+                exit(true);
+        exit(false);
+    end;
+
+    internal procedure GetShopifyOrderPaymentMapping(EcomSalesHeader: Record "NPR Ecom Sales Header"; EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; var PaymentMapping: Record "NPR Magento Payment Mapping")
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        PaymentDetails: JsonObject;
+        Transaction: JsonObject;
+        NoLogEntryMappingErr: Label 'There is no payment mapping for Shopify order %1, payment gateway "%2" and credit card company "%3".', Comment = '%1 - Shopify order number, %2 - payment gateway, %3 - credit card company';
+    begin
+        if UpperCase(EcomSalesPmtLine."External Payment Method Code") <> UpperCase(SpfyCapturePayment.ShopifyExternalPaymentMethodCode()) then begin
+            PaymentMapping.Reset();
+            PaymentMapping.SetRange("External Payment Method Code", EcomSalesPmtLine."External Payment Method Code");
+            if PaymentMapping.FindFirst() then
+                exit;
+        end;
+        if SpfyCapturePayment.GetShopifyPaymentMapping(EcomSalesPmtLine."External Payment Type", PaymentMapping) then
+            exit;
+
+        if not GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry) or (SpfyEventLogEntry."Store Code" = '') then
+            Error(NoLogEntryMappingErr, EcomSalesHeader."External No.", EcomSalesPmtLine."External Payment Gateway", EcomSalesPmtLine."Card Brand");
+        PaymentDetails.Add('company', EcomSalesPmtLine."Card Brand");
+        Transaction.Add('gateway', EcomSalesPmtLine."External Payment Gateway");
+        Transaction.Add('paymentDetails', PaymentDetails);
+        SpfyCapturePayment.GetPaymentMapping(Transaction.AsToken(), SpfyEventLogEntry."Store Code", PaymentMapping);
     end;
 
     /// <summary>

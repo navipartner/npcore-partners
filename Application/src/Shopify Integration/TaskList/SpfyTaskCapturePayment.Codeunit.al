@@ -1047,10 +1047,10 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         if _CurrencyRetrieved and (_Currency.Code = CurrencyCode) then
             exit;
 
-        if CurrencyCode <> '' then
-            _Currency.Get(CurrencyCode)
-        else begin
-            Clear(_Currency);
+        Clear(_Currency);
+        if not _Currency.Get(CurrencyCode) then begin
+            if not _SpfyPaymentGatewayHdlr.IsLCY(CurrencyCode) then
+                _Currency.Get(CurrencyCode); // raises the standard error
             _Currency.InitRoundingPrecision();
         end;
         _CurrencyRetrieved := true;

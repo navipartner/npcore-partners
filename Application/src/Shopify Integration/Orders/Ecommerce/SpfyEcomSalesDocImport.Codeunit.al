@@ -354,9 +354,39 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         Clear(EcomSalesHeader);
         ProcessEcommerceHeader(Response, EcomSalesHeader, LogEntry);
         ProcessLines(Response, EcomSalesHeader, LogEntry, FulfillmentCache);
+        CheckVirtualItemsArePaid(Response, EcomSalesHeader);
         ProcessEcommercePaymentLines(Response, EcomSalesHeader, LogEntry);
+        CheckPendingManualSaleIsMapped(Response, EcomSalesHeader, LogEntry);
         ProcessEcommerceComment(Response, EcomSalesHeader);
         exit(true);
+    end;
+
+    local procedure CheckPendingManualSaleIsMapped(Response: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry")
+    var
+        EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line";
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        PaymentMethod: Record "Payment Method";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        Transaction: JsonToken;
+    begin
+        if EcomSalesHeader."Document Type" <> EcomSalesHeader."Document Type"::Order then
+            exit;
+        EcomSalesPmtLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
+        EcomSalesPmtLine.SetRange("Payment Method Type", EcomSalesPmtLine."Payment Method Type"::"Payment Method");
+        if not EcomSalesPmtLine.IsEmpty() then
+            exit;
+        if not _SpfyEcomSalesDocPrcssr.FindPendingManualSale(JsonHelper.GetJsonToken(Response, 'data.order.transactions').AsArray(), Transaction) then
+            exit;
+        SpfyCapturePayment.GetPaymentMapping(Transaction, LogEntry."Store Code", PaymentMapping);
+        GetMappedPaymentMethod(PaymentMapping, PaymentMethod);
+    end;
+
+    local procedure GetMappedPaymentMethod(PaymentMapping: Record "NPR Magento Payment Mapping"; var PaymentMethod: Record "Payment Method")
+    var
+        ExternalPaymentMethodNotSetupErr: Label 'External payment method type: %1, external payment method code: %2 is not set up for payment.', Comment = '%1 - external payment method type, %2 - external payment method code';
+    begin
+        if not PaymentMethod.Get(PaymentMapping."Payment Method Code") then
+            Error(ExternalPaymentMethodNotSetupErr, PaymentMapping."External Payment Type", PaymentMapping."External Payment Method Code");
     end;
 
     [CommitBehavior(CommitBehavior::Error)]
@@ -587,6 +617,57 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         until EcomSalesPmtLine.Next() = 0;
     end;
 
+    local procedure CheckVirtualItemsArePaid(Response: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header")
+    var
+        EcomCaptureImpl: Codeunit "NPR EcomCaptureImpl";
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        TransactionsToken: JsonToken;
+        TransactionToken: JsonToken;
+        FinancialStatus: Text;
+        TransactionKind: Text;
+        SaleMoney: Decimal;
+        VirtualAmount: Decimal;
+        HasAuthorization: Boolean;
+        HasSale: Boolean;
+        Refused: Boolean;
+        VirtualItemsNotPaidErr: Label 'Shopify order %1 contains virtual items, which cannot be issued before Shopify has received the payment. The financial status of the order in Shopify is %2. After the payment, run "Get Order from Shopify" and then "Process Document" on this event.', Comment = '%1 - Shopify order ID, %2 - Shopify financial status of the order';
+        VirtualItemsNoPaymentErr: Label 'Shopify order %1 contains virtual items, which cannot be issued because the order has no successful payment transaction in Shopify. The financial status of the order in Shopify is %2.', Comment = '%1 - Shopify order ID, %2 - Shopify financial status of the order';
+    begin
+        if not EcomSalesHeader."Virtual Items Exist" then
+            exit;
+        VirtualAmount := EcomCaptureImpl.CalculateAmountToCapture(EcomSalesHeader);
+        if VirtualAmount <= 0 then
+            exit;
+        FinancialStatus := JsonHelper.GetJText(Response, 'data.order.displayFinancialStatus', false).ToUpper();
+        if FinancialStatus = '' then
+            exit;
+
+        if Response.SelectToken('data.order.transactions', TransactionsToken) then
+            if TransactionsToken.IsArray() then
+                foreach TransactionToken in TransactionsToken.AsArray() do
+                    if JsonHelper.GetJText(TransactionToken, 'status', false).ToUpper() = 'SUCCESS' then begin
+                        TransactionKind := JsonHelper.GetJText(TransactionToken, 'kind', false).ToUpper();
+                        if SpfyCapturePayment.IsAuthorizationTransaction(TransactionKind) then
+                            HasAuthorization := true;
+                        if SpfyCapturePayment.IsSaleTransaction(TransactionKind) then begin
+                            HasSale := true;
+                            SaleMoney += JsonHelper.GetJDecimal(TransactionToken, 'amountSet.presentmentMoney.amount', false);
+                        end;
+                    end;
+
+        case FinancialStatus of
+            'PENDING':
+                Refused := true;
+            'PARTIALLY_PAID':
+                Refused := (not HasAuthorization) and (SaleMoney < VirtualAmount);
+            else
+                if (not HasAuthorization) and (not HasSale) then
+                    Error(VirtualItemsNoPaymentErr, EcomSalesHeader."External No.", FinancialStatus);
+        end;
+        if Refused then
+            Error(VirtualItemsNotPaidErr, EcomSalesHeader."External No.", FinancialStatus);
+    end;
+
     local procedure FindPaymentMapping(EcomSalesPmtLine: Record "NPR Ecom Sales Pmt. Line"; var PaymentMapping: Record "NPR Magento Payment Mapping"): Boolean
     begin
         PaymentMapping.Reset();
@@ -641,6 +722,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         TempSpfyTransactionBuffer: Record "NPR Spfy Transaction Buffer" temporary;
         NcTask: Record "NPR Nc Task";
         PaymentLineJsonToken: JsonToken;
+        SaleChildrenKeyedOnThemselves: JsonArray;
         Handled: Boolean;
     begin
         SpfyIntegrationEvents.OnBeforeUpdatePaymentLines(LogEntry."Store Code", PaymentLinesJsonToken, SalesHeader, Handled);
@@ -648,12 +730,66 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             NcTask."Record ID" := SalesHeader.RecordId();
             NcTask."Record Value" := LogEntry."Shopify ID";
             NcTask."Store Code" := LogEntry."Store Code";
-            foreach PaymentLineJsonToken in PaymentLinesJsonToken.AsArray() do
+            SaleChildrenKeyedOnThemselves := KeySaleChildrenOnThemselves(PaymentLinesJsonToken.AsArray(), SalesHeader);
+            foreach PaymentLineJsonToken in SaleChildrenKeyedOnThemselves do
                 SpfyCapturePayment.ProcessTransaction(PaymentLineJsonToken, NcTask, TempSpfyTransactionBuffer);
-            SpfyCapturePayment.UpdatePmtLines(NcTask, PaymentLinesJsonToken.AsArray(), TempSpfyTransactionBuffer);
+            SpfyCapturePayment.UpdatePmtLines(NcTask, SaleChildrenKeyedOnThemselves, TempSpfyTransactionBuffer);
         end;
         Handled := false;
         SpfyIntegrationEvents.OnAfterUpdatePaymentLines(LogEntry."Store Code", PaymentLinesJsonToken, SalesHeader, Handled);
+    end;
+
+    local procedure KeySaleChildrenOnThemselves(Transactions: JsonArray; SalesHeader: Record "Sales Header") Result: JsonArray
+    var
+        SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
+        Transaction: JsonToken;
+        ParentTransactionID: Text[30];
+    begin
+        // A SALE child of a SALE comes from "Mark as paid" of a pending sale; the order's payment line carries the child's own id.
+        Result := Transactions.Clone().AsArray();
+        foreach Transaction in Result do
+            if SpfyCapturePayment.IsSaleTransaction(JsonHelper.GetJText(Transaction, 'kind', false).ToUpper()) then
+                if SpfyCapturePayment.IsSaleTransaction(JsonHelper.GetJText(Transaction, 'parentTransaction.kind', false).ToUpper()) then begin
+                    ParentTransactionID := CopyStr(SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(Transaction, 'parentTransaction.id', false), '/'), 1, MaxStrLen(ParentTransactionID));
+                    if not HasPaymentLineKeyedOn(SalesHeader, ParentTransactionID) then
+                        Transaction.AsObject().Remove('parentTransaction');
+                end;
+    end;
+
+    local procedure HasPaymentLineKeyedOn(SalesHeader: Record "Sales Header"; ShopifyTransactionID: Text[30]): Boolean
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        SalesInvHeader: Record "Sales Invoice Header";
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        ShopifyOrderID: Text[30];
+        OrderIDRead: Boolean;
+    begin
+        if ShopifyTransactionID = '' then
+            exit(false);
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"NPR Magento Payment Line", "NPR Spfy ID Type"::"Entry ID", ShopifyTransactionID, ShopifyAssignedID);
+        if ShopifyAssignedID.FindSet() then
+            repeat
+                if PaymentLine.Get(ShopifyAssignedID."BC Record ID") then
+                    case PaymentLine."Document Table No." of
+                        Database::"Sales Header":
+                            if (PaymentLine."Document Type" = SalesHeader."Document Type") and (PaymentLine."Document No." = SalesHeader."No.") then
+                                exit(true);
+                        Database::"Sales Invoice Header":
+                            begin
+                                if not OrderIDRead then begin
+                                    ShopifyOrderID := SpfyAssignedIDMgt.GetAssignedShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID");
+                                    OrderIDRead := true;
+                                end;
+                                if ShopifyOrderID <> '' then begin
+                                    SalesInvHeader."No." := PaymentLine."Document No.";
+                                    if SpfyAssignedIDMgt.GetAssignedShopifyID(SalesInvHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID") = ShopifyOrderID then
+                                        exit(true);
+                                end;
+                            end;
+                    end;
+            until ShopifyAssignedID.Next() = 0;
+        exit(false);
     end;
 
     local procedure InsertEcommerceSalesPaymentLine(PaymentLineJsonToken: JsonToken; OrderTransactions: JsonArray; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry")
@@ -704,13 +840,11 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         SpfyCapturePayment: Codeunit "NPR Spfy Capture Payment";
         SpfyUpdateAdyenTrInfo: Codeunit "NPR Spfy Update Adyen Tr. Info";
         CardNumber: Text;
-        ExternalPaymentMethodNotSetupErr: Label 'External payment method type: %1, external payment method code: %2 is not set up for payment.', Comment = '%1 - external payment method type, %2 - external payment method code', Locked = true;
     begin
         EcomSalesPmtLine."Payment Method Type" := EcomSalesPmtLine."Payment Method Type"::"Payment Method";
         _SpfyCardDetailsMgt.EnrichTransaction(PaymentLineJsonToken, OrderTransactions, LogEntry."Store Code");
         SpfyCapturePayment.GetPaymentMapping(PaymentLineJsonToken, LogEntry."Store Code", PaymentMapping);
-        if not PaymentMethod.Get(PaymentMapping."Payment Method Code") then
-            Error(ExternalPaymentMethodNotSetupErr, PaymentMapping."External Payment Type", PaymentMapping."External Payment Method Code");
+        GetMappedPaymentMethod(PaymentMapping, PaymentMethod);
 #pragma warning disable AA0139
         EcomSalesPmtLine.Description := CopyStr(PaymentMethod.Description + ' ' + ExternalNo, 1, MaxStrLen(EcomSalesPmtLine.Description));
         EcomSalesPmtLine."External Payment Method Code" := PaymentMapping."External Payment Method Code";
@@ -730,6 +864,8 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 #pragma warning restore AA0139
 
         SpfyUpdateAdyenTrInfo.UpdatePaymentLineWithDataFromAdyen(EcomSalesPmtLine);
+        if EcomSalesPmtLine."Payment Reference" = '' then
+            EcomSalesPmtLine."Payment Reference" := EcomSalesPmtLine."Shopify ID";
 
         SpfyIntegrationEvents.OnAfterParseEcommercePaymentMethodPaymentLine(PaymentLineJsonToken, EcomSalesPmtLine);
     end;
@@ -742,18 +878,11 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         RecRef: RecordRef;
         ReceiptJson: JsonToken;
         ShopifyGiftCardID: Text[30];
-        ReceiptJText: Text;
-        NotSupportedPayMethodErr: Label 'The payment was made using the Manual Payment method %1, which is not supported.', Comment = '%1=Gateway';
-        WrongFormatErr: Label 'Receipt JSON could not be parsed. Please check the data format.';
         VoucherNotFoundErr: Label 'System could not find a retail voucher with Shopify gift card ID %1';
         VoucherLbl: Label 'Voucher';
     begin
-        if not ReceiptJson.ReadFrom(JsonHelper.GetJText(PaymentLineJsonToken, 'receiptJson', true)) then
-            Error(WrongFormatErr);
-        if not ReceiptJson.WriteTo(ReceiptJText) then
-            Error(WrongFormatErr);
-        if (ReceiptJText = '{}') then
-            Error(NotSupportedPayMethodErr, EcomSalesPmtLine."External Payment Gateway");
+        if not ReceiptJson.ReadFrom(JsonHelper.GetJText(PaymentLineJsonToken, 'receiptJson', false)) then
+            exit(false);
         ShopifyGiftCardID := OrderMgt.GetNumericId(JsonHelper.GetJText(ReceiptJson, 'gift_card_id', false));
         if ShopifyGiftCardID = '' then
             exit(false);

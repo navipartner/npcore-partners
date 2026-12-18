@@ -470,13 +470,48 @@ codeunit 6184821 "NPR Spfy Payment Gateway Hdlr" implements "NPR IPaymentGateway
     /// invoices took from it. A refund a credit document already booked paid back goods those invoices took, so it is added back once.
     /// A refund with no credit document yet stays subtracted: either it never gets one (the goods were never invoiced), or the credit memo
     /// comes later and the refund import applies it to what this document then leaves open.
+    /// Money on payment lines keyed on its SALE children is taken as well, on every sales document of the order.
     /// </summary>
     internal procedure AmountLeftAfterOtherInvoices(SpfyTransactionBuffer: Record "NPR Spfy Transaction Buffer"; OrderTransactions: JsonArray; DocumentTableNo: Integer; DocumentNo: Code[20]): Decimal
     begin
         exit(SmallerOf(
             SpfyTransactionBuffer."Amount (PCY)",
-            SpfyTransactionBuffer."Amount (PCY)" - AmountTakenOnOtherInvoices(SpfyTransactionBuffer."Transaction ID", DocumentTableNo, DocumentNo) +
+            SpfyTransactionBuffer."Amount (PCY)" - AmountTakenOnOtherInvoices(SpfyTransactionBuffer."Transaction ID", DocumentTableNo, DocumentNo) -
+                AmountOnSaleChildLines(OrderTransactions, SpfyTransactionBuffer."Transaction ID") +
                 RefundsOf(OrderTransactions, SpfyTransactionBuffer."Transaction ID", true)));
+    end;
+
+    /// <summary>
+    /// What the order's sales documents, the given document included, hold on payment lines keyed on the successful SALE children of a transaction ("Mark as paid" of a pending sale).
+    /// </summary>
+    local procedure AmountOnSaleChildLines(OrderTransactions: JsonArray; ParentTransactionID: Text[30]) Amount: Decimal
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        JsonHelper: Codeunit "NPR Json Helper";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        OrderTransaction: JsonToken;
+        ChildTransactionID: Text[30];
+        SaleKindTok: Label 'SALE', Locked = true;
+    begin
+        foreach OrderTransaction in OrderTransactions do
+            if IsSuccessfulChild(OrderTransaction, SaleKindTok, ParentTransactionID) then begin
+#pragma warning disable AA0139
+                ChildTransactionID := SpfyIntegrationMgt.RemoveUntil(JsonHelper.GetJText(OrderTransaction, 'id', false), '/');
+#pragma warning restore AA0139
+                if ChildTransactionID <> '' then begin
+                    SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"NPR Magento Payment Line", "NPR Spfy ID Type"::"Entry ID", ChildTransactionID, ShopifyAssignedID);
+                    if ShopifyAssignedID.FindSet() then
+                        repeat
+                            if PaymentLine.Get(ShopifyAssignedID."BC Record ID") then
+                                if (PaymentLine."Document Table No." = Database::"Sales Invoice Header") or
+                                   ((PaymentLine."Document Table No." = Database::"Sales Header") and (PaymentLine."Document Type" in [PaymentLine."Document Type"::Order, PaymentLine."Document Type"::Invoice]))
+                                then
+                                    Amount += PaymentLine.Amount;
+                        until ShopifyAssignedID.Next() = 0;
+                end;
+            end;
     end;
 
     /// <summary>
