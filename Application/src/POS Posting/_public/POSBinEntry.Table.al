@@ -153,5 +153,6 @@
         key(Key4; "Bin Checkpoint Entry No.")
         {
         }
+        key(RowVersion; SystemRowVersion) { }
     }
 }
