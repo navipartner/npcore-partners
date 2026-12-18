@@ -250,6 +250,195 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
             'A reminder not yet due on the service clock was sent, so the pickup filter is not bounded by the notify moment.');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StakeholderNotificationCarriesHolderNameAndItsAdmissionBomDescriptions()
+    var
+        Ticket: Record "NPR TM Ticket";
+        Admission: Record "NPR TM Admission";
+        AdmissionSchedule: Record "NPR TM Admis. Schedule";
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        TicketApiLibrary: Codeunit "NPR Library-TicketXmlApiPublic";
+        Assert: Codeunit "Assert";
+        EntranceAdmissionCode: Code[20];
+        EntranceScheduleCode: Code[20];
+        TourAdmissionCode: Code[20];
+        TourScheduleCode: Code[20];
+        ItemNo: Code[20];
+        ResponseMessage: Text;
+    begin
+        // [Scenario] The admit notification for the stakeholder of a ticket's second admission names the ticket holder, describes that admission's BOM line, and leaves the language blank so the stakeholder does not get the email in the holder's language.
+
+        // [GIVEN] A ticket item with a default entrance admission and a guided tour admission, each BOM line with its own descriptions
+        ItemNo := CreateTicketItem();
+        EntranceAdmissionCode := CreateAdmissionWithAllDaySchedule(1000, EntranceScheduleCode);
+        TourAdmissionCode := CreateAdmissionWithAllDaySchedule(1000, TourScheduleCode);
+        CreateTicketBomLine(ItemNo, EntranceAdmissionCode, true, 'Museum entrance', 'Main hall');
+        CreateTicketBomLine(ItemNo, TourAdmissionCode, false, 'Private guided tour', 'Dinosaur hall tour');
+
+        // [GIVEN] The tour admission notifies its stakeholder when a ticket is admitted
+        Admission.Get(TourAdmissionCode);
+        Admission."Stakeholder (E-Mail/Phone No.)" := 'guide@example.com';
+        Admission.Modify();
+        AdmissionSchedule.Get(TourScheduleCode);
+        AdmissionSchedule."Notify Stakeholder" := AdmissionSchedule."Notify Stakeholder"::ADMIT;
+        AdmissionSchedule.Modify();
+
+        // [GIVEN] A ticket confirmed for a holder who prefers another language
+        ConfirmTicketForHolder(ItemNo, 'Hans Hansen', 'DAN', Ticket);
+
+        // [WHEN] The ticket is admitted to the tour
+        Assert.IsTrue(TicketApiLibrary.ValidateTicketArrival(Ticket."External Ticket No.", TourAdmissionCode, '', ResponseMessage), ResponseMessage);
+
+        // [THEN] The stakeholder notification carries the holder name and the tour's BOM descriptions, and keeps its own recipient and a blank language
+        NotificationEntry.SetFilter("Ticket No.", '=%1', Ticket."No.");
+        NotificationEntry.SetFilter("Notification Trigger", '=%1', NotificationEntry."Notification Trigger"::STAKEHOLDER);
+        NotificationEntry.SetFilter("Ticket Trigger Type", '=%1', NotificationEntry."Ticket Trigger Type"::ADMIT);
+        Assert.IsTrue(NotificationEntry.FindFirst(), 'Expected a stakeholder notification for the admission to the tour.');
+
+        Assert.AreEqual('Hans Hansen', NotificationEntry."Ticket Holder Name", 'The stakeholder notification does not carry the ticket holder name.');
+        Assert.AreEqual('Private guided tour', NotificationEntry."Ticket BOM Description", 'The BOM description does not come from the BOM line of the admission the notification is about.');
+        Assert.AreEqual('Dinosaur hall tour', NotificationEntry."Ticket BOM Adm. Description", 'The BOM admission description does not come from the BOM line of the admission the notification is about.');
+        Assert.AreEqual('', NotificationEntry."Ticket Holder Preferred Lang", 'The holder''s language was copied, so the stakeholder would get the email in the holder''s language.');
+        Assert.AreEqual('guide@example.com', NotificationEntry."Notification Address", 'The stakeholder notification is not addressed to the stakeholder.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StakeholderSellOutNotificationCarriesTriggeringHolderNameAndBomDescriptions()
+    var
+        Ticket: Record "NPR TM Ticket";
+        Admission: Record "NPR TM Admission";
+        AdmissionSchedule: Record "NPR TM Admis. Schedule";
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        TicketApiLibrary: Codeunit "NPR Library-TicketXmlApiPublic";
+        Assert: Codeunit "Assert";
+        TourAdmissionCode: Code[20];
+        TourScheduleCode: Code[20];
+        ItemNo: Code[20];
+        ResponseMessage: Text;
+    begin
+        // [Scenario] The sell-out notification for the stakeholder names the holder of the ticket that filled the time slot and describes its BOM line.
+
+        // [GIVEN] A guided tour that takes one admitted visitor per time slot and notifies its stakeholder when the slot is full
+        ItemNo := CreateTicketItem();
+        TourAdmissionCode := CreateAdmissionWithAllDaySchedule(1, TourScheduleCode);
+        CreateTicketBomLine(ItemNo, TourAdmissionCode, true, 'Private guided tour', 'Dinosaur hall tour');
+
+        Admission.Get(TourAdmissionCode);
+        Admission."Stakeholder (E-Mail/Phone No.)" := 'guide@example.com';
+        Admission.Modify();
+        AdmissionSchedule.Get(TourScheduleCode);
+        AdmissionSchedule."Notify Stakeholder On Sell-Out" := AdmissionSchedule."Notify Stakeholder On Sell-Out"::TICKET;
+        AdmissionSchedule."Notify When Percentage Sold" := 100;
+        AdmissionSchedule.Modify();
+
+        // [GIVEN] A ticket confirmed for a holder
+        ConfirmTicketForHolder(ItemNo, 'Hans Hansen', '', Ticket);
+
+        // [WHEN] The ticket is admitted and fills the time slot
+        Assert.IsTrue(TicketApiLibrary.ValidateTicketArrival(Ticket."External Ticket No.", TourAdmissionCode, '', ResponseMessage), ResponseMessage);
+
+        // [THEN] The sell-out notification carries that ticket's holder name and BOM descriptions
+        NotificationEntry.SetFilter("Ticket No.", '=%1', Ticket."No.");
+        NotificationEntry.SetFilter("Notification Trigger", '=%1', NotificationEntry."Notification Trigger"::STAKEHOLDER);
+        NotificationEntry.SetFilter("Ticket Trigger Type", '=%1', NotificationEntry."Ticket Trigger Type"::SELLOUT);
+        Assert.IsTrue(NotificationEntry.FindFirst(), 'Expected a stakeholder sell-out notification.');
+
+        Assert.AreEqual('Hans Hansen', NotificationEntry."Ticket Holder Name", 'The sell-out notification does not carry the holder name of the ticket that filled the slot.');
+        Assert.AreEqual('Private guided tour', NotificationEntry."Ticket BOM Description", 'The sell-out notification does not carry the BOM description.');
+        Assert.AreEqual('Dinosaur hall tour', NotificationEntry."Ticket BOM Adm. Description", 'The sell-out notification does not carry the BOM admission description.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StakeholderJobNamesSellOutCreatedBeforeConfirm()
+    var
+        Ticket: Record "NPR TM Ticket";
+        SellOutEntry: Record "NPR TM Ticket Notif. Entry";
+        WaitingListEntry: Record "NPR TM Ticket Notif. Entry";
+        Assert: Codeunit "Assert";
+        Token: Text[100];
+    begin
+        // [Scenario] A tour that counts sold tickets is full as soon as its only seat is reserved, so its sell-out and waiting-list notifications are created before confirm sends the holder name. The stakeholder job puts the name on both before it sends them.
+
+        // [GIVEN] The only seat of a tour that counts sold tickets is reserved, which fills the slot before the holder name is known
+        ReserveOnlySeatOfSalesCountedTour(Token, Ticket);
+        FindStakeholderEntry(Ticket, SellOutEntry."Ticket Trigger Type"::SELLOUT, SellOutEntry);
+        FindStakeholderEntry(Ticket, WaitingListEntry."Ticket Trigger Type"::CAPACITY_TO_WL, WaitingListEntry);
+        Assert.AreEqual('', SellOutEntry."Ticket Holder Name", 'Expected the sell-out to be created before the holder name is known.');
+
+        // [WHEN] The booking is confirmed with the holder name, and the stakeholder job runs
+        ConfirmBooking(Token, 'Hans Hansen', 'CORE2433-PAID');
+        RunStakeholderJob();
+
+        // [THEN] Both notifications are sent with the holder name
+        SellOutEntry.Find();
+        WaitingListEntry.Find();
+        Assert.AreNotEqual(SellOutEntry."Notification Send Status"::PENDING, SellOutEntry."Notification Send Status", 'The stakeholder job did not send the sell-out notification.');
+        Assert.AreEqual('Hans Hansen', SellOutEntry."Ticket Holder Name", 'The sell-out notification was sent without the holder name given at confirm.');
+        Assert.AreEqual('Hans Hansen', WaitingListEntry."Ticket Holder Name", 'The waiting-list notification was sent without the holder name given at confirm.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StakeholderJobLeavesSentSellOutUnchanged()
+    var
+        Ticket: Record "NPR TM Ticket";
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        Assert: Codeunit "Assert";
+        Token: Text[100];
+    begin
+        // [Scenario] The stakeholder job sent the sell-out notification before the booking was confirmed. When the holder name arrives later, the job does not change the notification that was already sent.
+
+        // [GIVEN] The only seat of a tour that counts sold tickets is reserved, and the stakeholder job sends the sell-out before the holder name is known
+        ReserveOnlySeatOfSalesCountedTour(Token, Ticket);
+        FindStakeholderEntry(Ticket, NotificationEntry."Ticket Trigger Type"::SELLOUT, NotificationEntry);
+        RunStakeholderJob();
+        NotificationEntry.Find();
+        Assert.AreNotEqual(NotificationEntry."Notification Send Status"::PENDING, NotificationEntry."Notification Send Status", 'Expected the stakeholder job to send the sell-out.');
+
+        // [WHEN] The booking is confirmed with the holder name, and the stakeholder job runs again
+        ConfirmBooking(Token, 'Hans Hansen', 'CORE2433-PAID');
+        RunStakeholderJob();
+
+        // [THEN] The sent sell-out notification is not changed
+        NotificationEntry.Find();
+        Assert.AreEqual('', NotificationEntry."Ticket Holder Name", 'The stakeholder job changed a sell-out notification that was already sent.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SendNotificationActionResendsSellOutWithHolderName()
+    var
+        Ticket: Record "NPR TM Ticket";
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        NotificationEntryPage: TestPage "NPR TM Ticket Notif. Entry";
+        Assert: Codeunit "Assert";
+        Token: Text[100];
+    begin
+        // [Scenario] The stakeholder job sent the sell-out notification before the booking was confirmed, so it went out without the holder name. When a user sends it again with the Send Notification action after confirm, the action puts the holder name on it before it sends it.
+
+        // [GIVEN] The only seat of a tour that counts sold tickets is reserved, and the stakeholder job sends the sell-out before the holder name is known
+        ReserveOnlySeatOfSalesCountedTour(Token, Ticket);
+        FindStakeholderEntry(Ticket, NotificationEntry."Ticket Trigger Type"::SELLOUT, NotificationEntry);
+        RunStakeholderJob();
+
+        // [GIVEN] The booking is then confirmed with the holder name
+        ConfirmBooking(Token, 'Hans Hansen', 'CORE2433-PAID');
+
+        // [WHEN] A user sends the sell-out notification again with the Send Notification action
+        NotificationEntryPage.OpenView();
+        Assert.IsTrue(NotificationEntryPage.GoToRecord(NotificationEntry), 'The sell-out notification should be shown on the Ticket Notification Entry page.');
+        NotificationEntryPage."Send Notification".Invoke();
+        NotificationEntryPage.Close();
+
+        // [THEN] The sell-out notification is sent again, now with the holder name
+        NotificationEntry.Find();
+        Assert.AreNotEqual(NotificationEntry."Notification Send Status"::PENDING, NotificationEntry."Notification Send Status", 'The Send Notification action did not send the sell-out notification.');
+        Assert.AreEqual('Hans Hansen', NotificationEntry."Ticket Holder Name", 'The Send Notification action sent the sell-out notification again without the holder name given at confirm.');
+    end;
+
     // Call this AFTER the arrange helpers, never before: they go through the ticket library's CreateMinimalSetup,
     // which fits the service time zone to the session clock and would fit this one away again. A test that switched
     // the zone first would still pass, having compared the session clock against itself and asserted nothing.
@@ -463,5 +652,142 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
 
         TicketAccessEntry.SetFilter("Ticket No.", '=%1', Ticket."No.");
         Assert.IsTrue(TicketAccessEntry.FindFirst(), 'Expected a ticket access entry for the confirmed ticket.');
+    end;
+
+    [Normal]
+    local procedure CreateTicketItem() ItemNo: Code[20]
+    var
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        TicketType: Record "NPR TM Ticket Type";
+        TicketTypeCode: Code[10];
+    begin
+        LibTicket.CreateMinimalSetup();
+        TicketTypeCode := LibTicket.CreateTicketType(LibTicket.GenerateCode10(), '<+7D>', 0, TicketType."Admission Registration"::INDIVIDUAL, "NPR TM ActivationMethod_Type"::SCAN, TicketType."Ticket Entry Validation"::SINGLE, TicketType."Ticket Configuration Source"::TICKET_BOM);
+        ItemNo := LibTicket.CreateItem('', TicketTypeCode, 100);
+    end;
+
+    [Normal]
+    local procedure CreateAdmissionWithAllDaySchedule(MaxCapacity: Integer; var ScheduleCode: Code[20]) AdmissionCode: Code[20]
+    var
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        Admission: Record "NPR TM Admission";
+        AdmissionSchedule: Record "NPR TM Admis. Schedule";
+        ScheduleLine: Record "NPR TM Admis. Schedule Lines";
+        ScheduleManager: Codeunit "NPR TM Admission Sch. Mgt.";
+    begin
+        AdmissionCode := LibTicket.CreateAdmissionCode(LibTicket.GenerateCode20(), Admission.Type::LOCATION, Admission."Capacity Limits By"::OVERRIDE, Admission."Default Schedule"::TODAY, '', '');
+        ScheduleCode := LibTicket.CreateSchedule(LibTicket.GenerateCode20(), AdmissionSchedule."Schedule Type"::LOCATION, AdmissionSchedule."Admission Is"::OPEN, Today(), AdmissionSchedule."Recurrence Until Pattern"::NO_END_DATE, 000000.010T, 235959.990T, true, true, true, true, true, true, true, '');
+        LibTicket.CreateScheduleLine(AdmissionCode, ScheduleCode, 1, false, MaxCapacity, ScheduleLine."Capacity Control"::ADMITTED, '<+5D>', 0, 0, '');
+        ScheduleManager.CreateAdmissionScheduleTestFramework(AdmissionCode, true, Today());
+    end;
+
+    [Normal]
+    local procedure CreateTicketBomLine(ItemNo: Code[20]; AdmissionCode: Code[20]; IsDefault: Boolean; BomDescription: Text[100]; AdmissionDescription: Text[50])
+    var
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        TicketBom: Record "NPR TM Ticket Admission BOM";
+    begin
+        LibTicket.CreateTicketBOM(ItemNo, '', AdmissionCode, '', 1, IsDefault, '<+7D>', 0, "NPR TM ActivationMethod_Bom"::SCAN, TicketBom."Admission Entry Validation"::SINGLE);
+        TicketBom.Get(ItemNo, '', AdmissionCode);
+        TicketBom.Description := BomDescription;
+        TicketBom."Admission Description" := AdmissionDescription;
+        TicketBom.Modify();
+    end;
+
+    [Normal]
+    local procedure ConfirmTicketForHolder(ItemNo: Code[20]; HolderName: Text[100]; HolderLanguage: Code[10]; var Ticket: Record "NPR TM Ticket")
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TempCreatedTickets: Record "NPR TM Ticket" temporary;
+        TicketApiLibrary: Codeunit "NPR Library-TicketXmlApiPublic";
+        Assert: Codeunit "Assert";
+        ResponseToken: Text[100];
+        ResponseMessage: Text;
+    begin
+        Assert.IsTrue(TicketApiLibrary.MakeReservation(1, ItemNo, 1, '', '', ResponseToken, ResponseMessage), ResponseMessage);
+
+        if (HolderLanguage <> '') then begin
+            TicketReservationRequest.SetFilter("Session Token ID", '=%1', ResponseToken);
+            TicketReservationRequest.ModifyAll(TicketHolderPreferredLanguage, HolderLanguage);
+        end;
+
+        Assert.IsTrue(TicketApiLibrary.ConfirmTicketReservation(ResponseToken, 'visitor@example.com', 'TM-STAKEHOLDER-TEST', HolderName, '', TempCreatedTickets, ResponseMessage), ResponseMessage);
+
+        TempCreatedTickets.FindFirst();
+        Ticket.Get(TempCreatedTickets."No.");
+    end;
+
+    [Normal]
+    local procedure ReserveOnlySeatOfSalesCountedTour(var Token: Text[100]; var Ticket: Record "NPR TM Ticket")
+    var
+        Admission: Record "NPR TM Admission";
+        AdmissionSchedule: Record "NPR TM Admis. Schedule";
+        ScheduleLine: Record "NPR TM Admis. Schedule Lines";
+        WaitingListSetup: Record "NPR TM Waiting List Setup";
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        TicketApiLibrary: Codeunit "NPR Library-TicketXmlApiPublic";
+        Assert: Codeunit "Assert";
+        TourAdmissionCode: Code[20];
+        TourScheduleCode: Code[20];
+        ItemNo: Code[20];
+        ResponseMessage: Text;
+    begin
+        ItemNo := CreateTicketItem();
+        TourAdmissionCode := CreateAdmissionWithAllDaySchedule(1, TourScheduleCode);
+        ScheduleLine.Get(TourAdmissionCode, TourScheduleCode);
+        ScheduleLine."Capacity Control" := ScheduleLine."Capacity Control"::SALES;
+        ScheduleLine.Modify();
+        CreateTicketBomLine(ItemNo, TourAdmissionCode, true, 'Private guided tour', 'Dinosaur hall tour');
+
+        WaitingListSetup.Code := LibTicket.GenerateCode10();
+        WaitingListSetup.Insert();
+
+        Admission.Get(TourAdmissionCode);
+        Admission."Stakeholder (E-Mail/Phone No.)" := 'guide@example.com';
+        Admission."Waiting List Setup Code" := WaitingListSetup.Code;
+        Admission.Modify();
+        AdmissionSchedule.Get(TourScheduleCode);
+        AdmissionSchedule."Notify Stakeholder On Sell-Out" := AdmissionSchedule."Notify Stakeholder On Sell-Out"::BOTH;
+        AdmissionSchedule."Notify When Percentage Sold" := 100;
+        AdmissionSchedule.Modify();
+
+        Assert.IsTrue(TicketApiLibrary.MakeReservation(1, ItemNo, 1, '', '', Token, ResponseMessage), ResponseMessage);
+
+        TicketReservationRequest.SetFilter("Session Token ID", '=%1', Token);
+        TicketReservationRequest.FindFirst();
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', TicketReservationRequest."Entry No.");
+        Ticket.FindFirst();
+    end;
+
+    [Normal]
+    local procedure FindStakeholderEntry(Ticket: Record "NPR TM Ticket"; TicketTriggerType: Enum "NPR TM Not. Trigger Type"; var NotificationEntry: Record "NPR TM Ticket Notif. Entry")
+    var
+        Assert: Codeunit "Assert";
+    begin
+        NotificationEntry.SetFilter("Ticket No.", '=%1', Ticket."No.");
+        NotificationEntry.SetFilter("Notification Trigger", '=%1', NotificationEntry."Notification Trigger"::STAKEHOLDER);
+        NotificationEntry.SetFilter("Ticket Trigger Type", '=%1', TicketTriggerType);
+        Assert.IsTrue(NotificationEntry.FindFirst(), StrSubstNo('Expected a stakeholder %1 notification when the reservation filled the slot.', TicketTriggerType));
+    end;
+
+    [Normal]
+    local procedure ConfirmBooking(Token: Text[100]; HolderName: Text[100]; PaymentReference: Code[20])
+    var
+        TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
+        Assert: Codeunit "Assert";
+        ResponseCode: Code[10];
+        ResponseMessage: Text;
+    begin
+        Assert.IsTrue(TicketRequestManager.SetReservationRequestExtraInfo(Token, 'visitor@example.com', PaymentReference, HolderName, ''), 'Could not store the holder details on the booking.');
+        Assert.IsTrue(TicketRequestManager.ConfirmReservationRequest(Token, 0, ResponseCode, ResponseMessage), ResponseMessage);
+    end;
+
+    [Normal]
+    local procedure RunStakeholderJob()
+    begin
+        Commit();
+        if (not Codeunit.Run(Codeunit::"NPR TM Ticket Notify Particpt.")) then
+            Error(GetLastErrorText());
     end;
 }

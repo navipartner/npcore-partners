@@ -10,6 +10,8 @@
         NowAtService := TimeHelper.GetLocalTimeForService();
 
         TicketNotificationEntry.Reset();
+        FillPendingSellOutHolderNames(TicketNotificationEntry);
+
         TicketNotificationEntry.SetFilter("Notification Trigger", '=%1', TicketNotificationEntry."Notification Trigger"::STAKEHOLDER);
         TicketNotificationEntry.SetFilter("Notification Process Method", '=%1', TicketNotificationEntry."Notification Process Method"::BATCH);
         SendGeneralNotification(TicketNotificationEntry);
@@ -528,6 +530,7 @@
         NotificationEntry: Record "NPR TM Ticket Notif. Entry";
         Ticket: Record "NPR TM Ticket";
         TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TicketBom: Record "NPR TM Ticket Admission BOM";
     begin
 
         NotificationEntry."Entry No." := 0;
@@ -563,7 +566,14 @@
         NotificationEntry."Adm. Event Description" := Admission.Description;
         NotificationEntry."Quantity To Admit" := TicketReservationRequest.Quantity;
 
+        TicketBom.SetLoadFields(Description, "Admission Description");
+        if (TicketBom.Get(Ticket."Item No.", Ticket."Variant Code", Admission."Admission Code")) then begin
+            NotificationEntry."Ticket BOM Description" := TicketBom.Description;
+            NotificationEntry."Ticket BOM Adm. Description" := TicketBom."Admission Description";
+        end;
+
         NotificationEntry."Ticket Holder E-Mail" := TicketReservationRequest."Notification Address";
+        NotificationEntry."Ticket Holder Name" := TicketReservationRequest.TicketHolderName;
         NotificationEntry."External Order No." := TicketReservationRequest."External Order No.";
 
         NotificationEntry."Relevant Date" := AdmissionScheduleEntry."Admission Start Date";
@@ -591,6 +601,7 @@
         Schedule: Record "NPR TM Admis. Schedule";
         NotificationEntry: Record "NPR TM Ticket Notif. Entry";
         TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TicketBom: Record "NPR TM Ticket Admission BOM";
     begin
 
         Admission.Get(AdmissionScheduleEntry."Admission Code");
@@ -622,6 +633,13 @@
         NotificationEntry."Adm. Event Description" := Admission.Description;
         NotificationEntry."Quantity To Admit" := ReachedQuantity;
         NotificationEntry."Ticket External Item No." := TicketReservationRequest."External Item Code";
+        NotificationEntry."Ticket Holder Name" := TicketReservationRequest.TicketHolderName;
+
+        TicketBom.SetLoadFields(Description, "Admission Description");
+        if (TicketBom.Get(Ticket."Item No.", Ticket."Variant Code", Admission."Admission Code")) then begin
+            NotificationEntry."Ticket BOM Description" := TicketBom.Description;
+            NotificationEntry."Ticket BOM Adm. Description" := TicketBom."Admission Description";
+        end;
 
         NotificationEntry."Relevant Date" := AdmissionScheduleEntry."Admission Start Date";
         NotificationEntry."Relevant Time" := AdmissionScheduleEntry."Admission Start Time";
@@ -640,6 +658,44 @@
 #endif
         NotificationEntry.Insert();
 
+    end;
+
+    internal procedure FillPendingSellOutHolderNames(var NotificationEntryFilters: Record "NPR TM Ticket Notif. Entry")
+    var
+        AdmissionSchedule: Record "NPR TM Admis. Schedule";
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        NotificationEntryToFill: Record "NPR TM Ticket Notif. Entry";
+        Ticket: Record "NPR TM Ticket";
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        AnyFilled: Boolean;
+    begin
+        AdmissionSchedule.SetFilter("Notify Stakeholder On Sell-Out", '<>%1', AdmissionSchedule."Notify Stakeholder On Sell-Out"::OFF);
+        if (AdmissionSchedule.IsEmpty()) then
+            exit;
+
+        NotificationEntry.CopyFilters(NotificationEntryFilters);
+        NotificationEntry.SetFilter("Notification Send Status", '=%1', NotificationEntry."Notification Send Status"::PENDING);
+        NotificationEntry.SetFilter("Notification Trigger", '=%1', NotificationEntry."Notification Trigger"::STAKEHOLDER);
+        NotificationEntry.SetFilter("Ticket Trigger Type", '=%1|=%2', NotificationEntry."Ticket Trigger Type"::SELLOUT, NotificationEntry."Ticket Trigger Type"::CAPACITY_TO_WL);
+        NotificationEntry.SetFilter("Ticket Holder Name", '=%1', '');
+        NotificationEntry.SetLoadFields("Ticket No.");
+        Ticket.SetLoadFields("Ticket Reservation Entry No.");
+        TicketReservationRequest.SetLoadFields(TicketHolderName);
+        if (NotificationEntry.FindSet()) then
+            repeat
+                if (Ticket.Get(NotificationEntry."Ticket No.")) then
+                    if (TicketReservationRequest.Get(Ticket."Ticket Reservation Entry No.")) then
+                        if (TicketReservationRequest.TicketHolderName <> '') then
+                            if (NotificationEntryToFill.Get(NotificationEntry."Entry No.")) then
+                                if ((NotificationEntryToFill."Notification Send Status" = NotificationEntryToFill."Notification Send Status"::PENDING) and (NotificationEntryToFill."Ticket Holder Name" = '')) then begin
+                                    NotificationEntryToFill."Ticket Holder Name" := TicketReservationRequest.TicketHolderName;
+                                    NotificationEntryToFill.Modify();
+                                    AnyFilled := true;
+                                end;
+            until (NotificationEntry.Next() = 0);
+
+        if (AnyFilled) then
+            Commit();
     end;
 
     internal procedure CreateDiyPrintNotification(TicketNo: Code[20]) NotificationEntryNo: Integer

@@ -428,6 +428,7 @@
                     Commit();
 
                     CurrPage.SetSelectionFilter(TicketNotificationEntry);
+                    TicketNotifyParticipant.FillPendingSellOutHolderNames(TicketNotificationEntry);
                     TicketNotifyParticipant.SendGeneralNotification(TicketNotificationEntry);
 
                     CurrPage.Update(false);
