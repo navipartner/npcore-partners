@@ -38,6 +38,54 @@ codeunit 85263 "NPR Library - Spfy Fulfillment"
         _SpfyAssignedIDMgt.AssignShopifyID(SalesShipmentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", ShopifyOrderLineId, false);
     end;
 
+    procedure CreateShipmentLine(DocNo: Code[20]; LineNo: Integer; Qty: Decimal; ShopifyOrderLineId: Text[30]; LocationCode: Code[10]; var SalesShipmentLine: Record "Sales Shipment Line")
+    begin
+        CreateShipmentLine(DocNo, LineNo, Qty, ShopifyOrderLineId, SalesShipmentLine);
+        SalesShipmentLine."Location Code" := LocationCode;
+        SalesShipmentLine.Modify();
+    end;
+
+    procedure LinkLocationToShopifyLocation(LocationCode: Code[10]; StoreCode: Code[20]; ShopifyLocationId: Text[30])
+    var
+        SpfyStoreLocationLink: Record "NPR Spfy Store-Location Link";
+        NextLineNo: Integer;
+    begin
+        SpfyStoreLocationLink.SetRange("Location Code", LocationCode);
+        SpfyStoreLocationLink.SetRange("Shopify Store Code", StoreCode);
+        if SpfyStoreLocationLink.FindLast() then
+            NextLineNo := SpfyStoreLocationLink."Line No." + 10000
+        else
+            NextLineNo := 10000;
+        SpfyStoreLocationLink.Init();
+        SpfyStoreLocationLink."Location Code" := LocationCode;
+        SpfyStoreLocationLink."Shopify Store Code" := StoreCode;
+        SpfyStoreLocationLink."Line No." := NextLineNo;
+        SpfyStoreLocationLink.Insert();
+        _SpfyAssignedIDMgt.AssignShopifyID(SpfyStoreLocationLink.RecordId(), "NPR Spfy ID Type"::"Entry ID", ShopifyLocationId, false);
+    end;
+
+    procedure CreateShopifyStore(StoreCode: Code[20]; var ShopifyStore: Record "NPR Spfy Store")
+    begin
+        if not ShopifyStore.Get(StoreCode) then begin
+            ShopifyStore.Init();
+            ShopifyStore.Code := StoreCode;
+            ShopifyStore.Insert();
+        end;
+    end;
+
+    procedure SetLocationFromFulfillment(StoreCode: Code[20]; TakeLocationFromFulfillment: Boolean)
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        CreateShopifyStore(StoreCode, ShopifyStore);
+        ShopifyStore.Enabled := true;
+        ShopifyStore."Sales Order Integration" := true;
+        ShopifyStore."Set Location from Fulfillment" := TakeLocationFromFulfillment;
+        ShopifyStore.Modify();
+        SpfyIntegrationMgt.SetRereadSetup();
+    end;
+
     procedure CreateShippingAgent(AgentCode: Code[10]; AgentName: Text[50])
     var
         ShippingAgent: Record "Shipping Agent";
@@ -85,7 +133,10 @@ codeunit 85263 "NPR Library - Spfy Fulfillment"
     end;
 
     local procedure CreateFulfillmentNcTask(StoreCode: Code[20]; ShopifyOrderId: Text; TableNo: Integer; RecID: RecordId; var NcTask: Record "NPR Nc Task")
+    var
+        ShopifyStore: Record "NPR Spfy Store";
     begin
+        CreateShopifyStore(StoreCode, ShopifyStore);
         NcTask.Init();
         NcTask."Table No." := TableNo;
         NcTask."Record ID" := RecID;

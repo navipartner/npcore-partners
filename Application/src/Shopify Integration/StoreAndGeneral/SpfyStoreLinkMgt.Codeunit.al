@@ -116,6 +116,50 @@ codeunit 6184800 "NPR Spfy Store Link Mgt."
         exit(false);
     end;
 
+    procedure GetLocationCodeFromShopifyLocationID(ShopifyStoreCode: Code[20]; ShopifyLocationID: Text[30]; PreferredLocationCode: Code[10]): Code[10]
+    var
+        Location: Record Location;
+    begin
+        if not MarkLocationsLinkedToShopifyLocation(ShopifyStoreCode, ShopifyLocationID, Location) then
+            exit('');
+        if PreferredLocationCode <> '' then
+            if Location.Get(PreferredLocationCode) then
+                if Location.Mark() then
+                    exit(PreferredLocationCode);
+        Location.FindFirst();
+        exit(Location.Code);
+    end;
+
+    procedure MarkLocationsLinkedToShopifyLocation(ShopifyStoreCode: Code[20]; ShopifyLocationID: Text[30]; var Location: Record Location): Boolean
+    var
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyStoreLocationLink: Record "NPR Spfy Store-Location Link";
+        RecRef: RecordRef;
+    begin
+        Location.Reset();
+        Location.ClearMarks();
+        if (ShopifyLocationID = '') or (ShopifyStoreCode = '') then
+            exit(false);
+
+        ShopifyAssignedID.SetCurrentKey("Shopify ID Type", "Shopify ID");
+        ShopifyAssignedID.SetRange("Shopify ID Type", "NPR Spfy ID Type"::"Entry ID");
+        ShopifyAssignedID.SetRange("Shopify ID", ShopifyLocationID);
+        if not ShopifyAssignedID.FindSet() then
+            exit(false);
+        repeat
+            if RecRef.Get(ShopifyAssignedID."BC Record ID") then
+                if RecRef.Number = Database::"NPR Spfy Store-Location Link" then begin
+                    RecRef.SetTable(SpfyStoreLocationLink);
+                    if SpfyStoreLocationLink."Shopify Store Code" = ShopifyStoreCode then
+                        if Location.Get(SpfyStoreLocationLink."Location Code") then
+                            Location.Mark(true);
+                end;
+        until ShopifyAssignedID.Next() = 0;
+
+        Location.MarkedOnly(true);
+        exit(Location.Count() > 0);
+    end;
+
     procedure FilterStoreCustomerLinks(BCRecID: RecordId; var SpfyStoreCustomerLink: Record "NPR Spfy Store-Customer Link"): Boolean
     var
         Customer: Record Customer;

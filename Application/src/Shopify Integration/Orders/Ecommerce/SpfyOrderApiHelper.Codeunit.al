@@ -39,6 +39,8 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
                 Error(GetLastErrorText());
 
             ShopifyResponse := BuildUnifiedOrderJson(HeaderResponse, LineItemsArr, FulfilmentsArr, ShippingLinesArr);
+            AddAssignedLocationsToOrderJson(SpfyEventLogEntry."Store Code", ShopifyResponse, _FulfillmentCache);
+            CacheShippedLocationsFromOrderJson(ShopifyResponse, _FulfillmentCache);
         end;
 
         if ShouldSkipEcommerceDocumentImport(SpfyEventLogEntry, ShopifyResponse) then
@@ -90,6 +92,90 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
                 Error(GetLastErrorText());
         if OrderResponse.SelectToken('data.order.lineItems', LineItemsToken) and LineItemsToken.IsArray() then
             HasGiftCard := FindAndCacheGiftCards(LineItemsToken.AsArray(), FulfillmentCache);
+        CacheAssignedLocationsFromOrderJson(OrderResponse, FulfillmentCache);
+        CacheShippedLocationsFromOrderJson(OrderResponse, FulfillmentCache);
+    end;
+
+    local procedure CacheShippedLocationsFromOrderJson(OrderResponse: JsonToken; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        FulfillmentObj: JsonObject;
+        FulfillmentsToken: JsonToken;
+        FulfillmentToken: JsonToken;
+        LineEdgesToken: JsonToken;
+        LineEdgeToken: JsonToken;
+        LocationId: Text[30];
+    begin
+        if not OrderResponse.SelectToken('data.order.fulfillments', FulfillmentsToken) then
+            exit;
+        if not FulfillmentsToken.IsArray() then
+            exit;
+        foreach FulfillmentToken in FulfillmentsToken.AsArray() do begin
+            FulfillmentObj := FulfillmentToken.AsObject();
+            if FulfillmentObj.Contains('locationId') and FulfilmentSucceeded(FulfillmentObj) then
+                if FulfillmentObj.Get('fulfillmentLineItems', LineEdgesToken) and LineEdgesToken.IsArray() then begin
+                    LocationId := CopyStr(JsonHelper.GetJText(FulfillmentToken, 'locationId', false), 1, MaxStrLen(LocationId));
+                    foreach LineEdgeToken in LineEdgesToken.AsArray() do
+                        FulfillmentCache.AddShippedLocationQuantity(
+                            GetNumericId(JsonHelper.GetJText(LineEdgeToken, 'node.lineItem.id', false)),
+                            LocationId,
+                            JsonHelper.GetJDecimal(LineEdgeToken, 'node.quantity', false));
+                end;
+        end;
+    end;
+
+    local procedure AddAssignedLocationsToOrderJson(ShopifyStoreCode: Code[20]; OrderResponse: JsonToken; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        TempAssignedLocations: Record "NPR Spfy Fulfillment Buffer" temporary;
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        AssignedLocationsArr: JsonArray;
+        OrderToken: JsonToken;
+    begin
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(ShopifyStoreCode) then
+            exit;
+        if not OrderResponse.SelectToken('data.order', OrderToken) then
+            exit;
+        if FulfillmentCache.GetAllAssignedLocations(TempAssignedLocations) then begin
+            TempAssignedLocations.FindSet();
+            repeat
+                AssignedLocationsArr.Add(BuildAssignedLocationJson(TempAssignedLocations));
+            until TempAssignedLocations.Next() = 0;
+        end;
+        OrderToken.AsObject().Add('assignedLocations', AssignedLocationsArr);
+    end;
+
+    local procedure StoredWithoutAssignedLocations(ShopifyStoreCode: Code[20]; OrderResponse: JsonToken): Boolean
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        AssignedLocationsToken: JsonToken;
+    begin
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(ShopifyStoreCode) then
+            exit(false);
+        exit(not OrderResponse.SelectToken('data.order.assignedLocations', AssignedLocationsToken));
+    end;
+
+    local procedure BuildAssignedLocationJson(TempAssignedLocation: Record "NPR Spfy Fulfillment Buffer" temporary) AssignedLocationObj: JsonObject
+    begin
+        AssignedLocationObj.Add('orderLineId', TempAssignedLocation."Order Line ID");
+        AssignedLocationObj.Add('locationId', TempAssignedLocation."Location ID");
+        AssignedLocationObj.Add('fulfilledQuantity', TempAssignedLocation."Fulfilled Quantity");
+        AssignedLocationObj.Add('remainingQuantity', TempAssignedLocation."Fulfillable Quantity");
+    end;
+
+    local procedure CacheAssignedLocationsFromOrderJson(OrderResponse: JsonToken; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        AssignedLocationsToken: JsonToken;
+        AssignedLocationToken: JsonToken;
+    begin
+        if not OrderResponse.SelectToken('data.order.assignedLocations', AssignedLocationsToken) then
+            exit;
+        if not AssignedLocationsToken.IsArray() then
+            exit;
+        foreach AssignedLocationToken in AssignedLocationsToken.AsArray() do
+            FulfillmentCache.AddAssignedLocationQuantity(
+                CopyStr(JsonHelper.GetJText(AssignedLocationToken, 'orderLineId', false), 1, 30),
+                CopyStr(JsonHelper.GetJText(AssignedLocationToken, 'locationId', false), 1, 30),
+                JsonHelper.GetJDecimal(AssignedLocationToken, 'fulfilledQuantity', false),
+                JsonHelper.GetJDecimal(AssignedLocationToken, 'remainingQuantity', false));
     end;
 
     local procedure TryReplayOrderData(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var ShopifyResponse: JsonToken): Boolean
@@ -103,6 +189,8 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
 
         SpfyEventLogEntry."Order Data".CreateInStream(InStr, TextEncoding::UTF8);
         if not ShopifyResponse.ReadFrom(InStr) then
+            exit(false);
+        if StoredWithoutAssignedLocations(SpfyEventLogEntry."Store Code", ShopifyResponse) then
             exit(false);
 
         ClearLastError();
@@ -170,6 +258,12 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
         if not TryGetAndCacheFulfilments(OrderGID, SpfyEventLogEntry, FulfilmentsArr, FulfillmentCache) then
             exit(false);
 
+        if not TryGetAndCacheAssignedLocations(OrderGID, SpfyEventLogEntry, FulfillmentCache) then
+            exit(false);
+
+        if not TryGetFulfillmentLocations(OrderGID, SpfyEventLogEntry, FulfilmentsArr) then
+            exit(false);
+
         if FindAndCacheGiftCards(LineItemsArr, FulfillmentCache) then
             if not CheckIfGiftCardsReady(SpfyEventLogEntry."Document Status", TempSpfyFulfillmentBuffer, FulfillmentCache) then
                 PostponeProcessing(SpfyEventLogEntry)
@@ -220,6 +314,181 @@ codeunit 6248582 "NPR Spfy Order ApiHelper"
             exit(TryCacheFulfillment(Result, FulfillmentCache));
         end;
         exit(true);
+    end;
+
+    local procedure TryGetAndCacheAssignedLocations(OrderGID: Text; SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        if SpfyEventLogEntry."Document Status" = SpfyEventLogEntry."Document Status"::Cancelled then
+            exit(true);
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(SpfyEventLogEntry."Store Code") then
+            exit(true);
+
+        ClearLastError();
+        exit(TryCacheAssignedLocations(OrderGID, SpfyEventLogEntry."Store Code", FulfillmentCache));
+    end;
+
+    local procedure TryGetFulfillmentLocations(OrderGID: Text; SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"; var FulfilmentsArr: JsonArray): Boolean
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        if FulfilmentsArr.Count() = 0 then
+            exit(true);
+        if SpfyEventLogEntry."Document Status" <> SpfyEventLogEntry."Document Status"::Closed then
+            exit(true);
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(SpfyEventLogEntry."Store Code") then
+            exit(true);
+
+        ClearLastError();
+        exit(TryAddFulfillmentLocations(OrderGID, SpfyEventLogEntry."Store Code", FulfilmentsArr));
+    end;
+
+    [TryFunction]
+    local procedure TryAddFulfillmentLocations(OrderGID: Text; ShopifyStoreCode: Code[20]; var FulfilmentsArr: JsonArray)
+    var
+        NcTask: Record "NPR Nc Task";
+        FulfillmentToken: JsonToken;
+        LocatedFulfillmentsToken: JsonToken;
+        LocatedFulfillmentToken: JsonToken;
+        ResponseBody: JsonToken;
+        LocationIdByFulfillmentId: Dictionary of [Text, Text];
+        FulfillmentLocationsRequest: Label 'query GetFulfillmentLocations($OrderId: ID!) { order(id: $OrderId) { fulfillments { id location { id } } } }', Locked = true;
+    begin
+        SpfyCommunicationHandler.CreateGraphQLRequestWithOrderIdFilter(NcTask, '', ShopifyStoreCode, FulfillmentLocationsRequest, OrderGID, false);
+        if not SpfyCommunicationHandler.ExecuteShopifyGraphQLRequest(NcTask, false, ResponseBody) then
+            Error(GetLastErrorText());
+        if ResponseBody.SelectToken('data.order.fulfillments', LocatedFulfillmentsToken) and LocatedFulfillmentsToken.IsArray() then
+            foreach LocatedFulfillmentToken in LocatedFulfillmentsToken.AsArray() do
+                LocationIdByFulfillmentId.Set(
+                    JsonHelper.GetJText(LocatedFulfillmentToken, 'id', false),
+                    GetNumericId(JsonHelper.GetJText(LocatedFulfillmentToken, 'location.id', false)));
+        foreach FulfillmentToken in FulfilmentsArr do
+            AddFulfillmentLocationId(FulfillmentToken.AsObject(), LocationIdByFulfillmentId);
+    end;
+
+    local procedure AddFulfillmentLocationId(FulfillmentObj: JsonObject; LocationIdByFulfillmentId: Dictionary of [Text, Text])
+    var
+        LocationId: Text;
+    begin
+        if not LocationIdByFulfillmentId.Get(JsonHelper.GetJText(FulfillmentObj.AsToken(), 'id', false), LocationId) then
+            exit;
+        if FulfillmentObj.Contains('locationId') then
+            FulfillmentObj.Replace('locationId', LocationId)
+        else
+            FulfillmentObj.Add('locationId', LocationId);
+    end;
+
+    [TryFunction]
+    local procedure TryCacheAssignedLocations(OrderGID: Text; ShopifyStoreCode: Code[20]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        NcTask: Record "NPR Nc Task";
+        FulfillmentOrderEdge: JsonToken;
+        FulfillmentOrdersToken: JsonToken;
+        ResponseBody: JsonToken;
+        Cursor: Text;
+        HasNext: Boolean;
+        FulfillmentOrdersRequest: Label 'query GetFulfillmentOrderLocations($OrderId: ID!, $afterCursor: String) { order(id: $OrderId) { fulfillmentOrders(first: 50, after: $afterCursor) { pageInfo { hasNextPage endCursor } edges { node { id status assignedLocation { location { id } } fulfillments(first: 1) { edges { node { id } } } lineItems(first: 50) { pageInfo { hasNextPage endCursor } edges { node { totalQuantity remainingQuantity lineItem { id } } } } } } } } }', Locked = true;
+    begin
+        SpfyCommunicationHandler.InitializePagingState(Cursor, HasNext);
+        repeat
+            Clear(NcTask);
+            SpfyCommunicationHandler.CreateGraphQLRequestWithOrderIdFilter(NcTask, Cursor, ShopifyStoreCode, FulfillmentOrdersRequest, OrderGID, true);
+            if not SpfyCommunicationHandler.ExecuteShopifyGraphQLRequest(NcTask, false, ResponseBody) then
+                Error(GetLastErrorText());
+            HasNext := JsonHelper.GetJBoolean(ResponseBody, 'data.order.fulfillmentOrders.pageInfo.hasNextPage', true);
+            Cursor := JsonHelper.GetJText(ResponseBody, 'data.order.fulfillmentOrders.pageInfo.endCursor', false);
+            if ResponseBody.SelectToken('data.order.fulfillmentOrders.edges', FulfillmentOrdersToken) and FulfillmentOrdersToken.IsArray() then
+                foreach FulfillmentOrderEdge in FulfillmentOrdersToken.AsArray() do
+                    CacheFulfillmentOrderLocation(FulfillmentOrderEdge, ShopifyStoreCode, FulfillmentCache);
+        until not HasNext;
+    end;
+
+    internal procedure CacheFulfillmentOrderLocation(FulfillmentOrderEdge: JsonToken; ShopifyStoreCode: Code[20]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        FulfillmentOrderNode: JsonToken;
+        LineItemsToken: JsonToken;
+        Cursor: Text;
+        FulfillmentOrderStatus: Text;
+        FulfillmentOrderId: Text[30];
+        LocationId: Text[30];
+        FulfilledFromHere: Boolean;
+        HasNext: Boolean;
+    begin
+        if not FulfillmentOrderEdge.SelectToken('node', FulfillmentOrderNode) then
+            exit;
+        FulfillmentOrderStatus := JsonHelper.GetJText(FulfillmentOrderNode, 'status', false).ToLower();
+        if FulfillmentOrderStatus = 'cancelled' then
+            exit;
+        FulfilledFromHere := FulfillmentExists(FulfillmentOrderNode);
+        if (not FulfilledFromHere) and (FulfillmentOrderStatus = 'closed') then
+            exit;
+        LocationId := GetNumericId(JsonHelper.GetJText(FulfillmentOrderNode, 'assignedLocation.location.id', false));
+
+        if not FulfillmentOrderNode.SelectToken('lineItems.edges', LineItemsToken) then
+            exit;
+        CacheAssignedLocationQuantities(LineItemsToken, LocationId, FulfilledFromHere, FulfillmentCache);
+
+        HasNext := JsonHelper.GetJBoolean(FulfillmentOrderNode, 'lineItems.pageInfo.hasNextPage', true);
+        if not HasNext then
+            exit;
+        Cursor := JsonHelper.GetJText(FulfillmentOrderNode, 'lineItems.pageInfo.endCursor', false);
+        FulfillmentOrderId := GetNumericId(JsonHelper.GetJText(FulfillmentOrderNode, 'id', true));
+        CacheRemainingFulfillmentOrderLines(FulfillmentOrderId, ShopifyStoreCode, LocationId, Cursor, FulfilledFromHere, FulfillmentCache);
+    end;
+
+    local procedure FulfillmentExists(FulfillmentOrderNode: JsonToken): Boolean
+    var
+        FulfillmentsToken: JsonToken;
+    begin
+        if not FulfillmentOrderNode.SelectToken('fulfillments.edges', FulfillmentsToken) then
+            exit(false);
+        if not FulfillmentsToken.IsArray() then
+            exit(false);
+        exit(FulfillmentsToken.AsArray().Count() > 0);
+    end;
+
+    local procedure CacheRemainingFulfillmentOrderLines(FulfillmentOrderId: Text[30]; ShopifyStoreCode: Code[20]; LocationId: Text[30]; Cursor: Text; FulfilledFromHere: Boolean; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        NcTask: Record "NPR Nc Task";
+        LineItemsToken: JsonToken;
+        ResponseBody: JsonToken;
+        HasNext: Boolean;
+        FulfillmentOrderLinesRequest: Label 'query GetFulfillmentOrderLines($OrderId: ID!, $afterCursor: String) { fulfillmentOrder(id: $OrderId) { lineItems(first: 50, after: $afterCursor) { pageInfo { hasNextPage endCursor } edges { node { totalQuantity remainingQuantity lineItem { id } } } } } }', Locked = true;
+    begin
+        repeat
+            Clear(NcTask);
+            SpfyCommunicationHandler.CreateGraphQLRequestWithOrderIdFilter(NcTask, Cursor, ShopifyStoreCode, FulfillmentOrderLinesRequest, 'gid://shopify/FulfillmentOrder/' + FulfillmentOrderId, true);
+            if not SpfyCommunicationHandler.ExecuteShopifyGraphQLRequest(NcTask, false, ResponseBody) then
+                Error(GetLastErrorText());
+            HasNext := JsonHelper.GetJBoolean(ResponseBody, 'data.fulfillmentOrder.lineItems.pageInfo.hasNextPage', true);
+            Cursor := JsonHelper.GetJText(ResponseBody, 'data.fulfillmentOrder.lineItems.pageInfo.endCursor', false);
+            if ResponseBody.SelectToken('data.fulfillmentOrder.lineItems.edges', LineItemsToken) then
+                CacheAssignedLocationQuantities(LineItemsToken, LocationId, FulfilledFromHere, FulfillmentCache);
+        until not HasNext;
+    end;
+
+    internal procedure CacheAssignedLocationQuantities(LineItemsToken: JsonToken; LocationId: Text[30]; FulfilledFromHere: Boolean; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        LineItemEdge: JsonToken;
+        OrderLineId: Text[30];
+        FulfilledQty: Decimal;
+        RemainingQty: Decimal;
+        TotalQty: Decimal;
+    begin
+        if not LineItemsToken.IsArray() then
+            exit;
+        foreach LineItemEdge in LineItemsToken.AsArray() do begin
+            OrderLineId := GetNumericId(JsonHelper.GetJText(LineItemEdge, 'node.lineItem.id', false));
+            TotalQty := JsonHelper.GetJDecimal(LineItemEdge, 'node.totalQuantity', false);
+            RemainingQty := JsonHelper.GetJDecimal(LineItemEdge, 'node.remainingQuantity', false);
+            if RemainingQty > TotalQty then
+                RemainingQty := TotalQty;
+            FulfilledQty := 0;
+            if FulfilledFromHere then
+                FulfilledQty := TotalQty - RemainingQty;
+            FulfillmentCache.AddAssignedLocationQuantity(OrderLineId, LocationId, FulfilledQty, RemainingQty);
+        end;
     end;
 
     [TryFunction]

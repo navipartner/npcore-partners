@@ -406,6 +406,12 @@ codeunit 6184810 "NPR Spfy Integration Mgt."
         exit(_ShopifyStore."Delete After Final Post");
     end;
 
+    procedure IsSetLocationFromFulfillment(ShopifyStoreCode: Code[20]): Boolean
+    begin
+        GetStore(ShopifyStoreCode);
+        exit(_ShopifyStore."Set Location from Fulfillment");
+    end;
+
     procedure BuildExternalDocumentNo(ShopifyStoreCode: Code[20]; OrderNo: Text; OrderName: Text; MaxLen: Integer): Text
     var
         SpfyNoStorePrefixFeature: Codeunit "NPR Spfy No Store Code Prefix";

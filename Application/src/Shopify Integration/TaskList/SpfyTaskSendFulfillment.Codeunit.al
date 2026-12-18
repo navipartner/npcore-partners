@@ -349,7 +349,7 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
                         repeat
                             CurrentQty := SalesShipmentLine.Quantity;
                             if IsEligibleForFulfillmentSending(SalesShipmentLine.RecordId(), CurrentQty, SpfyOrderLineId) then
-                                CalculateLineFulfillment(SalesShipmentLine.RecordId(), SpfyOrderLineId, CurrentQty, AvailableFulfillmentLines, CalculatedFulfillmentLines);
+                                CalculateLineFulfillment(SpfyTask."Store Code", SalesShipmentLine.RecordId(), SpfyOrderLineId, SalesShipmentLine."Location Code", CurrentQty, AvailableFulfillmentLines, CalculatedFulfillmentLines);
                         until SalesShipmentLine.Next() = 0;
                 end;
             Database::"Return Receipt Header":
@@ -361,7 +361,7 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
                         repeat
                             CurrentQty := ReturnReceiptLine.Quantity;
                             if IsEligibleForFulfillmentSending(ReturnReceiptLine.RecordId(), CurrentQty, SpfyOrderLineId) then
-                                CalculateLineFulfillment(ReturnReceiptLine.RecordId(), SpfyOrderLineId, CurrentQty, AvailableFulfillmentLines, CalculatedFulfillmentLines);
+                                CalculateLineFulfillment(SpfyTask."Store Code", ReturnReceiptLine.RecordId(), SpfyOrderLineId, ReturnReceiptLine."Location Code", CurrentQty, AvailableFulfillmentLines, CalculatedFulfillmentLines);
                         until ReturnReceiptLine.Next() = 0;
                 end;
             else
@@ -369,7 +369,7 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
         end;
     end;
 
-    local procedure CalculateLineFulfillment(RecID: RecordId; SpfyOrderLineId: Text[30]; LineQuantity: Decimal; var AvailableFulfillmentLines: Record "NPR Spfy Fulfillment Buffer"; var CalculatedFulfillmentLines: Record "NPR Spfy Fulfillment Buffer")
+    local procedure CalculateLineFulfillment(ShopifyStoreCode: Code[20]; RecID: RecordId; SpfyOrderLineId: Text[30]; LocationCode: Code[10]; LineQuantity: Decimal; var AvailableFulfillmentLines: Record "NPR Spfy Fulfillment Buffer"; var CalculatedFulfillmentLines: Record "NPR Spfy Fulfillment Buffer")
     var
         Qty: Decimal;
         FulfillMaxAvailableQty: Boolean;
@@ -378,7 +378,7 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
         _SpfyIntegrationEvents.OnCalculateFulfillmentQuantity(RecID, SpfyOrderLineId, Qty, FulfillMaxAvailableQty);
         if (not FulfillMaxAvailableQty) and (Qty <= 0) then
             exit;
-        UpdateFulfillmentBuffer(RecID, AvailableFulfillmentLines, SpfyOrderLineId, Qty, FulfillMaxAvailableQty, CalculatedFulfillmentLines);
+        UpdateFulfillmentBuffer(ShopifyStoreCode, RecID, AvailableFulfillmentLines, SpfyOrderLineId, LocationCode, Qty, FulfillMaxAvailableQty, CalculatedFulfillmentLines);
     end;
 
     local procedure IsEligibleForFulfillmentSending(RecID: RecordId; Qty: Decimal; var SpfyOrderLineId: Text[30]) Eligible: Boolean
@@ -388,10 +388,11 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
         _SpfyIntegrationEvents.OnCheckIfIsEligibleForFulfillmentSending(RecID, SpfyOrderLineId, Eligible);
     end;
 
-    local procedure UpdateFulfillmentBuffer(RecID: RecordId; var AvailableFulfillmentLines: Record "NPR Spfy Fulfillment Buffer"; SpfyOrderLineId: Text[30]; Qty: Decimal; FulfillMaxAvailableQty: Boolean; var CalculatedFulfillmentLines: Record "NPR Spfy Fulfillment Buffer")
+    local procedure UpdateFulfillmentBuffer(ShopifyStoreCode: Code[20]; RecID: RecordId; var AvailableFulfillmentLines: Record "NPR Spfy Fulfillment Buffer"; SpfyOrderLineId: Text[30]; LocationCode: Code[10]; Qty: Decimal; FulfillMaxAvailableQty: Boolean; var CalculatedFulfillmentLines: Record "NPR Spfy Fulfillment Buffer")
     var
-        CurrentQtyToFulfill: Decimal;
+        SpfyInventoryLevelMgt: Codeunit "NPR Spfy Inventory Level Mgt.";
         NextEntryNo: Integer;
+        ShopifyLocationIDFilter: Text;
     begin
         AvailableFulfillmentLines.SetRange("Order Line ID", SpfyOrderLineId);
         if FulfillMaxAvailableQty then begin
@@ -405,6 +406,21 @@ codeunit 6151471 "NPR Spfy Task Send Fulfillment"
             Clear(CalculatedFulfillmentLines);
         NextEntryNo := CalculatedFulfillmentLines."Entry No." + 1;
 
+        if _SpfyIntegrationMgt.IsSetLocationFromFulfillment(ShopifyStoreCode) then
+            ShopifyLocationIDFilter := SpfyInventoryLevelMgt.GetShopifyLocationIDFilterForLocation(LocationCode, ShopifyStoreCode);
+        if ShopifyLocationIDFilter <> '' then begin
+            AvailableFulfillmentLines.SetFilter("Location ID", ShopifyLocationIDFilter);
+            BookFulfillmentQuantity(RecID, AvailableFulfillmentLines, Qty, NextEntryNo, CalculatedFulfillmentLines);
+            AvailableFulfillmentLines.SetRange("Location ID");
+        end;
+        if Qty > 0 then
+            BookFulfillmentQuantity(RecID, AvailableFulfillmentLines, Qty, NextEntryNo, CalculatedFulfillmentLines);
+    end;
+
+    local procedure BookFulfillmentQuantity(RecID: RecordId; var AvailableFulfillmentLines: Record "NPR Spfy Fulfillment Buffer"; var Qty: Decimal; var NextEntryNo: Integer; var CalculatedFulfillmentLines: Record "NPR Spfy Fulfillment Buffer")
+    var
+        CurrentQtyToFulfill: Decimal;
+    begin
         if AvailableFulfillmentLines.Find('-') then
             repeat
                 if AvailableFulfillmentLines."Fulfillable Quantity" - AvailableFulfillmentLines."Fulfilled Quantity" > 0 then begin

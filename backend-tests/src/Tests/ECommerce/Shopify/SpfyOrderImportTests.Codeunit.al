@@ -2834,6 +2834,93 @@ codeunit 85389 "NPR Spfy Order Import Tests"
     end;
 
     [Test]
+    procedure ClosedEntry_FirstImportClosed_LocationFromFulfillment_ReopensTheReleasedOrder()
+    var
+        SalesHeader: Record "Sales Header";
+    begin
+        // [SCENARIO] A store releases the orders it imports and takes the line location from the fulfillment. The first entry seen for an
+        // order is already Closed, so the import creates the sales order, the store releases it, and the import then brings its lines in
+        // line with Shopify. A released order does not let a line change its location, so the import must reopen the order first.
+        // [GIVEN] a closed entry with nothing fulfilled, so nothing is posted and the sales order stays
+        // [WHEN] the closed entry is processed
+        ProcessFirstClosedEntryOnStoreThatReleasesOrders('926000000031', '926000000131', true, SalesHeader);
+
+        // [THEN] the sales order is open
+        _Assert.AreEqual(SalesHeader.Status::Open, SalesHeader.Status, 'The import must reopen the released order so that its lines can move to the fulfillment location.');
+    end;
+
+    [Test]
+    procedure ClosedEntry_FirstImportClosed_LocationFromFulfillmentOff_OrderStaysReleased()
+    var
+        SalesHeader: Record "Sales Header";
+    begin
+        // [SCENARIO] The same order on a store that does not take the line location from the fulfillment. The order must stay released, as
+        // it did before the option existed. It also shows that the store in ClosedEntry_FirstImportClosed_LocationFromFulfillment_ReopensTheReleasedOrder
+        // released the order before the import reopened it.
+        // [GIVEN] a closed entry with nothing fulfilled, so nothing is posted and the sales order stays
+        // [WHEN] the closed entry is processed
+        ProcessFirstClosedEntryOnStoreThatReleasesOrders('926000000032', '926000000132', false, SalesHeader);
+
+        // [THEN] the sales order is still released
+        _Assert.AreEqual(SalesHeader.Status::Released, SalesHeader.Status, 'With the option off, the import must leave the order released.');
+    end;
+
+    [Test]
+    procedure OpenEntry_LocationFromFulfillment_SalesLinesKeepTheLocationOfTheirEcommerceLines()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        FulfillmentLocation: Record Location;
+        NonInventoryItem: Record Item;
+        LibraryInventory: Codeunit "Library - Inventory";
+        LibrarySpfyFulfillment: Codeunit "NPR Library - Spfy Fulfillment";
+        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
+        LibraryWarehouse: Codeunit "Library - Warehouse";
+        SpfyOrderImportTests: Codeunit "NPR Spfy Order Import Tests";
+        AssignedLocations: JsonArray;
+        OrderJson: JsonToken;
+        StoreCode: Code[20];
+        Sku: Code[20];
+        SalesOrderNo: Code[20];
+        ShopifyId: Text[30];
+        LineIdA: Text[30];
+        LineIdB: Text[30];
+    begin
+        // [SCENARIO] With "Set Location from Fulfillment" on, the import gives each Ecommerce line the BC location linked to the Shopify
+        // location that fulfills it. The sales order created from the Ecommerce document must keep that location instead of the location
+        // of the document. A line for an item that is not an inventory item must get a blank location.
+        ShopifyId := '926000000033';
+        LineIdA := '926000000133';
+        LineIdB := '926000000233';
+        PrepareStoreThatDeletesAfterFinalPost(ShopifyId, StoreCode, Sku);
+        LibraryInventory.CreateItem(NonInventoryItem);
+        NonInventoryItem.Validate(Type, NonInventoryItem.Type::"Non-Inventory");
+        NonInventoryItem.Modify(true);
+        BindSubscription(SpfyOrderImportTests);
+
+        // [GIVEN] the store takes the line location from the fulfillment, and Shopify location 933 is linked to a BC location that is not the location of the store
+        LibraryWarehouse.CreateLocation(FulfillmentLocation);
+        LibrarySpfyFulfillment.LinkLocationToShopifyLocation(FulfillmentLocation.Code, StoreCode, '933');
+        SetLocationFromFulfillment(StoreCode, true);
+
+        // [GIVEN] an open order with an inventory item line that Shopify assigned to location 933, and a line for a non-inventory item
+        OrderJson := LibrarySpfyImport.BuildReplayableTwoLineOrderJson(ShopifyId, LineIdA, Sku, LineIdB, NonInventoryItem."No.", false);
+        AssignedLocations.Add(AssignedLocationJson(LineIdA, '933', 1));
+        AddAssignedLocations(OrderJson, AssignedLocations);
+
+        // [WHEN] the open entry is processed and creates the sales order
+        SalesOrderNo := ImportOpenOrder(StoreCode, ShopifyId, OrderJson, EcomSalesHeader);
+        UnbindSubscription(SpfyOrderImportTests);
+        SetLocationFromFulfillment(StoreCode, false);
+        Commit();
+
+        // [THEN] the inventory item line is at the location linked to Shopify location 933, and the non-inventory item line has no location
+        _Assert.AreEqual(FulfillmentLocation.Code, SalesLineLocationCode(SalesOrderNo, Sku), 'The sales line must keep the location of its Ecommerce line, not take the location of the document.');
+        _Assert.AreEqual('', SalesLineLocationCode(SalesOrderNo, NonInventoryItem."No."), 'A line for an item that is not an inventory item must get a blank location.');
+
+        LibrarySpfyImport.CleanupCommittedSimpleItemOrder(ShopifyId);
+    end;
+
+    [Test]
     procedure OpenEntry_OrderCancelledInShopify_NoDocumentAndEntryIsProcessedWithNote()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
@@ -3375,6 +3462,101 @@ codeunit 85389 "NPR Spfy Order Import Tests"
             LogEntry."Closed Date-Time" := EventDateTime;
         LibrarySpfyImport.WriteOrderDataBlob(LogEntry, OrderJson);
         LogEntry.SetRecFilter();
+    end;
+
+    local procedure ProcessFirstClosedEntryOnStoreThatReleasesOrders(ShopifyId: Text[30]; OrderLineId: Text[30]; LocationFromFulfillment: Boolean; var SalesHeader: Record "Sales Header")
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        ClosedEntry: Record "NPR Spfy Event Log Entry";
+        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+        SpfyOrderCancelStub: Codeunit "NPR Spfy Order Cancel Stub";
+        SpfyOrderImportTests: Codeunit "NPR Spfy Order Import Tests";
+        AssignedLocations: JsonArray;
+        OrderJson: JsonToken;
+        StoreCode: Code[20];
+        Sku: Code[20];
+    begin
+        PrepareStoreThatDeletesAfterFinalPost(ShopifyId, StoreCode, Sku);
+        SetReleaseOrderOnImport(StoreCode, true);
+        SetLocationFromFulfillment(StoreCode, LocationFromFulfillment);
+        BindSubscription(SpfyOrderImportTests);
+
+        OrderJson := LibrarySpfyImport.BuildReplayableItemOrderJson(ShopifyId, OrderLineId, Sku, 0);
+        AddAssignedLocations(OrderJson, AssignedLocations);
+        InsertOrderEntryWithData(ClosedEntry, StoreCode, ShopifyId, "NPR SpfyAPIDocumentStatus"::Closed, CurrentDateTime() - 1000, OrderJson);
+        Commit();
+
+        SpfyOrderCancelStub.SetOrderOpen(ShopifyId);
+        BindSubscription(SpfyOrderCancelStub);
+        SpfyEventLogDocProcessr.ProcessLogEntries(ClosedEntry);
+        UnbindSubscription(SpfyOrderCancelStub);
+        UnbindSubscription(SpfyOrderImportTests);
+        SetReleaseOrderOnImport(StoreCode, false);
+        SetLocationFromFulfillment(StoreCode, false);
+        Commit();
+
+        AssertEntryProcessedWithoutError(ClosedEntry."Entry No.");
+        FindEcomOrder(ShopifyId, EcomSalesHeader);
+        _Assert.IsTrue(SalesHeader.Get(SalesHeader."Document Type"::Order, EcomSalesHeader."Created Doc No."), 'A closed order that posted nothing must keep its sales order.');
+        LibrarySpfyImport.CleanupCommittedSimpleItemOrder(ShopifyId);
+    end;
+
+    local procedure SetReleaseOrderOnImport(StoreCode: Code[20]; Release: Boolean)
+    var
+        IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
+        NpEcStore: Record "NPR NpEc Store";
+    begin
+        if not IncEcomSalesDocSetup.Get() then begin
+            IncEcomSalesDocSetup.Init();
+            IncEcomSalesDocSetup.Insert();
+        end;
+        IncEcomSalesDocSetup."Release Sale Ord After Prc" := Release;
+        IncEcomSalesDocSetup.Modify();
+        NpEcStore.SetRange("Shopify Store Code", StoreCode);
+        NpEcStore.FindFirst();
+        NpEcStore."Release Order on Import" := Release;
+        NpEcStore.Modify();
+    end;
+
+    local procedure SetLocationFromFulfillment(StoreCode: Code[20]; Enabled: Boolean)
+    var
+        SpfyStore: Record "NPR Spfy Store";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        SpfyStore.Get(StoreCode);
+        SpfyStore."Set Location from Fulfillment" := Enabled;
+        SpfyStore.Modify();
+        SpfyIntegrationMgt.SetRereadSetup();
+    end;
+
+    local procedure AddAssignedLocations(OrderJson: JsonToken; AssignedLocations: JsonArray)
+    var
+        OrderToken: JsonToken;
+    begin
+        OrderJson.SelectToken('data.order', OrderToken);
+        OrderToken.AsObject().Add('assignedLocations', AssignedLocations);
+    end;
+
+    local procedure AssignedLocationJson(OrderLineId: Text; ShopifyLocationId: Text; RemainingQty: Decimal) AssignedLocation: JsonObject
+    begin
+        AssignedLocation.Add('orderLineId', OrderLineId);
+        AssignedLocation.Add('locationId', ShopifyLocationId);
+        AssignedLocation.Add('fulfilledQuantity', 0);
+        AssignedLocation.Add('remainingQuantity', RemainingQty);
+    end;
+
+    local procedure SalesLineLocationCode(SalesOrderNo: Code[20]; ItemNo: Code[20]): Code[10]
+    var
+        SalesLine: Record "Sales Line";
+    begin
+        SalesLine.SetRange("Document Type", SalesLine."Document Type"::Order);
+        SalesLine.SetRange("Document No.", SalesOrderNo);
+        SalesLine.SetRange(Type, SalesLine.Type::Item);
+        SalesLine.SetRange("No.", ItemNo);
+        _Assert.AreEqual(1, SalesLine.Count(), 'The sales order must have one line for the item.');
+        SalesLine.FindFirst();
+        exit(SalesLine."Location Code");
     end;
 
     local procedure FindEcomOrder(ShopifyId: Text[30]; var EcomSalesHeader: Record "NPR Ecom Sales Header")

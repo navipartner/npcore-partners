@@ -561,12 +561,15 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
     var
         EcomSalesLine: Record "NPR Ecom Sales Line";
         SaleLine: Record "Sales Line";
+        ClearNonInventoryLocation: Boolean;
     begin
         EcomSalesLine.Reset();
         EcomSalesLine.SetRange("Document Entry No.", EcomSalesHeader."Entry No.");
         if not EcomSalesLine.FindSet() then
             exit;
 
+        if IsShopifyDocument then
+            ClearNonInventoryLocation := SpfyEcomSalesDocPrcssr.IsSetLocationFromFulfillment(EcomSalesHeader);
         repeat
             Clear(SaleLine);
             case EcomSalesLine.Type of
@@ -579,8 +582,11 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
                 EcomSalesLine.Type::Voucher:
                     InsertSalesLineVoucher(EcomSalesHeader, SalesHeader, EcomSalesLine, SaleLine);
             end;
-            if IsShopifyDocument then
+            if IsShopifyDocument then begin
                 SpfyEcomSalesDocPrcssr.AssignShopifyIdToSalesLine(SaleLine, EcomSalesLine);
+                if ClearNonInventoryLocation then
+                    SpfyEcomSalesDocPrcssr.ClearLocationOnNonInventoryLine(SaleLine);
+            end;
         until EcomSalesLine.Next() = 0;
     end;
 
@@ -616,8 +622,11 @@ codeunit 6248609 "NPR Ecom Sales Doc Impl V2"
         if (VariantCode <> '') and (SalesLine."Description 2" = '') then
             SalesLine."Description 2" := CopyStr(ItemVariant.Description, 1, MaxStrLen(SalesLine."Description 2"));
 
-        if SalesHeader."Location Code" <> '' then
-            SalesLine.Validate("Location Code", SalesHeader."Location Code");
+        if EcomSalesLine."Location Code" <> '' then
+            SalesLine.Validate("Location Code", EcomSalesLine."Location Code")
+        else
+            if SalesHeader."Location Code" <> '' then
+                SalesLine.Validate("Location Code", SalesHeader."Location Code");
         SalesLine.Validate(Quantity, EcomSalesLine.Quantity);
 
         if EcomSalesHeader."Document Type" = EcomSalesHeader."Document Type"::Order then

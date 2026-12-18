@@ -47,6 +47,12 @@ table 6151259 "NPR Ecom Sales Line"
             DataClassification = CustomerContent;
             Caption = 'Variant Code';
         }
+        field(31; "Location Code"; Code[10])
+        {
+            DataClassification = CustomerContent;
+            Caption = 'Location Code';
+            TableRelation = Location where("Use As In-Transit" = const(false));
+        }
         field(22; "Barcode No."; Code[50])
         {
             DataClassification = CustomerContent;

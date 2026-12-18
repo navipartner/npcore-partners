@@ -698,6 +698,17 @@ table 6150810 "NPR Spfy Store"
             Caption = 'Send C&C Order Ready for Pickup';
             DataClassification = CustomerContent;
         }
+        field(660; "Set Location from Fulfillment"; Boolean)
+        {
+            Caption = 'Set Location from Fulfillment';
+            DataClassification = CustomerContent;
+
+            trigger OnValidate()
+            begin
+                if "Set Location from Fulfillment" then
+                    TestField("Sales Order Integration");
+            end;
+        }
     }
     keys
     {

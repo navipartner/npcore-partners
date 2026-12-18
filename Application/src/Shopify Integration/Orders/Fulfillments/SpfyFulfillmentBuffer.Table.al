@@ -92,6 +92,7 @@ table 6150815 "NPR Spfy Fulfillment Buffer"
         }
         key(RelationFromBCTables; "Table No.", "BC Record ID") { }
         key(OrderLindId; "Order Line ID") { }
+        key(OrderLineByLocation; "Order Line ID", "Location ID") { }
         key(ByLocation; "Location ID", "Fulfillment Order ID", "Fulfillment Order Line ID") { }
     }
 }

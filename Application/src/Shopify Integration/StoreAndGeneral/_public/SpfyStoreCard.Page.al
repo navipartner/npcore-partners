@@ -275,6 +275,12 @@ page 6184704 "NPR Spfy Store Card"
                     ApplicationArea = NPRShopify;
                     Enabled = _SalesOrderIntegrationIsEnabled;
                 }
+                field("Set Location from Fulfillment"; Rec."Set Location from Fulfillment")
+                {
+                    ToolTip = 'Specifies whether the location code on sales order lines created from Shopify orders is taken from the Shopify location that the order line has been assigned to for fulfillment. Only orders imported through the ecommerce order flow use this setting. The Shopify locations must be linked to Business Central locations with the Linked Locations action, and those locations must allow posting shipments without warehouse documents. If Shopify has assigned the quantity of one order line to more than one location, the order line is split into one sales order line per location. When the order is closed in Shopify, each stock line is moved or split to the location Shopify shipped it from, and any reservation on the line is cancelled first. Lines that are linked to a purchase order or have item tracking keep their location and quantity. Lines that are assembled to order keep their location, but their quantity follows the Shopify order. Lines that are not for inventory items get a blank location. When this option is disabled, new sales order lines get the location code of the sales order header. Lines of orders that were imported while the option was enabled keep their locations.';
+                    ApplicationArea = NPRShopify;
+                    Enabled = _SalesOrderIntegrationIsEnabled;
+                }
                 field("Sales Price on Order Lines"; Rec."Sales Price on Order Lines")
                 {
                     ToolTip = 'Specifies whether the system should use the actual sales price or the "compare at price" when creating sales order lines from incoming Shopify orders. If the latter option is selected, the difference between the "compare at price" and the actual sales price will be recorded as a discount amount on the sales order line.';

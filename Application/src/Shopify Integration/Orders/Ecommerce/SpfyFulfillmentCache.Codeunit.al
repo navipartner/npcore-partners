@@ -170,11 +170,109 @@ codeunit 6248593 "NPR Spfy Fulfillment Cache"
     begin
         Clear(Temp_SpfyFulfillmentBuffer);
         Clear(Temp_SpfyFulfillmEntryDetailBuffer);
+        Clear(Temp_SpfyLocationBuffer);
+        Clear(Temp_SpfyShippedLocationBuffer);
         Temp_SpfyFulfillmentBuffer.Reset();
         Temp_SpfyFulfillmEntryDetailBuffer.Reset();
+        Temp_SpfyLocationBuffer.Reset();
+        Temp_SpfyShippedLocationBuffer.Reset();
 
         Temp_SpfyFulfillmentBuffer.DeleteAll();
         Temp_SpfyFulfillmEntryDetailBuffer.DeleteAll();
+        Temp_SpfyLocationBuffer.DeleteAll();
+        Temp_SpfyShippedLocationBuffer.DeleteAll();
+    end;
+
+    internal procedure AddShippedLocationQuantity(OrderLineId: Text[30]; LocationId: Text[30]; ShippedQty: Decimal)
+    var
+        NextEntryNo: BigInteger;
+    begin
+        if OrderLineId = '' then
+            exit;
+        if ShippedQty <= 0 then
+            exit;
+
+        Temp_SpfyShippedLocationBuffer.Reset();
+        Temp_SpfyShippedLocationBuffer.SetCurrentKey("Order Line ID", "Location ID");
+        Temp_SpfyShippedLocationBuffer.SetRange("Order Line ID", OrderLineId);
+        Temp_SpfyShippedLocationBuffer.SetRange("Location ID", LocationId);
+        if Temp_SpfyShippedLocationBuffer.FindFirst() then begin
+            Temp_SpfyShippedLocationBuffer."Fulfilled Quantity" += ShippedQty;
+            Temp_SpfyShippedLocationBuffer.Modify();
+            exit;
+        end;
+
+        Temp_SpfyShippedLocationBuffer.Reset();
+        if Temp_SpfyShippedLocationBuffer.FindLast() then
+            NextEntryNo := Temp_SpfyShippedLocationBuffer."Entry No." + 1
+        else
+            NextEntryNo := 1;
+        Temp_SpfyShippedLocationBuffer.Init();
+        Temp_SpfyShippedLocationBuffer."Entry No." := NextEntryNo;
+        Temp_SpfyShippedLocationBuffer."Order Line ID" := OrderLineId;
+        Temp_SpfyShippedLocationBuffer."Location ID" := LocationId;
+        Temp_SpfyShippedLocationBuffer."Fulfilled Quantity" := ShippedQty;
+        Temp_SpfyShippedLocationBuffer.Insert();
+    end;
+
+    internal procedure GetShippedLocations(OrderLineId: Text[30]; var TempShippedLocations: Record "NPR Spfy Fulfillment Buffer" temporary): Boolean
+    begin
+        Temp_SpfyShippedLocationBuffer.Reset();
+        TempShippedLocations.Copy(Temp_SpfyShippedLocationBuffer, true);
+        TempShippedLocations.Reset();
+        TempShippedLocations.SetRange("Order Line ID", OrderLineId);
+        exit(not TempShippedLocations.IsEmpty());
+    end;
+
+    internal procedure AddAssignedLocationQuantity(OrderLineId: Text[30]; LocationId: Text[30]; FulfilledQty: Decimal; RemainingQty: Decimal)
+    var
+        NextEntryNo: BigInteger;
+    begin
+        if OrderLineId = '' then
+            exit;
+        if (FulfilledQty <= 0) and (RemainingQty <= 0) then
+            exit;
+
+        Temp_SpfyLocationBuffer.Reset();
+        Temp_SpfyLocationBuffer.SetCurrentKey("Order Line ID", "Location ID");
+        Temp_SpfyLocationBuffer.SetRange("Order Line ID", OrderLineId);
+        Temp_SpfyLocationBuffer.SetRange("Location ID", LocationId);
+        if Temp_SpfyLocationBuffer.FindFirst() then begin
+            Temp_SpfyLocationBuffer."Fulfilled Quantity" += FulfilledQty;
+            Temp_SpfyLocationBuffer."Fulfillable Quantity" += RemainingQty;
+            Temp_SpfyLocationBuffer.Modify();
+            exit;
+        end;
+
+        Temp_SpfyLocationBuffer.Reset();
+        if Temp_SpfyLocationBuffer.FindLast() then
+            NextEntryNo := Temp_SpfyLocationBuffer."Entry No." + 1
+        else
+            NextEntryNo := 1;
+        Temp_SpfyLocationBuffer.Init();
+        Temp_SpfyLocationBuffer."Entry No." := NextEntryNo;
+        Temp_SpfyLocationBuffer."Order Line ID" := OrderLineId;
+        Temp_SpfyLocationBuffer."Location ID" := LocationId;
+        Temp_SpfyLocationBuffer."Fulfilled Quantity" := FulfilledQty;
+        Temp_SpfyLocationBuffer."Fulfillable Quantity" := RemainingQty;
+        Temp_SpfyLocationBuffer.Insert();
+    end;
+
+    internal procedure GetAssignedLocations(OrderLineId: Text[30]; var TempAssignedLocations: Record "NPR Spfy Fulfillment Buffer" temporary): Boolean
+    begin
+        Temp_SpfyLocationBuffer.Reset();
+        TempAssignedLocations.Copy(Temp_SpfyLocationBuffer, true);
+        TempAssignedLocations.Reset();
+        TempAssignedLocations.SetRange("Order Line ID", OrderLineId);
+        exit(not TempAssignedLocations.IsEmpty());
+    end;
+
+    internal procedure GetAllAssignedLocations(var TempAssignedLocations: Record "NPR Spfy Fulfillment Buffer" temporary): Boolean
+    begin
+        Temp_SpfyLocationBuffer.Reset();
+        TempAssignedLocations.Copy(Temp_SpfyLocationBuffer, true);
+        TempAssignedLocations.Reset();
+        exit(not TempAssignedLocations.IsEmpty());
     end;
 
     local procedure PrepareTempBuffer(var TempBuffer: record "NPR Spfy Fulfillment Buffer" temporary)
@@ -204,5 +302,7 @@ codeunit 6248593 "NPR Spfy Fulfillment Cache"
     var
         Temp_SpfyFulfillmEntryDetailBuffer: Record "NPR Spfy Fulfillm. Buf. Detail" temporary;
         Temp_SpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary;
+        Temp_SpfyLocationBuffer: Record "NPR Spfy Fulfillment Buffer" temporary;
+        Temp_SpfyShippedLocationBuffer: Record "NPR Spfy Fulfillment Buffer" temporary;
 }
 #endif

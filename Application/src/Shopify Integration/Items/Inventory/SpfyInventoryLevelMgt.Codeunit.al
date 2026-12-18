@@ -259,29 +259,23 @@ codeunit 6184811 "NPR Spfy Inventory Level Mgt."
     local procedure GetLocationFilter(ShopifyStoreCode: Code[20]; ShopifyLocationID: Text[30]): Text
     var
         Location: Record Location;
-        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
-        SpfyStoreLocationLink: Record "NPR Spfy Store-Location Link";
         SelectionFilterManagement: Codeunit SelectionFilterManagement;
-        RecRef: RecordRef;
     begin
-        ShopifyAssignedID.SetCurrentKey("Shopify ID Type", "Shopify ID");
-        ShopifyAssignedID.SetRange("Shopify ID Type", "NPR Spfy ID Type"::"Entry ID");
-        ShopifyAssignedID.SetRange("Shopify ID", ShopifyLocationID);
-        if not ShopifyAssignedID.FindSet() then
-            exit(' ');
-        repeat
-            if RecRef.Get(ShopifyAssignedID."BC Record ID") then
-                if RecRef.Number = Database::"NPR Spfy Store-Location Link" then begin
-                    RecRef.SetTable(SpfyStoreLocationLink);
-                    if SpfyStoreLocationLink."Shopify Store Code" = ShopifyStoreCode then
-                        if Location.Get(SpfyStoreLocationLink."Location Code") then
-                            Location.Mark(true);
-                end;
-        until ShopifyAssignedID.Next() = 0;
-        Location.MarkedOnly(true);
-        if Location.Count() = 0 then
+        if not SpfyStoreLinkMgt.MarkLocationsLinkedToShopifyLocation(ShopifyStoreCode, ShopifyLocationID, Location) then
             exit(' ');
         exit(SelectionFilterManagement.GetSelectionFilterForLocation(Location));
+    end;
+
+    internal procedure GetShopifyLocationIDFilterForLocation(LocationCode: Code[10]; ShopifyStoreCode: Code[20]): Text
+    begin
+        if (LocationCode = '') or (ShopifyStoreCode = '') then
+            exit('');
+        exit(GetShopifyLocationIDFilter(QuotedFilterValue(LocationCode), QuotedFilterValue(ShopifyStoreCode)));
+    end;
+
+    local procedure QuotedFilterValue(Value: Text): Text
+    begin
+        exit('''' + Value.Replace('''', '''''') + '''');
     end;
 
     internal procedure GetShopifyLocationIDFilter(LocationCodeFilter: Text; ShopifyStoreFilter: Text) ShopifyLocationIDFilter: Text

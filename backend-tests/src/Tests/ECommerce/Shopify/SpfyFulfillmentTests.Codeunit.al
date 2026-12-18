@@ -10,6 +10,7 @@ codeunit 85265 "NPR Spfy Fulfillment Tests"
     var
         _LibrarySpfyFulfillment: Codeunit "NPR Library - Spfy Fulfillment";
         _Assert: Codeunit "Assert";
+        _LibraryWarehouse: Codeunit "Library - Warehouse";
         _StoreCodeLbl: Label 'SPFYTEST', Locked = true;
 
     [Test]
@@ -612,6 +613,157 @@ codeunit 85265 "NPR Spfy Fulfillment Tests"
         _Assert.AreEqual(0, FulfillmentEntryCount(SalesShipmentLine.RecordId()), 'A fetch failure must persist no fulfillment entry.');
     end;
 
+    [Test]
+    procedure SplitLine_FulfillsAtTheLocationItWasShippedFrom()
+    var
+        SalesShipmentHeader: Record "Sales Shipment Header";
+        SalesShipmentLine1: Record "Sales Shipment Line";
+        SalesShipmentLine2: Record "Sales Shipment Line";
+        NcTask: Record "NPR Nc Task";
+        Location1: Record Location;
+        Location2: Record Location;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SendFulfillment: Codeunit "NPR Spfy Send Fulfillment";
+    begin
+        // [Scenario] One Shopify order line assigned to two locations was shipped in Business Central as two sales lines,
+        // one per location. Each of them must be fulfilled against the fulfillment order of ITS OWN location, otherwise
+        // Shopify tells the wrong warehouse that it has shipped.
+
+        // [Given] A store set up to take the location from the fulfillment, with two BC locations linked to Shopify locations 100 and 200
+        _LibrarySpfyFulfillment.SetLocationFromFulfillment(_StoreCodeLbl, true);
+        _LibraryWarehouse.CreateLocation(Location1);
+        _LibraryWarehouse.CreateLocation(Location2);
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location1.Code, _StoreCodeLbl, '100');
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location2.Code, _StoreCodeLbl, '200');
+
+        // [Given] A shipment where order line 1001 was shipped 1 from location 2 (first line) and 1 from location 1
+        _LibrarySpfyFulfillment.CreateShipmentHeader('SPFYFUL-P', SalesShipmentHeader);
+        _LibrarySpfyFulfillment.CreateShipmentLine('SPFYFUL-P', 10000, 1, '1001', Location2.Code, SalesShipmentLine1);
+        _LibrarySpfyFulfillment.CreateShipmentLine('SPFYFUL-P', 20000, 1, '1001', Location1.Code, SalesShipmentLine2);
+        _LibrarySpfyFulfillment.CreateFulfillmentNcTask(_StoreCodeLbl, '5016', SalesShipmentHeader, NcTask);
+
+        // [Given] Shopify has the line open at both locations: FO 9001 @location 100, FO 9002 @location 200
+        ConfigureSplitLineFetch(MockClient, 1, 1);
+        MockClient.AddResponse('fulfillmentCreate(', _LibrarySpfyFulfillment.ResponseFulfillmentCreate(''));
+
+        // [When] The fulfillment sender runs
+        SendFulfillment.SetGraphQLClient(MockClient);
+        SendFulfillment.Run(NcTask);
+
+        // [Then] Each shipment line is fulfilled at the Shopify location it was shipped from, not in fetch order
+        _Assert.AreEqual('200', FulfillmentEntryLocationId(SalesShipmentLine1.RecordId()), 'The line shipped from the location linked to Shopify location 200 must be fulfilled there.');
+        _Assert.AreEqual('9002', FulfillmentEntryFulfillmentOrderId(SalesShipmentLine1.RecordId()), 'The line shipped from location 200 must use the fulfillment order of location 200.');
+        _Assert.AreEqual('100', FulfillmentEntryLocationId(SalesShipmentLine2.RecordId()), 'The line shipped from the location linked to Shopify location 100 must be fulfilled there.');
+        _Assert.AreEqual('9001', FulfillmentEntryFulfillmentOrderId(SalesShipmentLine2.RecordId()), 'The line shipped from location 100 must use the fulfillment order of location 100.');
+    end;
+
+    [Test]
+    procedure ShippedFromLocationShopifyHasTooLittleLeftAt_FulfillsTheRestElsewhere()
+    var
+        SalesShipmentHeader: Record "Sales Shipment Header";
+        SalesShipmentLine: Record "Sales Shipment Line";
+        NcTask: Record "NPR Nc Task";
+        Location1: Record Location;
+        Location2: Record Location;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SendFulfillment: Codeunit "NPR Spfy Send Fulfillment";
+    begin
+        // [Scenario] The location the goods were shipped from has less left to fulfill in Shopify than was shipped (part
+        // of it was moved to another location there). The shipped location must be used first, and the rest must still be
+        // fulfilled at the location that has it available, instead of being left unfulfilled in Shopify.
+
+        // [Given] A store set up to take the location from the fulfillment, with two BC locations linked to Shopify locations 100 and 200
+        _LibrarySpfyFulfillment.SetLocationFromFulfillment(_StoreCodeLbl, true);
+        _LibraryWarehouse.CreateLocation(Location1);
+        _LibraryWarehouse.CreateLocation(Location2);
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location1.Code, _StoreCodeLbl, '100');
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location2.Code, _StoreCodeLbl, '200');
+
+        // [Given] 2 units shipped from location 2, but Shopify has only 1 remaining at location 200, which it returns second, and 2 at location 100
+        _LibrarySpfyFulfillment.CreateShipmentHeader('SPFYFUL-Q', SalesShipmentHeader);
+        _LibrarySpfyFulfillment.CreateShipmentLine('SPFYFUL-Q', 10000, 2, '1001', Location2.Code, SalesShipmentLine);
+        _LibrarySpfyFulfillment.CreateFulfillmentNcTask(_StoreCodeLbl, '5017', SalesShipmentHeader, NcTask);
+        ConfigureSplitLineFetch(MockClient, 2, 1);
+        MockClient.AddResponse('fulfillmentCreate(', _LibrarySpfyFulfillment.ResponseFulfillmentCreate(''));
+
+        // [When] The fulfillment sender runs
+        SendFulfillment.SetGraphQLClient(MockClient);
+        SendFulfillment.Run(NcTask);
+
+        // [Then] One unit is fulfilled at the shipped location and the other at the location that had the rest
+        _Assert.AreEqual(2, MockClient.CountRequestsContaining('fulfillmentCreate('), 'A fulfillment must be created per Shopify location.');
+        _Assert.AreEqual(2, FulfillmentEntryQuantity(SalesShipmentLine.RecordId()), 'The whole shipped quantity must be recorded as fulfilled.');
+        _Assert.AreEqual(1, FulfillmentEntryQuantityAtLocation(SalesShipmentLine.RecordId(), '200'), 'What the shipped location had available must be fulfilled there.');
+        _Assert.AreEqual(1, FulfillmentEntryQuantityAtLocation(SalesShipmentLine.RecordId(), '100'), 'The rest must be fulfilled at the location that had it available.');
+    end;
+
+    [Test]
+    procedure StoreOptionDisabled_KeepsFetchOrder()
+    var
+        SalesShipmentHeader: Record "Sales Shipment Header";
+        SalesShipmentLine: Record "Sales Shipment Line";
+        NcTask: Record "NPR Nc Task";
+        Location1: Record Location;
+        Location2: Record Location;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SendFulfillment: Codeunit "NPR Spfy Send Fulfillment";
+    begin
+        // [Scenario] Stores that have linked their locations to Shopify locations but have NOT turned the option on must
+        // keep fulfilling exactly as before: the quantity is booked against the fulfillment orders in the order Shopify
+        // returned them, no matter which location the goods were shipped from.
+
+        // [Given] A store with the option off, but with its locations linked to Shopify locations 100 and 200
+        _LibrarySpfyFulfillment.SetLocationFromFulfillment(_StoreCodeLbl, false);
+        _LibraryWarehouse.CreateLocation(Location1);
+        _LibraryWarehouse.CreateLocation(Location2);
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location1.Code, _StoreCodeLbl, '100');
+        _LibrarySpfyFulfillment.LinkLocationToShopifyLocation(Location2.Code, _StoreCodeLbl, '200');
+
+        // [Given] 1 unit shipped from the location linked to Shopify location 200, which Shopify returns second
+        _LibrarySpfyFulfillment.CreateShipmentHeader('SPFYFUL-S', SalesShipmentHeader);
+        _LibrarySpfyFulfillment.CreateShipmentLine('SPFYFUL-S', 10000, 1, '1001', Location2.Code, SalesShipmentLine);
+        _LibrarySpfyFulfillment.CreateFulfillmentNcTask(_StoreCodeLbl, '5019', SalesShipmentHeader, NcTask);
+        ConfigureSplitLineFetch(MockClient, 1, 1);
+        MockClient.AddResponse('fulfillmentCreate(', _LibrarySpfyFulfillment.ResponseFulfillmentCreate(''));
+
+        // [When] The fulfillment sender runs
+        SendFulfillment.SetGraphQLClient(MockClient);
+        SendFulfillment.Run(NcTask);
+
+        // [Then] The first fulfillment order Shopify returned is used, not the one of the shipped location
+        _Assert.AreEqual('9001', FulfillmentEntryFulfillmentOrderId(SalesShipmentLine.RecordId()), 'With the store option off the first available fulfillment order must be used.');
+    end;
+
+    [Test]
+    procedure LocationNotLinkedToShopify_KeepsFetchOrder()
+    var
+        SalesShipmentHeader: Record "Sales Shipment Header";
+        SalesShipmentLine: Record "Sales Shipment Line";
+        NcTask: Record "NPR Nc Task";
+        Location1: Record Location;
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        SendFulfillment: Codeunit "NPR Spfy Send Fulfillment";
+    begin
+        // [Scenario] Stores that have not linked their locations to Shopify locations keep working exactly as before:
+        // the quantity is booked against the fulfillment orders in the order Shopify returned them.
+
+        // [Given] A store with the option on, and a shipment line with a location that is not linked to any Shopify location
+        _LibrarySpfyFulfillment.SetLocationFromFulfillment(_StoreCodeLbl, true);
+        _LibraryWarehouse.CreateLocation(Location1);
+        _LibrarySpfyFulfillment.CreateShipmentHeader('SPFYFUL-R', SalesShipmentHeader);
+        _LibrarySpfyFulfillment.CreateShipmentLine('SPFYFUL-R', 10000, 1, '1001', Location1.Code, SalesShipmentLine);
+        _LibrarySpfyFulfillment.CreateFulfillmentNcTask(_StoreCodeLbl, '5018', SalesShipmentHeader, NcTask);
+        ConfigureSplitLineFetch(MockClient, 1, 1);
+        MockClient.AddResponse('fulfillmentCreate(', _LibrarySpfyFulfillment.ResponseFulfillmentCreate(''));
+
+        // [When] The fulfillment sender runs
+        SendFulfillment.SetGraphQLClient(MockClient);
+        SendFulfillment.Run(NcTask);
+
+        // [Then] The first fulfillment order Shopify returned is used
+        _Assert.AreEqual('9001', FulfillmentEntryFulfillmentOrderId(SalesShipmentLine.RecordId()), 'Without a location link the first available fulfillment order must be used.');
+    end;
+
     local procedure ConfigureOneFoFetch(var MockClient: Codeunit "NPR Spfy Mock GraphQL Client"; var TempLines: Record "NPR Spfy Fulfillment Buffer" temporary; FoRemaining: Decimal)
     var
         FoIds: List of [Text];
@@ -710,6 +862,16 @@ codeunit 85265 "NPR Spfy Fulfillment Tests"
         exit(SpfyFulfillmentEntry."Fulfilled Quantity");
     end;
 
+    local procedure FulfillmentEntryQuantityAtLocation(BCRecordID: RecordId; LocationId: Text[30]): Decimal
+    var
+        SpfyFulfillmentEntry: Record "NPR Spfy Fulfillment Entry";
+    begin
+        SpfyFulfillmentEntry.SetRange("BC Record ID", BCRecordID);
+        SpfyFulfillmentEntry.SetRange("Location ID", LocationId);
+        SpfyFulfillmentEntry.CalcSums("Fulfilled Quantity");
+        exit(SpfyFulfillmentEntry."Fulfilled Quantity");
+    end;
+
     local procedure FulfillmentEntryFulfillmentId(BCRecordID: RecordId): Text[30]
     var
         SpfyFulfillmentEntry: Record "NPR Spfy Fulfillment Entry";
@@ -717,6 +879,24 @@ codeunit 85265 "NPR Spfy Fulfillment Tests"
         SpfyFulfillmentEntry.SetRange("BC Record ID", BCRecordID);
         if SpfyFulfillmentEntry.FindFirst() then
             exit(SpfyFulfillmentEntry."Fulfillment ID");
+    end;
+
+    local procedure FulfillmentEntryLocationId(BCRecordID: RecordId): Text[30]
+    var
+        SpfyFulfillmentEntry: Record "NPR Spfy Fulfillment Entry";
+    begin
+        SpfyFulfillmentEntry.SetRange("BC Record ID", BCRecordID);
+        if SpfyFulfillmentEntry.FindFirst() then
+            exit(SpfyFulfillmentEntry."Location ID");
+    end;
+
+    local procedure FulfillmentEntryFulfillmentOrderId(BCRecordID: RecordId): Text[30]
+    var
+        SpfyFulfillmentEntry: Record "NPR Spfy Fulfillment Entry";
+    begin
+        SpfyFulfillmentEntry.SetRange("BC Record ID", BCRecordID);
+        if SpfyFulfillmentEntry.FindFirst() then
+            exit(SpfyFulfillmentEntry."Fulfillment Order ID");
     end;
 
     local procedure NcTaskResponseText(NcTask: Record "NPR Nc Task") ResponseText: Text

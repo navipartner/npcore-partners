@@ -59,6 +59,11 @@ page 6248186 "NPR Ecom Sales Lines"
                     ApplicationArea = NPRRetail;
                     ToolTip = 'Specifies the value of the Unit Of Measure Code field.';
                 }
+                field("Location Code"; Rec."Location Code")
+                {
+                    ApplicationArea = NPRRetail;
+                    ToolTip = 'Specifies the location the sales order line will be shipped from. If it is blank, the location of the sales order header is used.';
+                }
                 field("Line Amount"; Rec."Line Amount")
                 {
                     ApplicationArea = NPRRetail;

@@ -159,8 +159,10 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         LogEntry.CalcFields("Created Sales Doc No.");
         SalesHeader.ReadIsolation := IsolationLevel::UpdLock;
         SalesHeader.Get(_SpfyEcomSalesDocPrcssr.MapSalesDocumentType(LogEntry."Document Type"), LogEntry."Created Sales Doc No.");
-        if LogEntry."Document Type" = LogEntry."Document Type"::Order then
+        if LogEntry."Document Type" = LogEntry."Document Type"::Order then begin
+            ReopenToSetLocationFromFulfillment(LogEntry, SalesHeader);
             RefreshCreatedOrder(LogEntry, SalesHeader, DetailsResponse, FulfillmentCache);
+        end;
 
         PostAndDeleteDocument(LogEntry, SalesHeader);
 
@@ -183,6 +185,18 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     begin
         _SpfyAPIOrderHelper.BuildFulfillmentCacheFromOrderJson(Response, FulfillmentCache);
         RefreshCreatedOrder(LogEntry, SalesHeader, Response, FulfillmentCache);
+    end;
+
+    local procedure ReopenToSetLocationFromFulfillment(LogEntry: Record "NPR Spfy Event Log Entry"; var SalesHeader: Record "Sales Header")
+    var
+        ReleaseSalesDoc: Codeunit "Release Sales Document";
+    begin
+        if SalesHeader.Status <> SalesHeader.Status::Released then
+            exit;
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(LogEntry."Store Code") then
+            exit;
+        SalesHeader.SetHideValidationDialog(true);
+        ReleaseSalesDoc.PerformManualReopen(SalesHeader);
     end;
 
     internal procedure IsSalesDocumentReady(EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"): Boolean
@@ -409,9 +423,10 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         ProcessEcommerceShippingLines(Response, Header, LogEntry, FulfillmentCache);
     end;
 
-    local procedure AddNewSaleLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary; ItemVariant: Record "Item Variant")
+    local procedure AddNewSaleLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary; ItemVariant: Record "Item Variant"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+        LocationCode: Code[10];
         VATPct: Decimal;
     begin
         SalesLine.Validate(Type, SalesLine.Type::Item);
@@ -432,8 +447,13 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         VATPct := CalculateVAT(SalesLineJsonToken);
         SalesLine.Validate("VAT %", VATPct);
 
-        if SalesHeader."Location Code" <> '' then
-            SalesLine.Validate("Location Code", SalesHeader."Location Code");
+        LocationCode := SingleFulfillmentLocation(LogEntry."Store Code", ItemVariant."Item No.", TempSpfyFulfillmentBuffer."Order Line ID", SalesHeader."Location Code", FulfillmentCache);
+        if LocationCode = '' then
+            LocationCode := SalesHeader."Location Code";
+        if LocationCode <> '' then
+            SalesLine.Validate("Location Code", LocationCode);
+        if SpfyIntegrationMgt.IsSetLocationFromFulfillment(LogEntry."Store Code") then
+            _SpfyEcomSalesDocPrcssr.ClearLocationOnNonInventoryLine(SalesLine);
 
         SetQuantityToShip(SalesLine, TempSpfyFulfillmentBuffer);
         SalesLine.Modify(true);
@@ -809,7 +829,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             ShippingLineJsonToken.SelectToken('node', LineToken);
             if JsonHelper.GetJDecimal(LineToken, 'originalPriceSet.presentmentMoney.amount', false) <> 0 then
                 if ApplyToSalesDocument then
-                    ProcessShippingLine(LineToken, SalesHeader)
+                    ProcessShippingLine(LineToken, SalesHeader, LogEntry."Store Code")
                 else
                     InsertEcommerceSalesLine(LineToken, EcomSalesHeader, LogEntry, LineType::"Shipment Fee", FulfillmentCache)
         end;
@@ -852,6 +872,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         SpfyOrderLineId: Text[30];
     begin
         Clear(SalesLineByOrderLineIds);
+        Clear(_SplitOrderLineIds);
         SalesLine.Reset();
         SalesLine.SetRange("Document Type", SalesHeader."Document Type");
         SalesLine.SetRange("Document No.", SalesHeader."No.");
@@ -860,7 +881,10 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
                 SpfyOrderLineId := CopyStr(SpfyAssignedIDMgt.GetAssignedShopifyID(SalesLine.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 1, 30);
                 if SpfyOrderLineId <> '' then
                     if not SalesLineByOrderLineIds.ContainsKey(SpfyOrderLineId) then
-                        SalesLineByOrderLineIds.Add(SpfyOrderLineId, SalesLine.RecordId());
+                        SalesLineByOrderLineIds.Add(SpfyOrderLineId, SalesLine.RecordId())
+                    else
+                        if not _SplitOrderLineIds.Contains(SpfyOrderLineId) then
+                            _SplitOrderLineIds.Add(SpfyOrderLineId);
             until SalesLine.Next() = 0;
     end;
 
@@ -900,17 +924,17 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         then begin
             if GetSalesLineByOrderLineId(SalesLineByOrderLineIds, TempSpfyFulfillmentBuffer."Order Line ID", SalesLine)
             then
-                ValidateAndUpdateExistingSalesLineFromShopify(SalesLine, TempSpfyFulfillmentBuffer, SalesLineJsonToken, SalesHeader, LogEntry, IsCreatePath)
+                ValidateAndUpdateExistingSalesLineFromShopify(SalesLine, TempSpfyFulfillmentBuffer, SalesLineJsonToken, SalesHeader, LogEntry, FulfillmentCache, IsCreatePath)
             else begin
-                HandleNewSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer);
+                HandleNewSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer, FulfillmentCache);
                 IsNewLine := true;
             end;
             SalesLineResolved := true;
         end else begin
-            SalesLineResolved := ResetQuantitiesForLineWithoutFulfillment(OrderLineId, SalesLineJsonToken, SalesHeader, LogEntry, SalesLineByOrderLineIds, SalesLine, IsCreatePath);
+            SalesLineResolved := ResetQuantitiesForLineWithoutFulfillment(OrderLineId, SalesLineJsonToken, SalesHeader, LogEntry, SalesLineByOrderLineIds, SalesLine, FulfillmentCache, IsCreatePath);
             if not SalesLineResolved then begin
                 TempSpfyFulfillmentBuffer."Order Line ID" := OrderLineId;
-                HandleNewSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer);
+                HandleNewSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer, FulfillmentCache);
                 IsNewLine := true;
                 SalesLineResolved := true;
             end;
@@ -920,18 +944,33 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             SpfyIntegrationEvents.OnAfterUpdateSalesLine(SalesLineJsonToken, SalesHeader, SalesLine, IsNewLine);
     end;
 
-    local procedure HandleNewSalesLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary)
+    local procedure HandleNewSalesLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     var
         ItemVariant: Record "Item Variant";
+        SalesLineIds: List of [RecordId];
+        NewSalesLineId: RecordId;
     begin
         if OrderLineIsVirtualItem(LogEntry."Store Code", SalesLineJsonToken, TempSpfyFulfillmentBuffer."Order Line ID", ItemVariant) then
             Error(VirtualItemExtraErr, JsonHelper.GetJText(SalesLineJsonToken, 'name', false), _SpfyAPIOrderHelper.LineOrderedQuantity(SalesLineJsonToken));
 
         InitNewSalesLine(SalesLine, SalesHeader);
-        AddNewSaleLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer, ItemVariant);
+        AddNewSaleLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer, ItemVariant, FulfillmentCache);
+
+        if TempSpfyFulfillmentBuffer."Fulfilled Quantity" <= 0 then
+            exit;
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(LogEntry."Store Code") then
+            exit;
+        NewSalesLineId := SalesLine.RecordId();
+        SalesLineIds.Add(NewSalesLineId);
+        if UpdateSalesLinesToShippedLocations(SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer."Order Line ID", TempSpfyFulfillmentBuffer."Fulfilled Quantity", SalesLineIds, FulfillmentCache) then
+            SalesLine.Get(NewSalesLineId);
     end;
 
-    local procedure ValidateAndUpdateExistingSalesLineFromShopify(var SalesLine: Record "Sales Line"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; IsCreatePath: Boolean)
+    local procedure ValidateAndUpdateExistingSalesLineFromShopify(var SalesLine: Record "Sales Line"; TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"; IsCreatePath: Boolean)
+    var
+        SalesLineIds: List of [RecordId];
+        FirstSalesLineId: RecordId;
+        Updated: Boolean;
     begin
         if OrderLineIsVirtualItem(LogEntry."Store Code", SalesLineJsonToken, TempSpfyFulfillmentBuffer."Order Line ID") then begin
             if not IsCreatePath then
@@ -940,7 +979,673 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             exit;
         end;
 
+        FirstSalesLineId := SalesLine.RecordId();
+        if SpfyIntegrationMgt.IsSetLocationFromFulfillment(LogEntry."Store Code") then begin
+            GetDocumentSalesLinesForOrderLine(SalesHeader, TempSpfyFulfillmentBuffer."Order Line ID", SalesLineIds);
+            Updated := UpdateSalesLinesToShippedLocations(SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer."Order Line ID", TempSpfyFulfillmentBuffer."Fulfilled Quantity", SalesLineIds, FulfillmentCache);
+        end;
+        if (not Updated) and _SplitOrderLineIds.Contains(TempSpfyFulfillmentBuffer."Order Line ID") then begin
+            GetDocumentSalesLinesForOrderLine(SalesHeader, TempSpfyFulfillmentBuffer."Order Line ID", SalesLineIds);
+            SpreadShippedQuantityOverSplitLines(SalesLineJsonToken, SalesHeader, LogEntry, TempSpfyFulfillmentBuffer."Order Line ID", TempSpfyFulfillmentBuffer."Fulfilled Quantity", SalesLineIds);
+            Updated := true;
+        end;
+        if Updated then begin
+            SalesLine.Get(FirstSalesLineId);
+            exit;
+        end;
+
         UpdateSalesLineFromShopify(SalesLine, TempSpfyFulfillmentBuffer, SalesLineJsonToken, SalesHeader, LogEntry);
+    end;
+
+    local procedure GetDocumentSalesLinesForOrderLine(SalesHeader: Record "Sales Header"; ShopifyOrderLineId: Text[30]; var SalesLineIds: List of [RecordId])
+    var
+        SalesLine: Record "Sales Line";
+        ShopifyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+    begin
+        Clear(SalesLineIds);
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Line", "NPR Spfy ID Type"::"Entry ID", ShopifyOrderLineId, ShopifyAssignedID);
+        if not ShopifyAssignedID.FindSet() then
+            exit;
+        repeat
+            if SalesLine.Get(ShopifyAssignedID."BC Record ID") then
+                if (SalesLine."Document Type" = SalesHeader."Document Type") and (SalesLine."Document No." = SalesHeader."No.") then
+                    SalesLineIds.Add(SalesLine.RecordId());
+        until ShopifyAssignedID.Next() = 0;
+    end;
+
+    local procedure UpdateSalesLinesToShippedLocations(SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; ShopifyOrderLineId: Text[30]; FulfilledQuantity: Decimal; SalesLineIds: List of [RecordId]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean
+    var
+        TempSalesLine: Record "Sales Line" temporary;
+        ShippedByLocation: Dictionary of [Code[10], Decimal];
+        TargetQtyByLineNo: Dictionary of [Integer, Decimal];
+        NewLocationByLineNo: Dictionary of [Integer, Code[10]];
+        AddedLocationCodes: List of [Code[10]];
+        AddedQuantities: List of [Decimal];
+        PinnedLineNos: List of [Integer];
+    begin
+        if not CollectStockSalesLines(SalesLineIds, TempSalesLine) then
+            exit(false);
+        if not BuildShippedQuantityByLocation(LogEntry."Store Code", ShopifyOrderLineId, FulfilledQuantity, SalesHeader."Location Code", TempSalesLine, ShippedByLocation, FulfillmentCache) then
+            exit(false);
+
+        CollectPinnedLines(TempSalesLine, PinnedLineNos);
+        KeepPostedQuantities(TempSalesLine, ShippedByLocation, TargetQtyByLineNo);
+        AssignShippedQuantities(TempSalesLine, PinnedLineNos, ShippedByLocation, TargetQtyByLineNo, NewLocationByLineNo, AddedLocationCodes, AddedQuantities);
+        ApplyShippedQuantities(SalesLineJsonToken, SalesHeader, LogEntry, ShopifyOrderLineId, TempSalesLine, PinnedLineNos, TargetQtyByLineNo, NewLocationByLineNo, AddedLocationCodes, AddedQuantities);
+        exit(true);
+    end;
+
+    local procedure CollectStockSalesLines(SalesLineIds: List of [RecordId]; var TempSalesLine: Record "Sales Line" temporary): Boolean
+    var
+        Item: Record Item;
+        SalesLine: Record "Sales Line";
+        SalesLineId: RecordId;
+    begin
+        foreach SalesLineId in SalesLineIds do begin
+            SalesLine.Get(SalesLineId);
+            if SalesLine.Type <> SalesLine.Type::Item then
+                exit(false);
+            if not Item.Get(SalesLine."No.") then
+                exit(false);
+            if not CanUseFulfillmentLocation(Item) then
+                exit(false);
+            TempSalesLine := SalesLine;
+            TempSalesLine.Insert();
+        end;
+        exit(not TempSalesLine.IsEmpty());
+    end;
+
+    local procedure CollectPinnedLines(var TempSalesLine: Record "Sales Line" temporary; var PinnedLineNos: List of [Integer])
+    begin
+        Clear(PinnedLineNos);
+        TempSalesLine.FindSet();
+        repeat
+            if not SalesLineCanChangeLocation(TempSalesLine) then
+                PinnedLineNos.Add(TempSalesLine."Line No.");
+        until TempSalesLine.Next() = 0;
+    end;
+
+    local procedure FirstUnpinnedLineNo(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]): Integer
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            if not PinnedLineNos.Contains(TempSalesLine."Line No.") then
+                exit(TempSalesLine."Line No.");
+        until TempSalesLine.Next() = 0;
+        TempSalesLine.FindFirst();
+        exit(TempSalesLine."Line No.");
+    end;
+
+    local procedure FinalLineQuantity(SalesLine: Record "Sales Line"; TargetQty: Decimal; PinnedLineNos: List of [Integer]): Decimal
+    begin
+        if PinnedLineNos.Contains(SalesLine."Line No.") and (TargetQty < SalesLine.Quantity) then
+            if not SalesLineCanChangeQuantity(SalesLine) then
+                exit(SalesLine.Quantity);
+        exit(TargetQty);
+    end;
+
+    local procedure CanUseFulfillmentLocation(Item: Record Item): Boolean
+    begin
+        if Item.Type <> Item.Type::Inventory then
+            exit(false);
+        exit(DetermineItemSubtype(Item) = Enum::"NPR Ecom Sales Line Subtype"::Item);
+    end;
+
+    local procedure SalesLineCanChangeLocation(SalesLine: Record "Sales Line"): Boolean
+    begin
+        if SalesLine."Qty. to Asm. to Order (Base)" <> 0 then
+            exit(false);
+        exit(SalesLineCanChangeQuantity(SalesLine));
+    end;
+
+    local procedure SalesLineCanChangeQuantity(SalesLine: Record "Sales Line"): Boolean
+    var
+        ReservationEntry: Record "Reservation Entry";
+    begin
+        if (SalesLine."Purch. Order Line No." <> 0) or (SalesLine."Special Order Purch. Line No." <> 0) then
+            exit(false);
+        ReservationEntry.SetSourceFilter(Database::"Sales Line", SalesLine."Document Type".AsInteger(), SalesLine."Document No.", SalesLine."Line No.", true);
+        ReservationEntry.SetFilter("Item Tracking", '<>%1', ReservationEntry."Item Tracking"::None);
+        exit(ReservationEntry.IsEmpty());
+    end;
+
+    local procedure BuildShippedQuantityByLocation(ShopifyStoreCode: Code[20]; ShopifyOrderLineId: Text[30]; FulfilledQuantity: Decimal; DocumentLocationCode: Code[10]; var TempSalesLine: Record "Sales Line" temporary; var ShippedByLocation: Dictionary of [Code[10], Decimal]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean
+    var
+        TempShippedLocations: Record "NPR Spfy Fulfillment Buffer" temporary;
+        FromFulfillmentOrders: Boolean;
+        ShippedQty: Decimal;
+    begin
+        Clear(ShippedByLocation);
+        if not FulfillmentCache.GetShippedLocations(ShopifyOrderLineId, TempShippedLocations) then begin
+            if not FulfillmentCache.GetAssignedLocations(ShopifyOrderLineId, TempShippedLocations) then
+                exit(false);
+            FromFulfillmentOrders := true;
+        end;
+
+        TempShippedLocations.FindSet();
+        repeat
+            if TempShippedLocations."Fulfilled Quantity" > 0 then begin
+                AddShippedQuantity(ShippedByLocation, ResolveShippedLocationCode(ShopifyStoreCode, TempShippedLocations."Location ID", DocumentLocationCode, TempSalesLine), TempShippedLocations."Fulfilled Quantity");
+                ShippedQty += TempShippedLocations."Fulfilled Quantity";
+            end;
+        until TempShippedLocations.Next() = 0;
+
+        if ShippedQty > FulfilledQuantity then
+            exit(false);
+        if ShippedQty < FulfilledQuantity then begin
+            if FromFulfillmentOrders then
+                exit(false);
+            AddShippedQuantity(ShippedByLocation, '', FulfilledQuantity - ShippedQty);
+        end;
+        exit(ShippedByLocation.Count() > 0);
+    end;
+
+    local procedure ResolveShippedLocationCode(ShopifyStoreCode: Code[20]; ShopifyLocationId: Text[30]; DocumentLocationCode: Code[10]; var TempSalesLine: Record "Sales Line" temporary): Code[10]
+    var
+        Location: Record Location;
+    begin
+        if not _SpfyStoreLinkMgt.MarkLocationsLinkedToShopifyLocation(ShopifyStoreCode, ShopifyLocationId, Location) then begin
+            if ShopifyLocationId = '' then
+                exit('');
+            exit(DocumentLocationCode);
+        end;
+        if TempSalesLine.FindSet() then
+            repeat
+                if Location.Get(TempSalesLine."Location Code") then
+                    if Location.Mark() then
+                        exit(TempSalesLine."Location Code");
+            until TempSalesLine.Next() = 0;
+        if DocumentLocationCode <> '' then
+            if Location.Get(DocumentLocationCode) then
+                if Location.Mark() then
+                    exit(DocumentLocationCode);
+        Location.FindFirst();
+        exit(Location.Code);
+    end;
+
+    local procedure AddShippedQuantity(var ShippedByLocation: Dictionary of [Code[10], Decimal]; LocationCode: Code[10]; Quantity: Decimal)
+    begin
+        if ShippedByLocation.ContainsKey(LocationCode) then
+            ShippedByLocation.Set(LocationCode, ShippedByLocation.Get(LocationCode) + Quantity)
+        else
+            ShippedByLocation.Add(LocationCode, Quantity);
+    end;
+
+    local procedure KeepPostedQuantities(var TempSalesLine: Record "Sales Line" temporary; var ShippedByLocation: Dictionary of [Code[10], Decimal]; var TargetQtyByLineNo: Dictionary of [Integer, Decimal])
+    var
+        LineLocationCodes: List of [Code[10]];
+        LocationCode: Code[10];
+        QtyLeftToTake: Decimal;
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            TargetQtyByLineNo.Add(TempSalesLine."Line No.", TempSalesLine."Quantity Shipped");
+            if not LineLocationCodes.Contains(TempSalesLine."Location Code") then
+                LineLocationCodes.Add(TempSalesLine."Location Code");
+        until TempSalesLine.Next() = 0;
+
+        TempSalesLine.FindSet();
+        repeat
+            QtyLeftToTake := TakeShippedQuantity(ShippedByLocation, TempSalesLine."Location Code", TempSalesLine."Quantity Shipped");
+            foreach LocationCode in ShippedByLocation.Keys() do
+                if not LineLocationCodes.Contains(LocationCode) then
+                    QtyLeftToTake := TakeShippedQuantity(ShippedByLocation, LocationCode, QtyLeftToTake);
+            foreach LocationCode in ShippedByLocation.Keys() do
+                QtyLeftToTake := TakeShippedQuantity(ShippedByLocation, LocationCode, QtyLeftToTake);
+        until TempSalesLine.Next() = 0;
+    end;
+
+    local procedure TakeShippedQuantity(var ShippedByLocation: Dictionary of [Code[10], Decimal]; LocationCode: Code[10]; Quantity: Decimal) QtyLeftToTake: Decimal
+    var
+        ShippedQty: Decimal;
+    begin
+        QtyLeftToTake := Quantity;
+        if QtyLeftToTake <= 0 then
+            exit;
+        if not ShippedByLocation.Get(LocationCode, ShippedQty) then
+            exit;
+        if ShippedQty > QtyLeftToTake then
+            ShippedQty := QtyLeftToTake;
+        ShippedByLocation.Set(LocationCode, ShippedByLocation.Get(LocationCode) - ShippedQty);
+        QtyLeftToTake -= ShippedQty;
+    end;
+
+    local procedure AssignShippedQuantities(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; var ShippedByLocation: Dictionary of [Code[10], Decimal]; var TargetQtyByLineNo: Dictionary of [Integer, Decimal]; var NewLocationByLineNo: Dictionary of [Integer, Code[10]]; var AddedLocationCodes: List of [Code[10]]; var AddedQuantities: List of [Decimal])
+    var
+        LinesAtShippedLocation: List of [Integer];
+        LocationCode: Code[10];
+        LineRoom: Decimal;
+        ShippedQty: Decimal;
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            if PinnedLineNos.Contains(TempSalesLine."Line No.") then begin
+                LineRoom := TempSalesLine.Quantity - TargetQtyByLineNo.Get(TempSalesLine."Line No.");
+                ShippedQty := LineRoom - TakeShippedQuantity(ShippedByLocation, TempSalesLine."Location Code", LineRoom);
+            end else
+                ShippedQty := TakeAllShippedQuantity(ShippedByLocation, TempSalesLine."Location Code");
+            if ShippedQty > 0 then begin
+                TargetQtyByLineNo.Set(TempSalesLine."Line No.", TargetQtyByLineNo.Get(TempSalesLine."Line No.") + ShippedQty);
+                LinesAtShippedLocation.Add(TempSalesLine."Line No.");
+            end;
+        until TempSalesLine.Next() = 0;
+
+        ShippedQty := TakeAllShippedQuantity(ShippedByLocation, '');
+        if ShippedQty > 0 then
+            AssignUnlinkedShippedQuantity(TempSalesLine, PinnedLineNos, ShippedQty, LinesAtShippedLocation, TargetQtyByLineNo);
+
+        foreach LocationCode in ShippedByLocation.Keys() do begin
+            ShippedQty := TakeAllShippedQuantity(ShippedByLocation, LocationCode);
+            if ShippedQty > 0 then
+                if FindLineToMove(TempSalesLine, PinnedLineNos, TargetQtyByLineNo, NewLocationByLineNo) then begin
+                    NewLocationByLineNo.Add(TempSalesLine."Line No.", LocationCode);
+                    TargetQtyByLineNo.Set(TempSalesLine."Line No.", ShippedQty);
+                end else begin
+                    ShippedQty := FillPinnedLines(TempSalesLine, PinnedLineNos, ShippedQty, TargetQtyByLineNo);
+                    if ShippedQty > 0 then begin
+                        AddedLocationCodes.Add(LocationCode);
+                        AddedQuantities.Add(ShippedQty);
+                    end;
+                end;
+        end;
+    end;
+
+    local procedure FillPinnedLines(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; ShippedQty: Decimal; var TargetQtyByLineNo: Dictionary of [Integer, Decimal]) QtyLeft: Decimal
+    var
+        LineQty: Decimal;
+    begin
+        QtyLeft := ShippedQty;
+        if PinnedLineNos.Count() = 0 then
+            exit;
+        TempSalesLine.FindSet();
+        repeat
+            if PinnedLineNos.Contains(TempSalesLine."Line No.") then begin
+                LineQty := TempSalesLine.Quantity - TargetQtyByLineNo.Get(TempSalesLine."Line No.");
+                if LineQty > QtyLeft then
+                    LineQty := QtyLeft;
+                if LineQty > 0 then begin
+                    TargetQtyByLineNo.Set(TempSalesLine."Line No.", TargetQtyByLineNo.Get(TempSalesLine."Line No.") + LineQty);
+                    QtyLeft -= LineQty;
+                end;
+            end;
+        until (TempSalesLine.Next() = 0) or (QtyLeft = 0);
+    end;
+
+    local procedure TakeAllShippedQuantity(var ShippedByLocation: Dictionary of [Code[10], Decimal]; LocationCode: Code[10]) ShippedQty: Decimal
+    begin
+        if not ShippedByLocation.Get(LocationCode, ShippedQty) then
+            exit(0);
+        ShippedByLocation.Set(LocationCode, 0);
+    end;
+
+    local procedure AssignUnlinkedShippedQuantity(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; ShippedQty: Decimal; LinesAtShippedLocation: List of [Integer]; var TargetQtyByLineNo: Dictionary of [Integer, Decimal])
+    var
+        LineQty: Decimal;
+        FirstOtherLineNo: Integer;
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            if not LinesAtShippedLocation.Contains(TempSalesLine."Line No.") then begin
+                if (FirstOtherLineNo = 0) and not PinnedLineNos.Contains(TempSalesLine."Line No.") then
+                    FirstOtherLineNo := TempSalesLine."Line No.";
+                LineQty := TempSalesLine.Quantity - TargetQtyByLineNo.Get(TempSalesLine."Line No.");
+                if LineQty > ShippedQty then
+                    LineQty := ShippedQty;
+                if LineQty > 0 then begin
+                    TargetQtyByLineNo.Set(TempSalesLine."Line No.", TargetQtyByLineNo.Get(TempSalesLine."Line No.") + LineQty);
+                    ShippedQty -= LineQty;
+                end;
+            end;
+        until (TempSalesLine.Next() = 0) or (ShippedQty = 0);
+        if ShippedQty = 0 then
+            exit;
+
+        if FirstOtherLineNo = 0 then
+            FirstOtherLineNo := FirstUnpinnedLineNo(TempSalesLine, PinnedLineNos);
+        TargetQtyByLineNo.Set(FirstOtherLineNo, TargetQtyByLineNo.Get(FirstOtherLineNo) + ShippedQty);
+    end;
+
+    local procedure FindLineToMove(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; TargetQtyByLineNo: Dictionary of [Integer, Decimal]; NewLocationByLineNo: Dictionary of [Integer, Code[10]]): Boolean
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            if (TempSalesLine."Quantity Shipped" = 0) and (TargetQtyByLineNo.Get(TempSalesLine."Line No.") = 0) and (not NewLocationByLineNo.ContainsKey(TempSalesLine."Line No.")) and (not PinnedLineNos.Contains(TempSalesLine."Line No.")) then
+                exit(true);
+        until TempSalesLine.Next() = 0;
+        exit(false);
+    end;
+
+    local procedure ApplyShippedQuantities(SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; ShopifyOrderLineId: Text[30]; var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; TargetQtyByLineNo: Dictionary of [Integer, Decimal]; NewLocationByLineNo: Dictionary of [Integer, Code[10]]; AddedLocationCodes: List of [Code[10]]; AddedQuantities: List of [Decimal])
+    var
+        SalesLine: Record "Sales Line";
+        AddedQtyBySourceLineNo: Dictionary of [Integer, Decimal];
+        NewLocationCode: Code[10];
+        AllocatedDiscount: Decimal;
+        AmountRoundingPrecision: Decimal;
+        LineQty: Decimal;
+        ShippedQty: Decimal;
+        TotalDiscount: Decimal;
+        TotalQty: Decimal;
+        Index: Integer;
+        LinesLeftWithQty: Integer;
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            CountLineQuantity(TargetQtyByLineNo.Get(TempSalesLine."Line No."), TotalQty, LinesLeftWithQty);
+        until TempSalesLine.Next() = 0;
+        foreach LineQty in AddedQuantities do
+            CountLineQuantity(LineQty, TotalQty, LinesLeftWithQty);
+        TotalDiscount := CalcProratedLineDiscount(SalesLineJsonToken, TotalQty, _SpfyAPIOrderHelper.LineDiscountBaseQuantity(SalesLineJsonToken));
+        AmountRoundingPrecision := CurrencyAmountRoundingPrecision(SalesHeader."Currency Code");
+
+        TempSalesLine.FindSet();
+        repeat
+            SalesLine.Get(TempSalesLine."Document Type", TempSalesLine."Document No.", TempSalesLine."Line No.");
+            if NewLocationByLineNo.Get(SalesLine."Line No.", NewLocationCode) then
+                MoveSalesLineToLocation(SalesLine, NewLocationCode);
+            ShippedQty := TargetQtyByLineNo.Get(SalesLine."Line No.");
+            LineQty := FinalLineQuantity(TempSalesLine, ShippedQty, PinnedLineNos);
+            UpdateShippedSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, LineQty, ShippedQty, WholeLineDiscount(LineDiscountShare(TotalDiscount, ShippedQty, TotalQty, AmountRoundingPrecision, LinesLeftWithQty, AllocatedDiscount), LineQty, ShippedQty, AmountRoundingPrecision));
+        until TempSalesLine.Next() = 0;
+
+        for Index := 1 to AddedLocationCodes.Count() do begin
+            LineQty := AddedQuantities.Get(Index);
+            FindLineThatGaveUpUnits(TempSalesLine, TargetQtyByLineNo, PinnedLineNos, LineQty, AddedQtyBySourceLineNo);
+            AddSalesLineAtLocation(TempSalesLine, SalesHeader, ShopifyOrderLineId, AddedLocationCodes.Get(Index), SalesLine);
+            UpdateShippedSalesLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, LineQty, LineQty, LineDiscountShare(TotalDiscount, LineQty, TotalQty, AmountRoundingPrecision, LinesLeftWithQty, AllocatedDiscount));
+        end;
+    end;
+
+    local procedure FindLineThatGaveUpUnits(var TempSalesLine: Record "Sales Line" temporary; TargetQtyByLineNo: Dictionary of [Integer, Decimal]; PinnedLineNos: List of [Integer]; AddedQty: Decimal; var AddedQtyBySourceLineNo: Dictionary of [Integer, Decimal])
+    var
+        AlreadyAddedQty: Decimal;
+    begin
+        TempSalesLine.FindSet();
+        repeat
+            if not AddedQtyBySourceLineNo.Get(TempSalesLine."Line No.", AlreadyAddedQty) then
+                AlreadyAddedQty := 0;
+            if FinalLineQuantity(TempSalesLine, TargetQtyByLineNo.Get(TempSalesLine."Line No."), PinnedLineNos) + AlreadyAddedQty < TempSalesLine.Quantity then begin
+                AddedQtyBySourceLineNo.Set(TempSalesLine."Line No.", AlreadyAddedQty + AddedQty);
+                exit;
+            end;
+        until TempSalesLine.Next() = 0;
+        TempSalesLine.FindFirst();
+    end;
+
+    local procedure CountLineQuantity(LineQty: Decimal; var TotalQty: Decimal; var LinesWithQty: Integer)
+    begin
+        TotalQty += LineQty;
+        if LineQty > 0 then
+            LinesWithQty += 1;
+    end;
+
+    local procedure CurrencyAmountRoundingPrecision(CurrencyCode: Code[10]): Decimal
+    var
+        Currency: Record Currency;
+    begin
+        if CurrencyCode <> '' then
+            if not Currency.Get(CurrencyCode) then
+                CurrencyCode := '';
+        Currency.Initialize(CurrencyCode);
+        exit(Currency."Amount Rounding Precision");
+    end;
+
+    local procedure LineDiscountShare(TotalDiscount: Decimal; LineQty: Decimal; TotalQty: Decimal; AmountRoundingPrecision: Decimal; var LinesLeftWithQty: Integer; var AllocatedDiscount: Decimal) LineDiscount: Decimal
+    begin
+        if (LineQty <= 0) or (TotalQty <= 0) then
+            exit(0);
+        LinesLeftWithQty -= 1;
+        if LinesLeftWithQty = 0 then
+            LineDiscount := Round(TotalDiscount - AllocatedDiscount, AmountRoundingPrecision)
+        else
+            LineDiscount := Round(TotalDiscount * LineQty / TotalQty, AmountRoundingPrecision, '<');
+        AllocatedDiscount += LineDiscount;
+    end;
+
+    local procedure WholeLineDiscount(ShopifyQtyDiscount: Decimal; LineQty: Decimal; ShopifyQty: Decimal; AmountRoundingPrecision: Decimal): Decimal
+    begin
+        if (ShopifyQty <= 0) or (LineQty <= ShopifyQty) then
+            exit(ShopifyQtyDiscount);
+        exit(Round(ShopifyQtyDiscount * LineQty / ShopifyQty, AmountRoundingPrecision));
+    end;
+
+    local procedure MoveSalesLineToLocation(var SalesLine: Record "Sales Line"; LocationCode: Code[10])
+    begin
+        if SalesLine."Location Code" = LocationCode then
+            exit;
+        CancelSalesLineReservations(SalesLine);
+        SalesLine.Find();
+        SalesLine.Validate("Location Code", LocationCode);
+    end;
+
+    local procedure CancelSalesLineReservations(SalesLine: Record "Sales Line")
+    var
+        ReservationEntry: Record "Reservation Entry";
+        ReservationEngineMgt: Codeunit "Reservation Engine Mgt.";
+        SalesLineSideByEntryNo: Dictionary of [Integer, Boolean];
+        EntryNo: Integer;
+    begin
+        ReservationEntry.SetSourceFilter(Database::"Sales Line", SalesLine."Document Type".AsInteger(), SalesLine."Document No.", SalesLine."Line No.", true);
+        ReservationEntry.SetRange("Reservation Status", ReservationEntry."Reservation Status"::Reservation);
+        if ReservationEntry.FindSet() then
+            repeat
+                SalesLineSideByEntryNo.Set(ReservationEntry."Entry No.", ReservationEntry.Positive);
+            until ReservationEntry.Next() = 0;
+        foreach EntryNo in SalesLineSideByEntryNo.Keys() do
+            if ReservationEntry.Get(EntryNo, SalesLineSideByEntryNo.Get(EntryNo)) then
+                if ReservationEntry."Reservation Status" = ReservationEntry."Reservation Status"::Reservation then
+                    ReservationEngineMgt.CancelReservation(ReservationEntry);
+    end;
+
+    local procedure AddSalesLineAtLocation(SourceSalesLine: Record "Sales Line"; SalesHeader: Record "Sales Header"; ShopifyOrderLineId: Text[30]; LocationCode: Code[10]; var SalesLine: Record "Sales Line")
+    var
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+    begin
+        InitNewSalesLine(SalesLine, SalesHeader);
+        SalesLine.Validate(Type, SalesLine.Type::Item);
+        SalesLine.Validate("No.", SourceSalesLine."No.");
+        SalesLine."Variant Code" := SourceSalesLine."Variant Code";
+        SalesLine.Description := SourceSalesLine.Description;
+        SalesLine."Description 2" := SourceSalesLine."Description 2";
+        if SalesLine."Unit of Measure Code" <> SourceSalesLine."Unit of Measure Code" then
+            SalesLine.Validate("Unit of Measure Code", SourceSalesLine."Unit of Measure Code");
+        SalesLine."Shortcut Dimension 1 Code" := SourceSalesLine."Shortcut Dimension 1 Code";
+        SalesLine."Shortcut Dimension 2 Code" := SourceSalesLine."Shortcut Dimension 2 Code";
+        SalesLine."Dimension Set ID" := SourceSalesLine."Dimension Set ID";
+        SalesLine.Validate("Location Code", LocationCode);
+        SalesLine.Validate("VAT %", SourceSalesLine."VAT %");
+        SalesLine."NPR Inc Ecom Sales Line Id" := SourceSalesLine."NPR Inc Ecom Sales Line Id";
+        SalesLine.Modify(true);
+        SpfyAssignedIDMgt.AssignShopifyID(SalesLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", ShopifyOrderLineId, false);
+    end;
+
+    local procedure UpdateShippedSalesLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; LineQty: Decimal; ShippedQty: Decimal; LineDiscountAmount: Decimal)
+    var
+        TempLineQuantity: Record "NPR Spfy Fulfillment Buffer" temporary;
+    begin
+        if SalesLine.Quantity <> LineQty then
+            SalesLine.Validate(Quantity, LineQty);
+        TempLineQuantity."Fulfilled Quantity" := ShippedQty;
+        SetQuantityToShip(SalesLine, TempLineQuantity);
+        if SalesLine."Qty. to Invoice" <> SalesLine.MaxQtyToInvoice() then
+            SalesLine.Validate("Qty. to Invoice", SalesLine.MaxQtyToInvoice());
+        GetGLSetup();
+        OrderMgt.SetOrderLineUnitPriceAndDiscount(
+            SalesHeader, LogEntry."Store Code",
+            Round(JsonHelper.GetJDecimal(SalesLineJsonToken, 'originalUnitPriceSet.presentmentMoney.amount', true), GLSetup."Unit-Amount Rounding Precision"),
+            LineDiscountAmount, SalesLine);
+        SalesLine.Modify(true);
+    end;
+
+    local procedure SpreadShippedQuantityOverSplitLines(SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; ShopifyOrderLineId: Text[30]; FulfilledQuantity: Decimal; SalesLineIds: List of [RecordId])
+    var
+        TempSalesLine: Record "Sales Line" temporary;
+        TargetQtyByLineNo: Dictionary of [Integer, Decimal];
+        NewLocationByLineNo: Dictionary of [Integer, Code[10]];
+        AddedLocationCodes: List of [Code[10]];
+        AddedQuantities: List of [Decimal];
+        PinnedLineNos: List of [Integer];
+    begin
+        if not CopySalesLinesToTemp(SalesLineIds, TempSalesLine) then
+            exit;
+        CollectPinnedLines(TempSalesLine, PinnedLineNos);
+        SpreadQuantityOverLines(TempSalesLine, PinnedLineNos, FulfilledQuantity, TargetQtyByLineNo);
+        ApplyShippedQuantities(SalesLineJsonToken, SalesHeader, LogEntry, ShopifyOrderLineId, TempSalesLine, PinnedLineNos, TargetQtyByLineNo, NewLocationByLineNo, AddedLocationCodes, AddedQuantities);
+    end;
+
+    local procedure CopySalesLinesToTemp(SalesLineIds: List of [RecordId]; var TempSalesLine: Record "Sales Line" temporary): Boolean
+    var
+        SalesLine: Record "Sales Line";
+        SalesLineId: RecordId;
+    begin
+        foreach SalesLineId in SalesLineIds do begin
+            SalesLine.Get(SalesLineId);
+            TempSalesLine := SalesLine;
+            TempSalesLine.Insert();
+        end;
+        exit(not TempSalesLine.IsEmpty());
+    end;
+
+    local procedure SpreadQuantityOverLines(var TempSalesLine: Record "Sales Line" temporary; PinnedLineNos: List of [Integer]; TotalQty: Decimal; var TargetQtyByLineNo: Dictionary of [Integer, Decimal])
+    var
+        LineQty: Decimal;
+        QtyLeft: Decimal;
+        LeftoverLineNo: Integer;
+    begin
+        Clear(TargetQtyByLineNo);
+        QtyLeft := TotalQty;
+        TempSalesLine.FindSet();
+        repeat
+            TargetQtyByLineNo.Add(TempSalesLine."Line No.", TempSalesLine."Quantity Shipped");
+            QtyLeft -= TempSalesLine."Quantity Shipped";
+        until TempSalesLine.Next() = 0;
+        if QtyLeft <= 0 then
+            exit;
+
+        TempSalesLine.FindSet();
+        repeat
+            LineQty := TempSalesLine.Quantity - TempSalesLine."Quantity Shipped";
+            if LineQty > QtyLeft then
+                LineQty := QtyLeft;
+            if LineQty > 0 then begin
+                TargetQtyByLineNo.Set(TempSalesLine."Line No.", TargetQtyByLineNo.Get(TempSalesLine."Line No.") + LineQty);
+                QtyLeft -= LineQty;
+            end;
+        until (TempSalesLine.Next() = 0) or (QtyLeft = 0);
+        if QtyLeft > 0 then begin
+            LeftoverLineNo := FirstUnpinnedLineNo(TempSalesLine, PinnedLineNos);
+            TargetQtyByLineNo.Set(LeftoverLineNo, TargetQtyByLineNo.Get(LeftoverLineNo) + QtyLeft);
+        end;
+    end;
+
+    local procedure ResizeSplitLinesWithoutFulfillment(SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; ShopifyOrderLineId: Text[30]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        SalesLine: Record "Sales Line";
+        TempSalesLine: Record "Sales Line" temporary;
+        SalesLineIds: List of [RecordId];
+        TargetQtyByLineNo: Dictionary of [Integer, Decimal];
+        AllocatedDiscount: Decimal;
+        AmountRoundingPrecision: Decimal;
+        LineQty: Decimal;
+        TotalDiscount: Decimal;
+        TotalQty: Decimal;
+        LinesLeftWithQty: Integer;
+        PinnedLineNos: List of [Integer];
+    begin
+        if LogEntry."Document Type" <> LogEntry."Document Type"::Order then
+            exit;
+        GetDocumentSalesLinesForOrderLine(SalesHeader, ShopifyOrderLineId, SalesLineIds);
+        if not CopySalesLinesToTemp(SalesLineIds, TempSalesLine) then
+            exit;
+        CollectPinnedLines(TempSalesLine, PinnedLineNos);
+        if not SizeSplitLinesByLocation(SalesLineJsonToken, SalesHeader, LogEntry, TempSalesLine, TargetQtyByLineNo, FulfillmentCache) then
+            SpreadQuantityOverLines(TempSalesLine, PinnedLineNos, _SpfyAPIOrderHelper.LineOrderedQuantity(SalesLineJsonToken), TargetQtyByLineNo);
+
+        TempSalesLine.FindSet();
+        repeat
+            CountLineQuantity(FinalLineQuantity(TempSalesLine, TargetQtyByLineNo.Get(TempSalesLine."Line No."), PinnedLineNos), TotalQty, LinesLeftWithQty);
+        until TempSalesLine.Next() = 0;
+        TotalDiscount := CalcProratedLineDiscount(SalesLineJsonToken, TotalQty, _SpfyAPIOrderHelper.LineDiscountBaseQuantity(SalesLineJsonToken));
+        AmountRoundingPrecision := CurrencyAmountRoundingPrecision(SalesHeader."Currency Code");
+
+        TempSalesLine.FindSet();
+        repeat
+            SalesLine.Get(TempSalesLine."Document Type", TempSalesLine."Document No.", TempSalesLine."Line No.");
+            LineQty := FinalLineQuantity(TempSalesLine, TargetQtyByLineNo.Get(SalesLine."Line No."), PinnedLineNos);
+            ResizeSplitLine(SalesLine, SalesLineJsonToken, SalesHeader, LogEntry, LineQty, LineDiscountShare(TotalDiscount, LineQty, TotalQty, AmountRoundingPrecision, LinesLeftWithQty, AllocatedDiscount));
+        until TempSalesLine.Next() = 0;
+    end;
+
+    local procedure SizeSplitLinesByLocation(SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var TempSalesLine: Record "Sales Line" temporary; var TargetQtyByLineNo: Dictionary of [Integer, Decimal]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean
+    var
+        LocationCodes: List of [Code[10]];
+        Quantities: List of [Decimal];
+        QtyByLocation: Dictionary of [Code[10], Decimal];
+        LocationCode: Code[10];
+        LineQty: Decimal;
+        LocationIndex: Integer;
+    begin
+        if not BuildFulfillmentLocationSplit(SalesLineJsonToken, LogEntry, Enum::"NPR Ecom Sales Line Type"::Item, SalesHeader."Location Code", LocationCodes, Quantities, FulfillmentCache) then
+            exit(false);
+        for LocationIndex := 1 to LocationCodes.Count() do begin
+            LocationCode := LocationCodes.Get(LocationIndex);
+            if LocationCode = '' then
+                LocationCode := SalesHeader."Location Code";
+            AddShippedQuantity(QtyByLocation, LocationCode, Quantities.Get(LocationIndex));
+        end;
+
+        Clear(TargetQtyByLineNo);
+        TempSalesLine.FindSet();
+        repeat
+            LineQty := TakeAllShippedQuantity(QtyByLocation, TempSalesLine."Location Code");
+            if LineQty < TempSalesLine."Quantity Shipped" then
+                exit(false);
+            TargetQtyByLineNo.Add(TempSalesLine."Line No.", LineQty);
+        until TempSalesLine.Next() = 0;
+        foreach LineQty in QtyByLocation.Values() do
+            if LineQty <> 0 then
+                exit(false);
+        exit(true);
+    end;
+
+    local procedure ResizeSplitLine(var SalesLine: Record "Sales Line"; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; LineQty: Decimal; LineDiscountAmount: Decimal)
+    var
+        PrevSalesLine: Text;
+    begin
+        PrevSalesLine := Format(SalesLine);
+        if SalesLine.Quantity <> LineQty then
+            SalesLine.Validate(Quantity, LineQty);
+        GetGLSetup();
+        OrderMgt.SetOrderLineUnitPriceAndDiscount(
+            SalesHeader, LogEntry."Store Code",
+            Round(JsonHelper.GetJDecimal(SalesLineJsonToken, 'originalUnitPriceSet.presentmentMoney.amount', true), GLSetup."Unit-Amount Rounding Precision"),
+            LineDiscountAmount, SalesLine);
+        if SalesLine."Qty. to Ship" <> 0 then
+            SalesLine.Validate("Qty. to Ship", 0);
+        if SalesLine."Qty. to Invoice" <> 0 then
+            SalesLine.Validate("Qty. to Invoice", 0);
+        if Format(SalesLine) <> PrevSalesLine then
+            SalesLine.Modify(true);
+    end;
+
+    local procedure SingleFulfillmentLocation(ShopifyStoreCode: Code[20]; ItemNo: Code[20]; ShopifyOrderLineId: Text[30]; DocumentLocationCode: Code[10]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Code[10]
+    var
+        Item: Record Item;
+        TempAssignedLocations: Record "NPR Spfy Fulfillment Buffer" temporary;
+    begin
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(ShopifyStoreCode) then
+            exit('');
+        if not Item.Get(ItemNo) then
+            exit('');
+        if not CanUseFulfillmentLocation(Item) then
+            exit('');
+        if not FulfillmentCache.GetAssignedLocations(ShopifyOrderLineId, TempAssignedLocations) then
+            exit('');
+        if TempAssignedLocations.Count() <> 1 then
+            exit('');
+        TempAssignedLocations.FindFirst();
+        exit(_SpfyStoreLinkMgt.GetLocationCodeFromShopifyLocationID(ShopifyStoreCode, TempAssignedLocations."Location ID", DocumentLocationCode));
     end;
 
     local procedure GetSalesLineByOrderLineId(var SalesLineByOrderLineId: Dictionary of [Text[30], RecordId]; OrderLineId: Text[30]; var SalesLine: Record "Sales Line"): Boolean
@@ -953,7 +1658,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         exit(true);
     end;
 
-    local procedure ResetQuantitiesForLineWithoutFulfillment(OrderLineId: Text[30]; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var SalesLineByOrderLineId: Dictionary of [Text[30], RecordId]; var SalesLine: Record "Sales Line"; IsCreatePath: Boolean): Boolean
+    local procedure ResetQuantitiesForLineWithoutFulfillment(OrderLineId: Text[30]; SalesLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var SalesLineByOrderLineId: Dictionary of [Text[30], RecordId]; var SalesLine: Record "Sales Line"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"; IsCreatePath: Boolean): Boolean
     var
         SalesLineRecId: RecordId;
         OrderedQty: Decimal;
@@ -966,6 +1671,11 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         SalesLine.Get(SalesLineRecId);
         if IsCreatePath and IsVirtualItemSalesLine(SalesLine) then
             exit(true);
+        if _SplitOrderLineIds.Contains(OrderLineId) then begin
+            ResizeSplitLinesWithoutFulfillment(SalesLineJsonToken, SalesHeader, LogEntry, OrderLineId, FulfillmentCache);
+            SalesLine.Get(SalesLineRecId);
+            exit(true);
+        end;
         OrderedQty := QuantityForLineWithoutFulfillment(SalesLineJsonToken, LogEntry, SalesLine, QuantityTakenFromShopify);
         PrevSalesLine := Format(SalesLine);
 
@@ -1100,7 +1810,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         GLSetupRetrieved := true;
     end;
 
-    local procedure ProcessShippingLine(ShippingLineJsonToken: JsonToken; SalesHeader: Record "Sales Header")
+    local procedure ProcessShippingLine(ShippingLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; ShopifyStoreCode: Code[20])
     var
         SalesLine: Record "Sales Line";
         ShopifyAssignedID: Record "NPR Spfy Assigned ID";
@@ -1111,7 +1821,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             exit;
 
         if not GetShippingLineAssignedId(ShippingLineJsonToken, ShopifyAssignedID) then begin
-            if AddNewShippingLine(SalesLine, ShippingLineJsonToken, SalesHeader) then
+            if AddNewShippingLine(SalesLine, ShippingLineJsonToken, SalesHeader, ShopifyStoreCode) then
                 exit;
         end;
 
@@ -1129,7 +1839,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         exit(ShopifyAssignedID.FindFirst());
     end;
 
-    local procedure AddNewShippingLine(SalesLine: Record "Sales Line"; ShippingLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"): Boolean
+    local procedure AddNewShippingLine(SalesLine: Record "Sales Line"; ShippingLineJsonToken: JsonToken; SalesHeader: Record "Sales Header"; ShopifyStoreCode: Code[20]): Boolean
     var
         ShipmentMapping: Record "NPR Magento Shipment Mapping";
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
@@ -1164,6 +1874,8 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             SalesLine."Description 2" := CopyStr(ShipmentFeeTitle, MaxStrLen(SalesLine.Description) + 1, MaxStrLen(SalesLine."Description 2"));
         end;
         SalesLine.Modify(true);
+        if SpfyIntegrationMgt.IsSetLocationFromFulfillment(ShopifyStoreCode) then
+            _SpfyEcomSalesDocPrcssr.ClearLocationOnNonInventoryLine(SalesLine);
         SpfyAssignedIDMgt.AssignShopifyID(SalesLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", OrderMgt.GetNumericId(JsonHelper.GetJText(ShippingLineJsonToken, 'id', true)), false);
         SpfyIntegrationEvents.OnAfterUpdateSalesLineShipmentFee(SalesHeader, SalesLine, true);
         exit(true);
@@ -1189,12 +1901,120 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             Error(NoArrayErr, 'lineItems');
     end;
 
-    local procedure ProcessEcommerceSalesLine(SalesLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    internal procedure ProcessEcommerceSalesLine(SalesLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     var
         LineType: Enum "NPR Ecom Sales Line Type";
+        LocationCodes: List of [Code[10]];
+        Quantities: List of [Decimal];
     begin
         LineType := EvaluateLineType(SalesLineJsonToken);
+        if BuildFulfillmentLocationSplit(SalesLineJsonToken, LogEntry, LineType, _IncEcomSalesDocUtils.GetSalesLocationCode(EcomSalesHeader), LocationCodes, Quantities, FulfillmentCache) then begin
+            InsertFulfillmentLocationSalesLines(SalesLineJsonToken, EcomSalesHeader, LogEntry, LineType, LocationCodes, Quantities, FulfillmentCache);
+            exit;
+        end;
         InsertEcommerceSalesLine(SalesLineJsonToken, EcomSalesHeader, LogEntry, LineType, FulfillmentCache);
+    end;
+
+    internal procedure BuildFulfillmentLocationSplit(SalesLineJsonToken: JsonToken; LogEntry: Record "NPR Spfy Event Log Entry"; LineType: Enum "NPR Ecom Sales Line Type"; DocumentLocationCode: Code[10]; var LocationCodes: List of [Code[10]]; var Quantities: List of [Decimal]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Boolean
+    var
+        TempAssignedLocations: Record "NPR Spfy Fulfillment Buffer" temporary;
+        AssignedQty: Decimal;
+        LocationQty: Decimal;
+        TotalQty: Decimal;
+        ShopifyOrderLineId: Text[30];
+    begin
+        Clear(LocationCodes);
+        Clear(Quantities);
+
+        if LineType <> LineType::Item then
+            exit(false);
+        if not SpfyIntegrationMgt.IsSetLocationFromFulfillment(LogEntry."Store Code") then
+            exit(false);
+
+        ShopifyOrderLineId := OrderMgt.GetNumericId(JsonHelper.GetJText(SalesLineJsonToken, 'id', true));
+        if not FulfillmentCache.GetAssignedLocations(ShopifyOrderLineId, TempAssignedLocations) then
+            exit(false);
+        if not LineCanUseFulfillmentLocation(LogEntry."Store Code", SalesLineJsonToken) then
+            exit(false);
+
+        TotalQty := OrderLineQuantity(SalesLineJsonToken, ShopifyOrderLineId, FulfillmentCache);
+        if TotalQty <= 0 then
+            exit(false);
+
+        TempAssignedLocations.FindSet();
+        repeat
+            LocationQty := TempAssignedLocations."Fulfilled Quantity" + TempAssignedLocations."Fulfillable Quantity";
+            if LocationQty > 0 then begin
+                AddLocationQuantity(LocationCodes, Quantities, _SpfyStoreLinkMgt.GetLocationCodeFromShopifyLocationID(LogEntry."Store Code", TempAssignedLocations."Location ID", DocumentLocationCode), LocationQty);
+                AssignedQty += LocationQty;
+            end;
+        until TempAssignedLocations.Next() = 0;
+
+        if AssignedQty > TotalQty then
+            exit(false);
+        if AssignedQty < TotalQty then
+            AddLocationQuantity(LocationCodes, Quantities, '', TotalQty - AssignedQty);
+
+        if LocationCodes.Count() = 0 then
+            exit(false);
+        exit((LocationCodes.Count() > 1) or (LocationCodes.Get(1) <> ''));
+    end;
+
+    local procedure AddLocationQuantity(var LocationCodes: List of [Code[10]]; var Quantities: List of [Decimal]; LocationCode: Code[10]; Quantity: Decimal)
+    var
+        LocationIndex: Integer;
+    begin
+        LocationIndex := LocationCodes.IndexOf(LocationCode);
+        if LocationIndex > 0 then begin
+            Quantities.Set(LocationIndex, Quantities.Get(LocationIndex) + Quantity);
+            exit;
+        end;
+        LocationCodes.Add(LocationCode);
+        Quantities.Add(Quantity);
+    end;
+
+    local procedure LineCanUseFulfillmentLocation(ShopifyStoreCode: Code[20]; SalesLineJsonToken: JsonToken): Boolean
+    var
+        Item: Record Item;
+        ItemVariant: Record "Item Variant";
+        SpfyItemMgt: Codeunit "NPR Spfy Item Mgt.";
+        Sku: Text;
+    begin
+        if not SpfyItemMgt.ParseItemForDocumentImport(ShopifyStoreCode, SalesLineJsonToken, ItemVariant, Item, Sku) then
+            exit(false);
+        exit(CanUseFulfillmentLocation(Item));
+    end;
+
+    local procedure InsertFulfillmentLocationSalesLines(SalesLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; LineType: Enum "NPR Ecom Sales Line Type"; LocationCodes: List of [Code[10]]; Quantities: List of [Decimal]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    var
+        AllocatedDiscount: Decimal;
+        AmountRoundingPrecision: Decimal;
+        LineDiscountAmount: Decimal;
+        LocationQty: Decimal;
+        TotalDiscount: Decimal;
+        TotalQty: Decimal;
+        LinesLeftWithQty: Integer;
+        LocationIndex: Integer;
+    begin
+        foreach LocationQty in Quantities do
+            CountLineQuantity(LocationQty, TotalQty, LinesLeftWithQty);
+        TotalDiscount := CalcProratedLineDiscount(SalesLineJsonToken, TotalQty, _SpfyAPIOrderHelper.LineDiscountBaseQuantity(SalesLineJsonToken));
+        AmountRoundingPrecision := CurrencyAmountRoundingPrecision(EcomSalesHeader."Currency Code");
+
+        for LocationIndex := 1 to LocationCodes.Count() do begin
+            LocationQty := Quantities.Get(LocationIndex);
+            LineDiscountAmount := LineDiscountShare(TotalDiscount, LocationQty, TotalQty, AmountRoundingPrecision, LinesLeftWithQty, AllocatedDiscount);
+            InsertEcommerceSalesLine(SalesLineJsonToken, EcomSalesHeader, LogEntry, LineType, LocationCodes.Get(LocationIndex), LocationQty, LineDiscountAmount, FulfillmentCache);
+        end;
+    end;
+
+    local procedure OrderLineQuantity(SalesLineJsonToken: JsonToken; ShopifyOrderLineId: Text[30]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache"): Decimal
+    var
+        TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary;
+    begin
+        if not FulfillmentCache.GetLineFromCache(ShopifyOrderLineId, TempSpfyFulfillmentBuffer) then
+            TempSpfyFulfillmentBuffer.Init();
+        exit(_SpfyAPIOrderHelper.LineOpenQuantity(SalesLineJsonToken) + TempSpfyFulfillmentBuffer."Fulfilled Quantity");
     end;
 
     local procedure IsProductRemoved(SalesLineJsonToken: JsonToken): Boolean
@@ -1224,6 +2044,11 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     end;
 
     local procedure InsertEcommerceSalesLine(SalesLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; LineType: Enum "NPR Ecom Sales Line Type"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    begin
+        InsertEcommerceSalesLine(SalesLineJsonToken, EcomSalesHeader, LogEntry, LineType, '', 0, 0, FulfillmentCache);
+    end;
+
+    local procedure InsertEcommerceSalesLine(SalesLineJsonToken: JsonToken; EcomSalesHeader: Record "NPR Ecom Sales Header"; LogEntry: Record "NPR Spfy Event Log Entry"; LineType: Enum "NPR Ecom Sales Line Type"; LocationCode: Code[10]; SplitQuantity: Decimal; SplitDiscountAmount: Decimal; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     var
         IncEcomSalesLine: Record "NPR Ecom Sales Line";
         PropertyDict: Dictionary of [Text, Text];
@@ -1233,8 +2058,9 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         IncEcomSalesLine."External Document No." := EcomSalesHeader."External No.";
         IncEcomSalesLine."Document Entry No." := EcomSalesHeader."Entry No.";
         IncEcomSalesLine.Type := LineType;
+        IncEcomSalesLine."Location Code" := LocationCode;
         IncEcomSalesLine."Line No." := _IncEcomSalesDocUtils.GetSalesDocLastSalesLineLineNo(EcomSalesHeader) + 10000;
-        ParseEcommerceSalesLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, PropertyDict, FulfillmentCache);
+        ParseEcommerceSalesLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, SplitQuantity, SplitDiscountAmount, PropertyDict, FulfillmentCache);
         SpfyIntegrationEvents.OnBeforeInsertEcommerceSalesLine(SalesLineJsonToken, EcomSalesHeader, IncEcomSalesLine);
         IncEcomSalesLine.Insert(true);
         if IncEcomSalesLine.Type = IncEcomSalesLine.Type::Voucher then
@@ -1285,13 +2111,13 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
             end;
     end;
 
-    local procedure PopulateItemLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    local procedure PopulateItemLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; SplitQuantity: Decimal; SplitDiscountAmount: Decimal; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     begin
         ResolveItem(LogEntry."Store Code", SalesLineJsonToken, IncEcomSalesLine);
 
         case IncEcomSalesLine.Subtype of
             IncEcomSalesLine.Subtype::Item:
-                DeserializeItemLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, FulfillmentCache);
+                DeserializeItemLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, SplitQuantity, SplitDiscountAmount, FulfillmentCache);
             IncEcomSalesLine.Subtype::Ticket:
                 DeserializeTicketLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, FulfillmentCache);
             IncEcomSalesLine.Subtype::Membership:
@@ -1323,21 +2149,20 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
     local procedure DeserializeTicketLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var EcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     begin
-        DeserializeItemLine(EcomSalesHeader, SalesLineJsonToken, EcomSalesLine, LogEntry, FulfillmentCache);
+        DeserializeItemLine(EcomSalesHeader, SalesLineJsonToken, EcomSalesLine, LogEntry, 0, 0, FulfillmentCache);
         SetTicketReservationLineId(SalesLineJsonToken, EcomSalesLine);
     end;
 
-    local procedure DeserializeItemLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
-    var
-        TempSpfyFulfillmentBuffer: Record "NPR Spfy Fulfillment Buffer" temporary;
+    local procedure DeserializeItemLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; SplitQuantity: Decimal; SplitDiscountAmount: Decimal; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     begin
-        if not FulfillmentCache.GetLineFromCache(IncEcomSalesLine."Shopify ID", TempSpfyFulfillmentBuffer) then
-            TempSpfyFulfillmentBuffer.Init();
 #pragma warning disable AA0139
-        IncEcomSalesLine.Quantity := _SpfyAPIOrderHelper.LineOpenQuantity(SalesLineJsonToken) + TempSpfyFulfillmentBuffer."Fulfilled Quantity";
+        if SplitQuantity > 0 then
+            IncEcomSalesLine.Quantity := SplitQuantity
+        else
+            IncEcomSalesLine.Quantity := OrderLineQuantity(SalesLineJsonToken, IncEcomSalesLine."Shopify ID", FulfillmentCache);
         IncEcomSalesLine.Description := JsonHelper.GetJText(SalesLineJsonToken, 'title', MaxStrLen(IncEcomSalesLine.Description), true);
         IncEcomSalesLine."Description 2" := JsonHelper.GetJText(SalesLineJsonToken, 'variantTitle', MaxStrLen(IncEcomSalesLine."Description 2"), false);
-        PopulateAmounts(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry);
+        PopulateAmounts(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, SplitQuantity, SplitDiscountAmount);
 #pragma warning restore AA0139
     end;
 
@@ -1599,12 +2424,20 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
     end;
 
     local procedure PopulateAmounts(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry")
-    var
-        TotalQty: Decimal;
     begin
-        TotalQty := _SpfyAPIOrderHelper.LineDiscountBaseQuantity(SalesLineJsonToken);
+        PopulateAmounts(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, 0, 0);
+    end;
+
+    local procedure PopulateAmounts(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; SplitQuantity: Decimal; SplitDiscountAmount: Decimal)
+    var
+        LineDiscountAmount: Decimal;
+    begin
+        if SplitQuantity > 0 then
+            LineDiscountAmount := SplitDiscountAmount
+        else
+            LineDiscountAmount := CalcLineDiscountAmount(SalesLineJsonToken, IncEcomSalesLine, _SpfyAPIOrderHelper.LineDiscountBaseQuantity(SalesLineJsonToken));
         SetOrderLineUnitPriceAndDiscount(EcomSalesHeader, LogEntry."Store Code", JsonHelper.GetJDecimal(SalesLineJsonToken, 'originalUnitPriceSet.presentmentMoney.amount', true),
-            CalcLineDiscountAmount(SalesLineJsonToken, IncEcomSalesLine, TotalQty), IncEcomSalesLine);
+            LineDiscountAmount, IncEcomSalesLine);
         IncEcomSalesLine."Line Amount" := IncEcomSalesLine."Unit Price" * IncEcomSalesLine.Quantity - IncEcomSalesLine."Line Discount Amount";
         IncEcomSalesLine."VAT %" := CalculateVAT(SalesLineJsonToken);
     end;
@@ -1673,7 +2506,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         RecordLink.Modify(true);
     end;
 
-    local procedure ParseEcommerceSalesLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; var PropertyDict: Dictionary of [Text, Text]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
+    local procedure ParseEcommerceSalesLine(EcomSalesHeader: Record "NPR Ecom Sales Header"; SalesLineJsonToken: JsonToken; var IncEcomSalesLine: Record "NPR Ecom Sales Line"; LogEntry: Record "NPR Spfy Event Log Entry"; SplitQuantity: Decimal; SplitDiscountAmount: Decimal; var PropertyDict: Dictionary of [Text, Text]; var FulfillmentCache: Codeunit "NPR Spfy Fulfillment Cache")
     var
         NotSupportedLineTypeErr: Label '%1 %2 is not supported', Comment = '%1=IncEcomSalesLine.FieldCaption(Type);%2=IncEcomSalesLine.Type';
     begin
@@ -1681,7 +2514,7 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
 
         case IncEcomSalesLine.Type of
             IncEcomSalesLine.Type::Item:
-                PopulateItemLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, FulfillmentCache);
+                PopulateItemLine(EcomSalesHeader, SalesLineJsonToken, IncEcomSalesLine, LogEntry, SplitQuantity, SplitDiscountAmount, FulfillmentCache);
             IncEcomSalesLine.Type::Voucher:
                 PopulateVoucherLine(SalesLineJsonToken, IncEcomSalesLine, LogEntry, PropertyDict);
             IncEcomSalesLine.Type::"Shipment Fee":
@@ -2203,12 +3036,14 @@ codeunit 6248587 "NPR Spfy Ecom Sales Doc Import"
         JsonHelper: Codeunit "NPR Json Helper";
         _SpfyEcomSalesDocPrcssr: Codeunit "NPR Spfy Event Log DocProcessr";
         _SpfyAPIOrderHelper: Codeunit "NPR Spfy Order ApiHelper";
+        _SpfyStoreLinkMgt: Codeunit "NPR Spfy Store Link Mgt.";
         _IncEcomSalesDocUtils: Codeunit "NPR Ecom Sales Doc Utils";
         _SpfyCardDetailsMgt: Codeunit "NPR Spfy Card Details Mgt.";
         SpfyIntegrationEvents: Codeunit "NPR Spfy Integration Events";
         SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
         OrderMgt: Codeunit "NPR Spfy Order Mgt.";
         _TicketReservationLineIds: Dictionary of [Text, Guid];
+        _SplitOrderLineIds: List of [Text[30]];
         _TicketLineIdsFromAttributes: Boolean;
         GLSetupRetrieved: Boolean;
         NoArrayErr: Label 'The %1 property is not an array.', Locked = true;

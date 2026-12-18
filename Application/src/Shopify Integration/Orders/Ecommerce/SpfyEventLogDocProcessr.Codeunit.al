@@ -664,6 +664,36 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
         end;
     end;
 
+    internal procedure IsSetLocationFromFulfillment(EcomSalesHeader: Record "NPR Ecom Sales Header"): Boolean
+    var
+        ShopifyStore: Record "NPR Spfy Store";
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+    begin
+        if not GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry) then
+            exit(false);
+        ShopifyStore.SetLoadFields("Set Location from Fulfillment");
+        if not ShopifyStore.Get(SpfyEventLogEntry."Store Code") then
+            exit(false);
+        exit(ShopifyStore."Set Location from Fulfillment");
+    end;
+
+    internal procedure ClearLocationOnNonInventoryLine(var SalesLine: Record "Sales Line")
+    var
+        Item: Record Item;
+    begin
+        if SalesLine."Location Code" = '' then
+            exit;
+        if SalesLine.Type = SalesLine.Type::Item then begin
+            Item.SetLoadFields(Type);
+            if not Item.Get(SalesLine."No.") then
+                exit;
+            if Item.Type = Item.Type::Inventory then
+                exit;
+        end;
+        SalesLine.Validate("Location Code", '');
+        SalesLine.Modify(true);
+    end;
+
     internal procedure AssignShopifyIdToSalesLine(var SalesLine: Record "Sales Line"; EcomSalesLine: Record "NPR Ecom Sales Line")
     var
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
