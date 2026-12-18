@@ -1010,4 +1010,40 @@
         SeatingWPLinkQry.Open();
         exit(SeatingWPLinkQry.Read());
     end;
+
+    internal procedure GetOrderedItems(PadIds: List of [Guid]; var TempItems: Record "NPR NPRE W.Pad.Line Out.Buffer" temporary; var CategoryByItem: Dictionary of [Code[20], Code[20]])
+    var
+        TempEmpty: Record "NPR NPRE W.Pad.Line Out.Buffer" temporary;
+        Items: Query "NPR NPRE Ordered Pad Items";
+        PadId: Guid;
+        PadFilter: TextBuilder;
+        EntryNo: Integer;
+    begin
+        TempItems.Copy(TempEmpty, true);
+        Clear(CategoryByItem);
+        if PadIds.Count() = 0 then
+            exit;
+
+        foreach PadId in PadIds do begin
+            if PadFilter.Length() > 0 then
+                PadFilter.Append('|');
+            PadFilter.Append(Format(PadId));
+        end;
+        Items.SetFilter(PadId, PadFilter.ToText());
+        Items.Open();
+        while Items.Read() do begin
+            EntryNo += 1;
+            TempItems.Init();
+            TempItems."Entry No." := EntryNo;
+            TempItems."Waiter Pad No." := Items.PadNo;
+            TempItems."No." := Items.ItemNo;
+            TempItems."Variant Code" := Items.VariantCode;
+            TempItems."Unit of Measure Code" := Items.UnitCode;
+            TempItems.Description := Items.Description;
+            TempItems.Quantity := Items.Quantity;
+            TempItems.Insert();
+            CategoryByItem.Set(Items.ItemNo, Items.CategoryCode);
+        end;
+        Items.Close();
+    end;
 }

@@ -15,7 +15,7 @@ codeunit 85156 "NPR POS Page Stack"
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Page Stack Check", 'OnCurrentStackWasStartedByPOSTriggerPublisher', '', false, false)]
     local procedure OnCurrentStackWasStartedByPOSTrigger(var Result: Boolean)
     begin
-        Result := _IsPOSStack;
+        Result := Result or _IsPOSStack;
     end;
 
 }

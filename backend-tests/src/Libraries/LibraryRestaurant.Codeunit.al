@@ -100,6 +100,17 @@ codeunit 85242 "NPR Library - Restaurant"
         Seating.Insert(true);
     end;
 
+    procedure SetupRestaurantForKitchenOrders(var POSUnit: Record "NPR POS Unit"; var RestaurantCode: Code[20]; var SeatingCode: Code[20])
+    var
+        Seating: Record "NPR NPRE Seating";
+        Location: Record "NPR NPRE Seating Location";
+    begin
+        SetupRestaurantForKitchenOrders(POSUnit, Seating);
+        Location.Get(Seating."Seating Location");
+        RestaurantCode := Location."Restaurant Code";
+        SeatingCode := Seating.Code;
+    end;
+
     procedure SetupRestaurantForKitchenOrders(var POSUnit: Record "NPR POS Unit"; var Seating: Record "NPR NPRE Seating")
     var
         RestaurantSetup: Record "NPR NPRE Restaurant Setup";
@@ -454,6 +465,14 @@ codeunit 85242 "NPR Library - Restaurant"
         ServiceFlowProfile.Validate("Close Waiter Pad On", CloseWaiterPadOn);
         ServiceFlowProfile."Only if Fully Paid" := OnlyIfFullyPaid;
         ServiceFlowProfile.Modify(true);
+    end;
+
+    procedure SetRestaurantAutoSaveOnSaleEnd(RestaurantCode: Code[20]; AutoSave: Boolean)
+    var
+        Restaurant: Record "NPR NPRE Restaurant";
+    begin
+        Restaurant.Get(RestaurantCode);
+        SetAutoSaveToWaiterPadOnSaleEnd(Restaurant."Service Flow Profile", AutoSave);
     end;
 
     procedure SetAutoSaveToWaiterPadOnSaleEnd(ServiceFlowProfileCode: Code[20]; AutoSave: Boolean)

@@ -5,6 +5,7 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
     Subtype = Test;
 
     var
+        _RestaurantAPI: Codeunit "NPR NPRE Restaurant API";
         _POSPaymentMethod: Record "NPR POS Payment Method";
         _POSStore: Record "NPR POS Store";
         _POSUnit: Record "NPR POS Unit";
@@ -14,6 +15,1014 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
         _LibraryRestaurant: Codeunit "NPR Library - Restaurant";
         _POSSession: Codeunit "NPR POS Session";
         _Initialized: Boolean;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure AutoSaveUsesSeatingBeforePOSRestaurant()
+    var
+        OtherRestaurant: Record "NPR NPRE Restaurant";
+        OtherProfile: Record "NPR NPRE Serv.Flow Profile";
+        Location: Record "NPR NPRE Seating Location";
+        Seating: Record "NPR NPRE Seating";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        Setup: Codeunit "NPR POS Setup";
+    begin
+        // [SCENARIO] The seating's restaurant determines auto-save when a table is selected. Otherwise, the POS restaurant does.
+        // [GIVEN] The POS restaurant auto-saves, another restaurant does not.
+        InitializeFastFoodScenario(Seating, WaiterPad);
+        _POSSession.GetSetup(Setup);
+        _LibraryRestaurant.CreateServiceFlowProfile(OtherProfile);
+        _LibraryRestaurant.SetAutoSaveToWaiterPadOnSaleEnd(OtherProfile.Code, false);
+        _LibraryRestaurant.CreateRestaurant(OtherRestaurant, OtherProfile.Code);
+        _LibraryRestaurant.CreateSeatingLocation(Location, OtherRestaurant.Code);
+        _LibraryRestaurant.CreateSeating(Seating, Location.Code);
+
+        // [THEN] The selected table takes precedence and changes are read on each call.
+        _Assert.IsFalse(_RestaurantAPI.IsWaiterPadAutoSaveEnabled(Seating.Code, Setup), 'Use the table restaurant.');
+        _Assert.IsTrue(_RestaurantAPI.IsWaiterPadAutoSaveEnabled('', Setup), 'Use the POS restaurant without a table.');
+        _LibraryRestaurant.SetAutoSaveToWaiterPadOnSaleEnd(OtherProfile.Code, true);
+        _Assert.IsTrue(_RestaurantAPI.IsWaiterPadAutoSaveEnabled(Seating.Code, Setup), 'Read the updated profile.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure AutoSaveUsesDefaultProfileWithoutRestaurant()
+    var
+        RestaurantSetup: Record "NPR NPRE Restaurant Setup";
+        Seating: Record "NPR NPRE Seating";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        Setup: Codeunit "NPR POS Setup";
+    begin
+        // [SCENARIO] Auto-save follows the default service flow profile when neither the seating nor the POS has a restaurant.
+        // [GIVEN] Neither the seating nor the POS has a restaurant.
+        InitializeGlobalRestaurantSetupScenario(Seating, WaiterPad, '', '');
+        _POSSession.GetSetup(Setup);
+        RestaurantSetup.Get();
+
+        // [THEN] Both paths inherit the default service flow profile.
+        _Assert.IsTrue(_RestaurantAPI.IsWaiterPadAutoSaveEnabled(Seating.Code, Setup), 'Use the default for the seating.');
+        _LibraryRestaurant.SetAutoSaveToWaiterPadOnSaleEnd(RestaurantSetup."Default Service Flow Profile", false);
+        _Assert.IsFalse(_RestaurantAPI.IsWaiterPadAutoSaveEnabled('', Setup), 'Use the default for the POS.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleBillsOnlySelectedQuantityAfterRepeatedSave()
+    var
+        PostedLine: Record "NPR POS Entry Sales Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SaleLine: Record "NPR POS Sale Line";
+        Seating: Record "NPR NPRE Seating";
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        // [SCENARIO] Saving the same partial selection twice is idempotent.
+        // [GIVEN] One of two units is saved to the pad.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateItemSaleLine(Item, 2);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, 1);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        FindWaiterPadItemLine(Pad."No.", Item."No.", PadLine);
+
+        // [WHEN] The cashier saves the same selection and completes payment.
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The receipt covers both units and links to one billed unit on the pad.
+        PostedLine.GetBySystemId(SaleLine.SystemId);
+        _Assert.AreEqual(2, PostedLine.Quantity, 'Both units must be paid on the receipt.');
+        PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.");
+        _Assert.AreEqual(1, PadLine.Quantity, 'Only the selected unit belongs to the pad.');
+        _Assert.AreEqual(1, PadLine."Billed Quantity", 'End Sale must bill just the selected unit.');
+        _Assert.AreEqual(1, PadLine."Billed Qty. (Base)", 'The billed base quantity must match the selected unit.');
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PadLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OrdinaryRecalledDishBillsThePostedQuantityAfterAnIncrease()
+    var
+        Item: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        POSEntry: Record "NPR POS Entry";
+        SaleLine: Record "NPR POS Sale Line";
+        Seating: Record "NPR NPRE Seating";
+    begin
+        // [SCENARIO] A normal recall uses standard billing after a quantity increase.
+        // [GIVEN] The cashier recalls an ordinary dish and increases its quantity.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(Pad);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        SaleLine.Validate(Quantity, 2);
+        SaleLine.Modify(true);
+        FindWaiterPadItemLine(Pad."No.", Item."No.", PadLine);
+
+        // [WHEN] The sale is posted.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The pad bills the posted quantity and links to the receipt.
+        PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.");
+        _Assert.AreEqual(2, PadLine."Billed Quantity", 'An ordinary transfer must keep the standard posted quantity.');
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PadLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SelectionOnPartlyBilledPadPreservesTheFirstBillAndRemainingSale()
+    var
+        Item: Record Item;
+        Seating: Record "NPR NPRE Seating";
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        FirstEntry: Record "NPR POS Entry";
+        FirstLine: Record "NPR POS Sale Line";
+        RecalledLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] A partial bill protects the remaining order from selection changes.
+        // [GIVEN] One unit has been billed and the remaining two have been recalled.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateItemSaleLine(Item, 3);
+        SaveAndRecallWaiterPad(Pad);
+        FindCurrentItemSaleLine(Item."No.", FirstLine);
+        FirstLine.Validate(Quantity, 1);
+        FirstLine.Modify(true);
+        EndCurrentSale(FirstEntry);
+
+        Pad.Get(Pad."No.");
+        _LibraryRestaurant.LoadWaiterPadIntoCurrentPOSSale(_POSSession, Pad);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Item."No.", RecalledLine);
+        Quantities.Add(RecalledLine.SystemId, 1);
+        Commit();
+
+        // [WHEN] The cashier tries to save a selection on the same pad.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The first bill, its link and the remaining POS quantity are preserved.
+        _Assert.ExpectedError('already contains billed items');
+        FindWaiterPadItemLine(Pad."No.", Item."No.", PadLine);
+        _Assert.AreEqual(3, PadLine.Quantity, 'The original order must remain intact.');
+        _Assert.AreEqual(1, PadLine."Billed Quantity", 'The first bill must be preserved.');
+        AssertExactWaiterPadLink(FirstEntry, FirstLine.SystemId, PadLine);
+        RecalledLine.GetBySystemId(RecalledLine.SystemId);
+        _Assert.AreEqual(2, RecalledLine.Quantity, 'Both unpaid units must remain on the sale.');
+        _Assert.AreEqual(RecalledLine.SystemId, PadLine."Sale Line Retail ID", 'The recall link must be preserved.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SelectedReturnIsRejectedWithoutChangingThePad()
+    var
+        Item: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] A return cannot be saved as a positive order.
+        // [GIVEN] The POS line is a return.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateItemSaleLine(Item, -1);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, -1);
+        Commit();
+
+        // [WHEN] The caller selects it for the pad.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The request fails without altering the empty pad or return.
+        _Assert.ExpectedError('Invalid selected quantity -1 for POS line ' + Format(SaleLine.SystemId));
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(Pad), 'A return cannot become a selected dish.');
+        SaleLine.GetBySystemId(SaleLine.SystemId);
+        _Assert.AreEqual(-1, SaleLine.Quantity, 'The original return must be preserved.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StaleSelectionPreservesPreviouslySelectedDish()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] A stale line ID cannot replace an existing selection.
+        // [GIVEN] A dish is already saved on the pad.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Quantities.Add(CreateGuid(), 1);
+        Commit();
+
+        // [WHEN] The caller submits an unknown POS line ID.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The original quantity and selection link survive the error.
+        _Assert.ExpectedError('The selected items have changed');
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField(Quantity, 1);
+        PadLine.TestField("Selected POS Line ID", SaleLine.SystemId);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SelectionCannotFollowTheSameSaleToAnotherPad()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] A sale cannot carry its selection to a second pad.
+        // [GIVEN] The preset pad changes after the first save.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Seating.Get(SalePOS."NPRE Pre-Set Seating Code");
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, OtherPad);
+        PreSetWaiterPadOnCurrentSale(OtherPad, Seating);
+        Quantities.Add(SaleLine.SystemId, 1);
+        Commit();
+
+        // [WHEN] The caller tries to save the same item on the new pad.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(OtherPad, SalePOS, Quantities);
+
+        // [THEN] The new pad stays empty and the original line keeps its link.
+        _Assert.ExpectedError(Pad."No.");
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(OtherPad), 'The second pad must remain empty.');
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField("Sale Line Retail ID", SaleLine.SystemId);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleBillsOriginalSelectionAfterPadChange()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] A preset pad change does not redirect billing.
+        // [GIVEN] The sale points to a new pad after a dish was selected.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Seating.Get(SalePOS."NPRE Pre-Set Seating Code");
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, OtherPad);
+        PreSetWaiterPadOnCurrentSale(OtherPad, Seating);
+
+        // [WHEN] The cashier posts without saving the selection again.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The receipt links to the original dish and the new pad stays empty.
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField("Billed Quantity", 1);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PadLine);
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(OtherPad), 'Changing the preset pad must not move the selected dish.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PartialSelectionReleasesOriginalSeatingAfterPadChange()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        Seating: Record "NPR NPRE Seating";
+        OtherSeating: Record "NPR NPRE Seating";
+        SeatingLink: Record "NPR NPRE Seat.: WaiterPadLink";
+        Item: Record Item;
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] A partial selection can finish on a different table.
+        // [GIVEN] Two of three units were selected before switching tables.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateItemSaleLine(Item, 3);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, 2);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _LibraryRestaurant.CreateSeating(OtherSeating, Seating."Seating Location");
+        _LibraryRestaurant.CreateWaiterPadForSeating(OtherSeating.Code, OtherPad);
+        PreSetWaiterPadOnCurrentSale(OtherPad, OtherSeating);
+        SeatingLink.Get(Seating.Code, Pad."No.");
+        SeatingLink.TestField(Closed, false);
+
+        // [WHEN] The cashier finishes the sale.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The original pad bills two units and releases its seating.
+        FindWaiterPadItemLine(Pad."No.", Item."No.", PadLine);
+        PadLine.TestField("Billed Quantity", 2);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PadLine);
+        AssertWaiterPadClosed(Pad);
+        SeatingLink.Get(Seating.Code, Pad."No.");
+        SeatingLink.TestField(Closed, true);
+        AssertWaiterPadClosed(OtherPad);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SelectedLineRejectsChangedUnitOfMeasure()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Item: Record Item;
+        ItemUnitOfMeasure: Record "Item Unit of Measure";
+        Quantities: Dictionary of [Guid, Decimal];
+        OriginalUnit: Code[10];
+    begin
+        // [SCENARIO] A selected quantity cannot be reinterpreted in another sales unit.
+        // [GIVEN] The POS unit of measure changes after the first save.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        OriginalUnit := SaleLine."Unit of Measure Code";
+        Item.Get(SaleLine."No.");
+        _LibraryRestaurant.CreateItemSalesUnitOfMeasure(Item, ItemUnitOfMeasure, 3);
+        SaleLine.Validate("Unit of Measure Code", ItemUnitOfMeasure.Code);
+        SaleLine.Modify(true);
+        Quantities.Add(SaleLine.SystemId, 1);
+        Commit();
+
+        // [WHEN] The caller resubmits the selection.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The save fails and the original pad unit, quantity and link remain intact.
+        _Assert.ExpectedError(PadLine.FieldCaption("Unit of Measure Code"));
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField("Unit of Measure Code", OriginalUnit);
+        PadLine.TestField("Quantity (Base)", 1);
+        PadLine.TestField("Selected POS Line ID", SaleLine.SystemId);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZeroedSelectionReleasesOriginalSeatingAfterPadChange()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        Seating: Record "NPR NPRE Seating";
+        OtherSeating: Record "NPR NPRE Seating";
+        SeatingLink: Record "NPR NPRE Seat.: WaiterPadLink";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+    begin
+        // [SCENARIO] Dropping the last selected item after a pad change frees the original table.
+        // [GIVEN] The sale points to another table while the selection remains on the original pad.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Seating.Get(SalePOS."NPRE Pre-Set Seating Code");
+        _LibraryRestaurant.CreateSeating(OtherSeating, Seating."Seating Location");
+        _LibraryRestaurant.CreateWaiterPadForSeating(OtherSeating.Code, OtherPad);
+        PreSetWaiterPadOnCurrentSale(OtherPad, OtherSeating);
+
+        // [WHEN] The cashier sets the item to zero and posts without saving the selection again.
+        ChangeQuantityAndEndSale(SaleLine, 0);
+
+        // [THEN] The original pad is empty and both the pad and the seating link are closed.
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(Pad), 'The original pad must have no items left.');
+        AssertWaiterPadClosed(Pad);
+        SeatingLink.Get(Seating.Code, Pad."No.");
+        SeatingLink.TestField(Closed, true);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionWithoutPresetMatchBillsBothPads()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        FirstPad: Record "NPR NPRE Waiter Pad";
+        SecondPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        FirstLine: Record "NPR NPRE Waiter Pad Line";
+        SecondLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        POSEntry: Record "NPR POS Entry";
+        Sale: Codeunit "NPR POS Sale";
+        PadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] Another till can split the entire selection away from the preset pad.
+        // [GIVEN] Each of two new pads holds one unit from the same POS line.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        SaleLine.Validate(Quantity, 2);
+        SaleLine.Modify(true);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Quantities.Add(SaleLine.SystemId, 2);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _LibraryRestaurant.CreateWaiterPadForSeating(SalePOS."NPRE Pre-Set Seating Code", FirstPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(SalePOS."NPRE Pre-Set Seating Code", SecondPad);
+        FindWaiterPadItemLine(Pad."No.", SaleLine."No.", PadLine);
+        PadPOSMgt.SplitWaiterPadLine(Pad, PadLine, 1, FirstPad);
+        FindWaiterPadItemLine(Pad."No.", SaleLine."No.", PadLine);
+        PadPOSMgt.SplitWaiterPadLine(Pad, PadLine, 1, SecondPad);
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(Pad), 'The preset pad must be empty before posting.');
+
+        // [WHEN] The original till finishes the sale without changing the preset pad.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] Both pads are paid by the same receipt line and close.
+        FindWaiterPadItemLine(FirstPad."No.", SaleLine."No.", FirstLine);
+        FindWaiterPadItemLine(SecondPad."No.", SaleLine."No.", SecondLine);
+        AssertSplitLine(FirstLine, 1);
+        AssertSplitLine(SecondLine, 1);
+        AssertSplitLinks(POSEntry, SaleLine.SystemId, 2, FirstLine, SecondLine);
+        AssertWaiterPadClosed(FirstPad);
+        AssertWaiterPadClosed(SecondPad);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionExcludesUnselectedQuantity()
+    var
+        PresetLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] End Sale bills only the selected units across the two pads, even when the customer pays for more.
+        // [GIVEN] Two of three sold units are selected and split across two pads.
+        CreateSplitSelection(3, SaleLine, PresetLine, OtherLine);
+
+        // [WHEN] The cashier charges all three units.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The third unit stays off both pads.
+        AssertSplitLine(PresetLine, 1);
+        AssertSplitLine(OtherLine, 1);
+        AssertSplitLinks(POSEntry, SaleLine.SystemId, 3, PresetLine, OtherLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionPrioritizesPresetWhenPaymentIsReduced()
+    var
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        Seating: Record "NPR NPRE Seating";
+        FirstLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] End Sale bills the current preset pad first when the paid quantity is less than the split selection.
+        // [GIVEN] The second pad becomes the preset after the split.
+        CreateSplitSelection(2, SaleLine, FirstLine, OtherLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Seating.Get(SalePOS."NPRE Pre-Set Seating Code");
+        OtherPad.Get(OtherLine."Waiter Pad No.");
+        PreSetWaiterPadOnCurrentSale(OtherPad, Seating);
+
+        // [WHEN] The cashier charges only one unit without saving the selection again.
+        SaleLine.Validate(Quantity, 1);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] Only the preset pad gets a payment and a receipt link.
+        AssertSplitLine(OtherLine, 1);
+        AssertSplitLine(FirstLine, 0);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, OtherLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionBillsOnlyTheRemainingPayment()
+    var
+        PresetLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] The second pad receives only the fraction of the paid quantity left after billing the preset pad.
+        // [GIVEN] Each pad has one selected unit.
+        CreateSplitSelection(2, SaleLine, PresetLine, OtherLine);
+
+        // [WHEN] The payment covers only half of the second unit.
+        SaleLine.Validate(Quantity, 1.5);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The second pad receives just the balance of the posted quantity.
+        AssertSplitLine(PresetLine, 1);
+        AssertSplitLine(OtherLine, 0.5);
+        AssertSplitLinks(POSEntry, SaleLine.SystemId, 1.5, PresetLine, OtherLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionSkipsAnAlreadyBilledLine()
+    var
+        PresetLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] End Sale links only the newly billed share of a split selection to the receipt.
+        // [GIVEN] The preset pad's share has already been billed.
+        CreateSplitSelection(2, SaleLine, PresetLine, OtherLine);
+        _LibraryRestaurant.SetWaiterPadLineBilledQuantity(PresetLine, 1);
+
+        // [WHEN] The cashier pays the outstanding unit.
+        SaleLine.Validate(Quantity, 1);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] Only the newly paid line is linked to this receipt.
+        AssertSplitLine(PresetLine, 1);
+        AssertSplitLine(OtherLine, 1);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, OtherLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionClosesAlreadyPaidOtherPadWithoutRelinking()
+    var
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PresetLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] End Sale closes the fully paid second pad without linking it to the new receipt.
+        // [GIVEN] The other pad is fully paid but still open.
+        CreateSplitSelection(2, SaleLine, PresetLine, OtherLine);
+        _LibraryRestaurant.SetWaiterPadLineBilledQuantity(OtherLine, 1);
+        OtherPad.Get(OtherLine."Waiter Pad No.");
+        OtherPad.TestField(Closed, false);
+
+        // [WHEN] The cashier charges the last unit on the preset pad.
+        SaleLine.Validate(Quantity, 1);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The paid pad closes without a second charge or link.
+        AssertSplitLine(PresetLine, 1);
+        AssertSplitLine(OtherLine, 1);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PresetLine);
+        AssertWaiterPadClosed(OtherPad);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitSelectionZeroClearsBothPads()
+    var
+        PresetLine: Record "NPR NPRE Waiter Pad Line";
+        OtherLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+    begin
+        // [SCENARIO] Setting the POS quantity to zero removes the unsent selection from both pads at End Sale.
+        // [GIVEN] One unsent dish is split across two pads.
+        CreateSplitSelection(2, SaleLine, PresetLine, OtherLine);
+
+        // [WHEN] The cashier removes the entire quantity without another save.
+        ChangeQuantityAndEndSale(SaleLine, 0);
+
+        // [THEN] Neither pad retains the dish.
+        _Assert.IsFalse(PresetLine.Get(PresetLine."Waiter Pad No.", PresetLine."Line No."), 'The preset share must be removed.');
+        _Assert.IsFalse(OtherLine.Get(OtherLine."Waiter Pad No.", OtherLine."Line No."), 'The split share must be removed.');
+    end;
+
+    local procedure CreateSplitSelection(SoldQuantity: Decimal; var SaleLine: Record "NPR POS Sale Line"; var PresetLine: Record "NPR NPRE Waiter Pad Line"; var OtherLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        PadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        CreateSaleWithSelectedDish(Pad, PresetLine, SaleLine);
+        SaleLine.Validate(Quantity, SoldQuantity);
+        SaleLine.Modify(true);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Quantities.Add(SaleLine.SystemId, 2);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _LibraryRestaurant.CreateWaiterPadForSeating(SalePOS."NPRE Pre-Set Seating Code", OtherPad);
+        PresetLine.Get(Pad."No.", PresetLine."Line No.");
+        PadPOSMgt.SplitWaiterPadLine(Pad, PresetLine, 1, OtherPad);
+        FindWaiterPadItemLine(OtherPad."No.", SaleLine."No.", OtherLine);
+    end;
+
+    local procedure AssertSplitLine(PadLine: Record "NPR NPRE Waiter Pad Line"; ExpectedBilled: Decimal)
+    begin
+        PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.");
+        PadLine.TestField(Quantity, 1);
+        PadLine.TestField("Billed Quantity", ExpectedBilled);
+        PadLine.TestField("Billed Qty. (Base)", ExpectedBilled);
+        _Assert.IsTrue(IsNullGuid(PadLine."Sale Line Retail ID"), 'The original sale line must be detached.');
+        _Assert.IsTrue(IsNullGuid(PadLine."Selected POS Line ID"), 'The selection must be released.');
+    end;
+
+    local procedure AssertSplitLinks(POSEntry: Record "NPR POS Entry"; SourceLineId: Guid; SoldQuantity: Decimal; FirstLine: Record "NPR NPRE Waiter Pad Line"; SecondLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        PostedLine: Record "NPR POS Entry Sales Line";
+        Link: Record "NPR POS Entry Waiter Pad Link";
+    begin
+        PostedLine.GetBySystemId(SourceLineId);
+        PostedLine.TestField("POS Entry No.", POSEntry."Entry No.");
+        PostedLine.TestField(Quantity, SoldQuantity);
+        Link.SetRange("POS Entry No.", POSEntry."Entry No.");
+        Link.SetRange("POS Entry Sales Line No.", PostedLine."Line No.");
+        _Assert.AreEqual(2, Link.Count(), 'Each paid share must have one receipt link.');
+        Link.Get(POSEntry."Entry No.", PostedLine."Line No.", FirstLine."Waiter Pad No.", FirstLine."Line No.");
+        Link.Get(POSEntry."Entry No.", PostedLine."Line No.", SecondLine."Waiter Pad No.", SecondLine."Line No.");
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ZeroedSelectionRemovesAttachedCommentBeforeRecall()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        Note: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        RemainingItem: Record Item;
+        RemainingLine: Record "NPR NPRE Waiter Pad Line";
+        AddOn: Record "NPR NpIa Item AddOn";
+    begin
+        // [SCENARIO] A comment must leave with its zeroed parent.
+        // [GIVEN] The selected dish has an attached note and the pad holds another item.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _LibraryRestaurant.CreateItemAddon(AddOn);
+        _LibraryRestaurant.AddWaiterPadAttachedComment(Pad."No.", 'No onions', PadLine, Note);
+        Note."AddOn No." := AddOn."No.";
+        Note."Sale Retail ID" := PadLine."Sale Retail ID";
+        Note.Modify();
+        CreateSaleItem(RemainingItem);
+        _LibraryRestaurant.AddWaiterPadLine(Pad."No.", RemainingItem."No.", 1, 0, RemainingLine);
+
+        // [WHEN] The cashier sets the selected quantity to zero and posts.
+        ChangeQuantityAndEndSale(SaleLine, 0);
+
+        // [THEN] The remaining item can be recalled without the orphaned note.
+        Pad.Get(Pad."No.");
+        Pad.TestField(Closed, false);
+        _LibraryRestaurant.LoadWaiterPadIntoCurrentPOSSale(_POSSession, Pad);
+        FindCurrentItemSaleLine(RemainingItem."No.", SaleLine);
+        SaleLine.TestField(Quantity, 1);
+        _Assert.IsFalse(Note.Get(Pad."No.", Note."Line No."), 'The removed dish must not leave an attached comment.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OverSelectionPreservesTheSavedQuantity()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] The selection cannot exceed the POS quantity.
+        // [GIVEN] One unit is already selected.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Quantities.Add(SaleLine.SystemId, SaleLine.Quantity + 1);
+        Commit();
+
+        // [WHEN] The caller requests more units than the sale contains.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The error preserves the previous quantity and link.
+        _Assert.ExpectedError('The selected items have changed');
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField(Quantity, 1);
+        PadLine.TestField("Selected POS Line ID", SaleLine.SystemId);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PostingLessThanSelectedBillsOnlyThePaidSalesUnit()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        Item: Record Item;
+        ItemUnitOfMeasure: Record "Item Unit of Measure";
+        Quantities: Dictionary of [Guid, Decimal];
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] Billing respects the conversion between sales and base units.
+        // [GIVEN] A selection uses a sales unit containing multiple base units.
+        InitializeTableServiceScenario(Seating, Pad);
+        CreateSaleItem(Item);
+        _LibraryRestaurant.CreateItemSalesUnitOfMeasure(Item, ItemUnitOfMeasure, 3);
+        _LibraryPOSMock.CreateItemLine(_POSSession, Item."No.", 4);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        SaleLine.Validate("Unit of Measure Code", ItemUnitOfMeasure.Code);
+        SaleLine.Modify(true);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        Quantities.Add(SaleLine.SystemId, 2);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        FindWaiterPadItemLine(Pad."No.", Item."No.", PadLine);
+        PadLine.TestField("Quantity (Base)", 6);
+
+        // [WHEN] The cashier reduces the quantity and posts without resaving.
+        SaleLine.Validate(Quantity, 1);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The billed sales and base quantities agree with the receipt.
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        PadLine.TestField(Quantity, 2);
+        PadLine.TestField("Billed Quantity", 1);
+        PadLine.TestField("Billed Qty. (Base)", 3);
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, PadLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleRemovesZeroedSelectionWithoutResync()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+    begin
+        // [SCENARIO] End Sale handles a zero quantity without a second save.
+        // [GIVEN] An unsent dish is selected.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+
+        // [WHEN] The cashier zeroes it and finishes the sale.
+        ChangeQuantityAndEndSale(SaleLine, 0);
+
+        // [THEN] The dish leaves the pad.
+        _Assert.IsFalse(PadLine.Get(Pad."No.", PadLine."Line No."), 'The zeroed dish must be removed from the pad.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleReleasesReturnedSentDishWithoutResync()
+    var
+        KitchenOrder: Record "NPR NPRE Kitchen Order";
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+    begin
+        // [SCENARIO] A returned dish must no longer be prepared.
+        // [GIVEN] A selected dish has an active kitchen request.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _LibraryRestaurant.SendWaiterPadToKitchen(Pad);
+        PadLine.CalcFields("Kitchen Order Sent");
+        _Assert.IsTrue(PadLine."Kitchen Order Sent", 'The dish must be sent before the return.');
+
+        _LibraryRestaurant.FindKitchenRequestsForPad(Pad."No.", KitchenRequest);
+        KitchenRequest.FindFirst();
+
+        // [WHEN] The cashier posts a return without saving again.
+        ChangeQuantityAndEndSale(SaleLine, -1);
+
+        // [THEN] The kitchen request is cancelled and the pad line is released without billing.
+        KitchenRequest.Get(KitchenRequest."Request No.");
+        KitchenRequest.TestField("Line Status", KitchenRequest."Line Status"::Cancelled);
+        KitchenOrder.Get(KitchenRequest."Order ID");
+        KitchenOrder.TestField("Order Status", KitchenOrder."Order Status"::Cancelled);
+
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        _Assert.AreEqual(0, PadLine.Quantity, 'The returned dish must no longer be ordered.');
+        _Assert.AreEqual(0, PadLine."Billed Quantity", 'The return must not be billed on the pad.');
+        _Assert.IsTrue(IsNullGuid(PadLine."Sale Line Retail ID"), 'The retained line must not reference the receipt line.');
+        _Assert.IsTrue(IsNullGuid(PadLine."Selected POS Line ID"), 'The retained line must no longer be selected.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleReleasesZeroedSelectionOnClosedPad()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        Profile: Record "NPR NPRE Serv.Flow Profile";
+        PadMgt: Codeunit "NPR NPRE Waiter Pad Mgt.";
+    begin
+        // [SCENARIO] A zero quantity must not reopen a closed pad.
+        // [GIVEN] The pad closes after the dish is sent.
+        CreateSaleWithSelectedDish(Pad, PadLine, SaleLine);
+        _LibraryRestaurant.GetPOSUnitServiceFlowProfile(_POSUnit, Profile);
+        _LibraryRestaurant.SetServiceFlowWaiterPadClosing(Profile.Code, Profile."Close Waiter Pad On"::"Pre-Receipt", false);
+        _LibraryRestaurant.SendWaiterPadToKitchen(Pad);
+        Pad.Get(Pad."No.");
+        _LibraryRestaurant.MarkWaiterPadPreReceiptPrinted(Pad);
+        PadMgt.TryCloseWaiterPad(Pad, false, "NPR NPRE W/Pad Closing Reason"::Undefined);
+        Pad.Get(Pad."No.");
+        Pad.TestField(Closed, true);
+
+        // [WHEN] The cashier zeroes the dish and posts without saving again.
+        ChangeQuantityAndEndSale(SaleLine, 0);
+
+        // [THEN] The pad stays closed and the historical line loses its selection links.
+        Pad.Get(Pad."No.");
+        Pad.TestField(Closed, true);
+        PadLine.Get(Pad."No.", PadLine."Line No.");
+        _Assert.AreEqual(1, PadLine.Quantity, 'End Sale must preserve the quantity on the closed pad.');
+        _Assert.AreEqual(0, PadLine."Billed Quantity", 'The zeroed dish must not be billed.');
+        _Assert.IsTrue(IsNullGuid(PadLine."Sale Line Retail ID"), 'The closed pad line must be detached from the receipt.');
+        _Assert.IsTrue(IsNullGuid(PadLine."Selected POS Line ID"), 'The closed pad line must no longer be selected.');
+    end;
+
+    local procedure CreateSaleWithSelectedDish(var Pad: Record "NPR NPRE Waiter Pad"; var PadLine: Record "NPR NPRE Waiter Pad Line"; var SaleLine: Record "NPR POS Sale Line")
+    var
+        Dish: Record Item;
+        OtherItem: Record Item;
+        Seating: Record "NPR NPRE Seating";
+        SalePOS: Record "NPR POS Sale";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        InitializeFastFoodScenario(Seating, Pad);
+        CreateItemSaleLine(OtherItem, 2);
+        CreateSaleItem(Dish);
+        _LibraryRestaurant.SetupItemForKitchenOrders(Dish);
+        _LibraryPOSMock.CreateItemLine(_POSSession, Dish."No.", 1);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Dish."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, 1);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        FindWaiterPadItemLine(Pad."No.", Dish."No.", PadLine);
+    end;
+
+    local procedure ChangeQuantityAndEndSale(var SaleLine: Record "NPR POS Sale Line"; NewQuantity: Decimal)
+    var
+        POSEntry: Record "NPR POS Entry";
+        PostedLine: Record "NPR POS Entry Sales Line";
+        Link: Record "NPR POS Entry Waiter Pad Link";
+    begin
+        SaleLine.GetBySystemId(SaleLine.SystemId);
+        SaleLine.Validate(Quantity, NewQuantity);
+        SaleLine.Modify(true);
+        EndCurrentSale(POSEntry);
+
+        PostedLine.GetBySystemId(SaleLine.SystemId);
+        _Assert.AreEqual(POSEntry."Entry No.", PostedLine."POS Entry No.", 'The line must post on the original sale.');
+        _Assert.AreEqual(NewQuantity, PostedLine.Quantity, 'The receipt must reflect the final POS quantity.');
+        Link.SetRange("POS Entry No.", POSEntry."Entry No.");
+        Link.SetRange("POS Entry Sales Line No.", PostedLine."Line No.");
+        _Assert.IsTrue(Link.IsEmpty(), 'The invalidated selection must not create a billing link.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeselectedSentDishPostsWithoutBillingItsRetainedPadLine()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        RemovedLine: Record "NPR NPRE Waiter Pad Line";
+        SalePOS: Record "NPR POS Sale";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+        PostedLine: Record "NPR POS Entry Sales Line";
+        Link: Record "NPR POS Entry Waiter Pad Link";
+    begin
+        // [SCENARIO] A cancelled kitchen line must not be billed.
+        // [GIVEN] The cashier deselects a sent dish but keeps it in the basket.
+        DeselectSentDish(Pad, RemovedLine, SalePOS, SaleLine);
+
+        // [WHEN] The sale is posted.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The receipt includes the item without linking to the retained pad line.
+        PostedLine.GetBySystemId(SaleLine.SystemId);
+        _Assert.AreEqual(POSEntry."Entry No.", PostedLine."POS Entry No.", 'The dish must post on the original sale.');
+        _Assert.AreEqual(SaleLine.Quantity, PostedLine.Quantity, 'The customer must pay for the dish.');
+        RemovedLine.Get(RemovedLine."Waiter Pad No.", RemovedLine."Line No.");
+        _Assert.AreEqual(0, RemovedLine."Billed Quantity", 'The removed dish must stay unbilled on the pad.');
+        Link.SetRange("POS Entry No.", POSEntry."Entry No.");
+        Link.SetRange("POS Entry Sales Line No.", PostedLine."Line No.");
+        _Assert.IsTrue(Link.IsEmpty(), 'The posted dish must have no waiter-pad billing link.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ReselectedSentDishKeepsItsKitchenRequestAndBillingLink()
+    var
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        RequestNo: BigInteger;
+        Pad: Record "NPR NPRE Waiter Pad";
+        RemovedLine: Record "NPR NPRE Waiter Pad Line";
+        Quantities: Dictionary of [Guid, Decimal];
+        SelectedLine: Record "NPR NPRE Waiter Pad Line";
+        SalePOS: Record "NPR POS Sale";
+        SaleLine: Record "NPR POS Sale Line";
+        POSEntry: Record "NPR POS Entry";
+    begin
+        // [SCENARIO] Reselecting a sent dish reuses its kitchen request.
+        // [GIVEN] A sent dish is deselected and its request is retained.
+        DeselectSentDish(Pad, RemovedLine, SalePOS, SaleLine);
+        _LibraryRestaurant.FindKitchenRequestsForPad(Pad."No.", KitchenRequest);
+        KitchenRequest.FindFirst();
+        RequestNo := KitchenRequest."Request No.";
+
+        // [WHEN] The caller saves the dish twice after reselecting it.
+        Quantities.Add(SaleLine.SystemId, SaleLine.Quantity);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] One line remains with the original request.
+        SelectedLine.SetRange("Waiter Pad No.", Pad."No.");
+        SelectedLine.SetRange("Sale Line Retail ID", SaleLine.SystemId);
+        _Assert.AreEqual(1, SelectedLine.Count(), 'Reselecting and syncing again must create only one active pad line.');
+        SelectedLine.FindFirst();
+        _Assert.IsFalse(_LibraryRestaurant.SendWaiterPadToKitchen(Pad, false), 'Restoring the same dish must not dispatch another order.');
+        KitchenRequest.Get(RequestNo);
+        _Assert.AreNotEqual(KitchenRequest."Line Status"::Cancelled, KitchenRequest."Line Status", 'The original kitchen request must stay active.');
+        SelectedLine.TestField("Line No.", RemovedLine."Line No.");
+
+        // [WHEN] The cashier posts the sale.
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The receipt links to the reselected line.
+        SelectedLine.Get(Pad."No.", SelectedLine."Line No.");
+        _Assert.AreEqual(SaleLine.Quantity, SelectedLine."Billed Quantity", 'Only the reselected line must be billed.');
+        AssertExactWaiterPadLink(POSEntry, SaleLine.SystemId, SelectedLine);
+    end;
+
+    local procedure DeselectSentDish(var Pad: Record "NPR NPRE Waiter Pad"; var RemovedLine: Record "NPR NPRE Waiter Pad Line"; var SalePOS: Record "NPR POS Sale"; var SaleLine: Record "NPR POS Sale Line")
+    var
+        Item: Record Item;
+        Seating: Record "NPR NPRE Seating";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        InitializeFastFoodScenario(Seating, Pad);
+        CreateSaleItem(Item);
+        _LibraryRestaurant.SetupItemForKitchenOrders(Item);
+        _LibraryPOSMock.CreateItemLine(_POSSession, Item."No.", 2);
+        PreSetWaiterPadOnCurrentSale(Pad, Seating);
+        _POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        FindCurrentItemSaleLine(Item."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, SaleLine.Quantity);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _LibraryRestaurant.SendWaiterPadToKitchen(Pad);
+        FindWaiterPadItemLine(Pad."No.", Item."No.", RemovedLine);
+        RemovedLine.CalcFields("Kitchen Order Sent");
+        _Assert.IsTrue(RemovedLine."Kitchen Order Sent", 'The dish must have reached the kitchen before deselection.');
+
+        Clear(Quantities);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        RemovedLine.Get(RemovedLine."Waiter Pad No.", RemovedLine."Line No.");
+        _Assert.AreEqual(0, RemovedLine.Quantity, 'The sent dish must remain on the pad at zero quantity.');
+        _Assert.IsTrue(IsNullGuid(RemovedLine."Sale Line Retail ID"), 'Deselection must release the live POS line.');
+        SaleLine.GetBySystemId(SaleLine.SystemId);
+        _Assert.AreEqual(2, SaleLine.Quantity, 'Deselection must preserve the original basket.');
+    end;
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]

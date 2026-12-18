@@ -5,10 +5,253 @@ codeunit 85326 "NPR NPRE W/Pad AddOn Tests"
     Subtype = Test;
 
     var
+        _RestaurantAPI: Codeunit "NPR NPRE Restaurant API";
         _POSStore: Record "NPR POS Store";
         _POSUnit: Record "NPR POS Unit";
         _Seating: Record "NPR NPRE Seating";
         _Initialized: Boolean;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SkippedMainItemKeepsItsAddOnOffThePad()
+    var
+        MainItem: Record Item;
+        AddOn: Record Item;
+        Line: Record "NPR POS Sale Line";
+        OtherItem: Record Item;
+        OtherAddOn: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        Quantities: Dictionary of [Guid, Decimal];
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] An add-on requires its parent dish.
+        // [GIVEN] The selection includes two add-ons but only one parent.
+        Initialize(POSSession);
+        CreateWaiterPad(Pad);
+        AddMainItemWithAddOn(POSSession, MainItem, AddOn);
+        AddMainItemWithAddOn(POSSession, OtherItem, OtherAddOn);
+        GetPOSSaleLine(POSSession, OtherItem."No.", Line);
+        Quantities.Add(Line.SystemId, Line.Quantity);
+        GetPOSSaleLine(POSSession, OtherAddOn."No.", Line);
+        Quantities.Add(Line.SystemId, Line.Quantity);
+        GetPOSSaleLine(POSSession, AddOn."No.", Line);
+        Quantities.Add(Line.SystemId, Line.Quantity);
+
+        // [WHEN] The selection is saved.
+        SaveSelection(POSSession, Pad, Quantities);
+
+        // [THEN] Only the selected dish and its add-on reach the pad.
+        PadLine.SetRange("Waiter Pad No.", Pad."No.");
+        Assert.AreEqual(2, PadLine.Count(), 'Only the other main item and its add-on should be on the pad.');
+        GetWaiterPadLine(Pad, OtherItem."No.", PadLine);
+        GetWaiterPadLine(Pad, OtherAddOn."No.", PadLine);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RemovingOnlyAnAddOnInvalidatesThePreReceipt()
+    var
+        Line: Record "NPR POS Sale Line";
+        MainItem: Record Item;
+        AddOn: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        AddOnPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        Quantities: Dictionary of [Guid, Decimal];
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] Removing an add-on makes the printed pre-receipt stale.
+        // [GIVEN] The pad contains a dish with an add-on and a printed pre-receipt.
+        Initialize(POSSession);
+        CreateWaiterPad(Pad);
+        AddMainItemWithAddOn(POSSession, MainItem, AddOn);
+        SaveSaleToWaiterPad(POSSession, Pad, false);
+        GetWaiterPadLine(Pad, MainItem."No.", PadLine);
+        GetWaiterPadLine(Pad, AddOn."No.", AddOnPadLine);
+
+        Pad."Pre-receipt Printed" := true;
+        Pad.Modify();
+        GetPOSSaleLine(POSSession, MainItem."No.", Line);
+        Quantities.Add(Line.SystemId, Line.Quantity);
+
+        // [WHEN] The caller saves the dish alone.
+        SaveSelection(POSSession, Pad, Quantities);
+
+        // [THEN] The dish stays on the pad and the pre-receipt flag is cleared.
+        Pad.Get(Pad."No.");
+        Assert.IsFalse(Pad."Pre-receipt Printed", 'Removing an add-on must invalidate the pre-receipt.');
+        Assert.IsFalse(AddOnPadLine.Get(AddOnPadLine."Waiter Pad No.", AddOnPadLine."Line No."), 'Explicit removal must delete the skipped unsent add-on.');
+        Assert.IsTrue(PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No."), 'The transferred dish must remain on the pad.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SyncProjectsQuantityWithoutChangingSaleLine()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLine: Record "NPR POS Sale Line";
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        Sale: Codeunit "NPR POS Sale";
+        Quantities: Dictionary of [Guid, Decimal];
+        LibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        MasterData: Codeunit "NPR Library - POS Master Data";
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] A partial selection scales amounts on the pad.
+        // [GIVEN] Two of four units are selected.
+        Initialize(POSSession);
+        CreateWaiterPad(Pad);
+        MasterData.CreateItemForPOSSaleUsage(Item, _POSUnit, _POSStore);
+        LibraryPOSMock.CreateItemLine(POSSession, Item."No.", 4);
+        POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        SalePOS."NPRE Pre-Set Waiter Pad No." := Pad."No.";
+        SalePOS.Modify();
+        GetPOSSaleLine(POSSession, Item."No.", SaleLine);
+        Quantities.Add(SaleLine.SystemId, 2);
+
+        // [WHEN] The same quantities are saved twice.
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] One pad line has proportional amounts and the POS line keeps all four units.
+        GetWaiterPadLine(Pad, Item."No.", PadLine);
+        Assert.AreEqual(1, PadLine.Count(), 'Syncing twice must keep one pad line.');
+        Assert.AreEqual(SaleLine.SystemId, PadLine."Sale Line Retail ID", 'The projected line must keep its POS identity.');
+        Assert.AreEqual(2, PadLine.Quantity, 'The pad must use the projected quantity.');
+        Assert.AreEqual(Round(SaleLine."Amount Including VAT" / 2), PadLine."Amount Incl. VAT", 'Only the selected units contribute to the total.');
+        Assert.AreEqual(Round(SaleLine.Amount / 2), PadLine."Amount Excl. VAT", 'Net amount must follow the selection.');
+        Assert.AreEqual(Round(SaleLine."Discount Amount" / 2), PadLine."Discount Amount", 'Discount must follow the selection.');
+        SaleLine.GetBySystemId(SaleLine.SystemId);
+        Assert.AreEqual(4, SaleLine.Quantity, 'Modifying the projection must preserve the POS quantity.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ClearingSaleCopiesOriginalLinesAndQuantities()
+    var
+        MainItem: Record Item;
+        AddOn: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        SaleLine: Record "NPR POS Sale Line";
+        POSSession: Codeunit "NPR POS Session";
+        Assert: Codeunit Assert;
+    begin
+        // [SCENARIO] A standard save with cleanup transfers the whole basket.
+        // [GIVEN] The sale contains a dish and its add-on.
+        Initialize(POSSession);
+        CreateWaiterPad(Pad);
+        AddMainItemWithAddOn(POSSession, MainItem, AddOn);
+        GetPOSSaleLine(POSSession, AddOn."No.", SaleLine);
+
+        // [WHEN] The cashier saves the sale and clears the basket.
+        Assert.IsTrue(SaveSaleToWaiterPad(POSSession, Pad, true), 'Clearing the sale must transfer the full basket.');
+
+        // [THEN] The original quantities are on the pad and the transferred POS line is gone.
+        Assert.IsFalse(SaleLine.GetBySystemId(SaleLine.SystemId), 'The transferred POS line must be cleared.');
+        GetWaiterPadLine(Pad, MainItem."No.", PadLine);
+        Assert.AreEqual(1, PadLine.Quantity, 'The original dish must be transferred.');
+        GetWaiterPadLine(Pad, AddOn."No.", PadLine);
+        Assert.AreEqual(1, PadLine.Quantity, 'The full add-on quantity must be transferred.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StandardClearSaleOnFinishTransfersMainItemAndAddOn()
+    var
+        POSSession: Codeunit "NPR POS Session";
+        Pad: Record "NPR NPRE Waiter Pad";
+        MainItem: Record Item;
+        AddOn: Record Item;
+    begin
+        // [SCENARIO] Clear on Finish transfers a complete order.
+        // [GIVEN] The sale has a main item with an add-on.
+        CreateSaleForClearOnFinish(POSSession, Pad, MainItem, AddOn);
+
+        // [WHEN] The cashier prints a pre-receipt with Clear on Finish.
+        // [THEN] Both items move to the pad and leave the sale.
+        CheckClearOnFinish(POSSession, Pad, MainItem, AddOn);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure StandardTransferCopiesFullBasketAfterExplicitSelection()
+    var
+        POSSession: Codeunit "NPR POS Session";
+        Pad: Record "NPR NPRE Waiter Pad";
+        MainItem: Record Item;
+        AddOn: Record Item;
+        Line: Record "NPR POS Sale Line";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        // [SCENARIO] An earlier selection does not limit a standard transfer.
+        // [GIVEN] Only part of the basket has been saved through the selection API.
+        CreateSaleForClearOnFinish(POSSession, Pad, MainItem, AddOn);
+        GetPOSSaleLine(POSSession, MainItem."No.", Line);
+        Quantities.Add(Line.SystemId, 1);
+        SaveSelection(POSSession, Pad, Quantities);
+
+        // [WHEN] The cashier prints a pre-receipt with Clear on Finish.
+        // [THEN] Both items move to the pad and leave the sale.
+        CheckClearOnFinish(POSSession, Pad, MainItem, AddOn);
+    end;
+
+    local procedure CreateSaleForClearOnFinish(var POSSession: Codeunit "NPR POS Session"; var Pad: Record "NPR NPRE Waiter Pad"; var MainItem: Record Item; var AddOn: Record Item)
+    var
+        Sale: Codeunit "NPR POS Sale";
+        SalePOS: Record "NPR POS Sale";
+    begin
+        Initialize(POSSession);
+        CreateWaiterPad(Pad);
+        AddMainItemWithAddOn(POSSession, MainItem, AddOn);
+        POSSession.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        SalePOS."NPRE Pre-Set Waiter Pad No." := Pad."No.";
+        Sale.Refresh(SalePOS);
+        Sale.Modify(true, false);
+    end;
+
+    local procedure CheckClearOnFinish(POSSession: Codeunit "NPR POS Session"; Pad: Record "NPR NPRE Waiter Pad"; MainItem: Record Item; AddOn: Record Item)
+    var
+        Restaurant: Codeunit "NPR Library - Restaurant";
+        Assert: Codeunit Assert;
+        MainSaleLine: Record "NPR POS Sale Line";
+        AddOnSaleLine: Record "NPR POS Sale Line";
+        MainPadLine: Record "NPR NPRE Waiter Pad Line";
+        AddOnPadLine: Record "NPR NPRE Waiter Pad Line";
+        Action: Option "Print Pre-Receipt","Send Kitchen Order","Request Next Serving","Request Specific Serving","Merge Waiter Pad","Close w/out Saving";
+    begin
+        GetPOSSaleLine(POSSession, MainItem."No.", MainSaleLine);
+        GetPOSSaleLine(POSSession, AddOn."No.", AddOnSaleLine);
+        Restaurant.RunWaiterPadAction(POSSession, Action::"Print Pre-Receipt", true);
+
+        Assert.IsFalse(MainSaleLine.GetBySystemId(MainSaleLine.SystemId), 'Clear on finish must remove the POS dish.');
+        Assert.IsFalse(AddOnSaleLine.GetBySystemId(AddOnSaleLine.SystemId), 'Clear on finish must remove the POS add-on.');
+        GetWaiterPadLine(Pad, MainItem."No.", MainPadLine);
+        GetWaiterPadLine(Pad, AddOn."No.", AddOnPadLine);
+        Assert.AreEqual(1, MainPadLine.Quantity, 'The pad must contain the full dish quantity.');
+        Assert.AreEqual(1, AddOnPadLine.Quantity, 'The pad must contain the full add-on quantity.');
+        Assert.AreEqual(MainPadLine."Line No.", AddOnPadLine."Attached to Line No.", 'The add-on must stay attached to its dish.');
+    end;
+
+    local procedure SaveSelection(Session: Codeunit "NPR POS Session"; var Pad: Record "NPR NPRE Waiter Pad"; Quantities: Dictionary of [Guid, Decimal])
+    var
+        Sale: Codeunit "NPR POS Sale";
+        SalePOS: Record "NPR POS Sale";
+    begin
+        Session.GetSale(Sale);
+        Sale.GetCurrentSale(SalePOS);
+        SalePOS."NPRE Pre-Set Waiter Pad No." := Pad."No.";
+        SalePOS.Modify();
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+    end;
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
@@ -352,7 +595,7 @@ codeunit 85326 "NPR NPRE W/Pad AddOn Tests"
         POSActionRunItemAddOnB.RunItemAddOns(BaseLineNo, AddOnNo, false, true, false, UserSelectionJToken);
     end;
 
-    local procedure SaveSaleToWaiterPad(POSSession: Codeunit "NPR POS Session"; var WaiterPad: Record "NPR NPRE Waiter Pad"; CleanupSale: Boolean)
+    local procedure SaveSaleToWaiterPad(POSSession: Codeunit "NPR POS Session"; var WaiterPad: Record "NPR NPRE Waiter Pad"; CleanupSale: Boolean) CleanupSuccessful: Boolean
     var
         SalePOS: Record "NPR POS Sale";
         POSSale: Codeunit "NPR POS Sale";
@@ -360,7 +603,7 @@ codeunit 85326 "NPR NPRE W/Pad AddOn Tests"
     begin
         POSSession.GetSale(POSSale);
         POSSale.GetCurrentSale(SalePOS);
-        WaiterPadPOSMgt.MoveSaleFromPOSToWaiterPad(SalePOS, WaiterPad, CleanupSale);
+        CleanupSuccessful := WaiterPadPOSMgt.MoveSaleFromPOSToWaiterPad(SalePOS, WaiterPad, CleanupSale);
         Commit();
     end;
 

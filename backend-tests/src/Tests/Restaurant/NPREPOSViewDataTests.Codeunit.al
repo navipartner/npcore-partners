@@ -12,6 +12,7 @@
     Subtype = Test;
 
     var
+        _RestaurantAPI: Codeunit "NPR NPRE Restaurant API";
         _POSStore: Record "NPR POS Store";
         _POSUnit: Record "NPR POS Unit";
         _Restaurant: Record "NPR NPRE Restaurant";
@@ -839,7 +840,7 @@
         LayoutWithChairs.SetRange("Seating Location", _SeatingLocation.Code);
         LayoutWithChairs.SetRange(Code, SeatingWithChairs.Code);
         LayoutWithChairs.FindFirst();
-        MoveComponent(LayoutWithChairs, '{"x":1,"chairs":{"count":99,"min":0,"max":0}}');
+        MoveComponent(LayoutWithChairs, '{"x":1,"chairs":{"count":99,"min":0}}');
 
         LayoutWithoutChairs.SetRange("Seating Location", _SeatingLocation.Code);
         LayoutWithoutChairs.SetRange(Code, SeatingWithoutChairs.Code);
@@ -878,6 +879,95 @@
         _Assert.AreEqual(
             '{"x":5,"y":6}', GetText(ComponentObj, 'blob'),
             'The table without chairs should preserve its raw Frontend Properties blob verbatim.');
+
+        Components := _RestaurantAPI.GetLayoutComponents(_SeatingLocation);
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', SeatingWithChairs.Code, ComponentObj), 'The public layout must include the table with chairs.');
+        _Assert.IsTrue(ComponentObj.Get('properties', ValueToken), 'The public component must have properties.');
+        _Assert.AreEqual(Format(BlobObj), Format(ValueToken.AsObject()), 'The API must expose the same coordinates and live chair values as the POS blob.');
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', SeatingWithoutChairs.Code, ComponentObj), 'The public layout must include the table without chairs.');
+        _Assert.IsTrue(ComponentObj.Get('properties', ValueToken), 'The public component must have its original properties.');
+        _Assert.IsFalse(ValueToken.AsObject().Contains('chairs'), 'The API must not invent chairs for a component without chair settings.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure LayoutUsesLiveSeatingsBeforeOpeningTheRestaurantView()
+    var
+        Seating: Record "NPR NPRE Seating";
+        OtherLocation: Record "NPR NPRE Seating Location";
+        Layout: Record "NPR NPRE Location Layout";
+        Components: JsonArray;
+        Component: JsonObject;
+    begin
+        // [SCENARIO] The layout reflects current tables even before the restaurant view opens.
+        // [GIVEN] A new table has no stored layout component.
+        Initialize();
+        _LibraryRestaurant.CreateSeating(Seating, _SeatingLocation.Code);
+        _LibraryRestaurant.CreateSeatingLocation(OtherLocation, _Restaurant.Code);
+
+        // [WHEN] The caller reads the location layout.
+        Components := _RestaurantAPI.GetLayoutComponents(_SeatingLocation);
+
+        // [THEN] The table is returned without creating a layout row.
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', Seating.Code, Component), 'A new table must be visible before view setup.');
+        _Assert.IsFalse(Layout.Get(Seating.Code), 'Reading the floor plan must not backfill layout rows.');
+
+        Layout.Code := Seating.Code;
+        Layout.Type := 'table';
+        Layout."Seating Location" := _SeatingLocation.Code;
+        Layout.Insert();
+        MoveComponent(Layout, '{"x":12}');
+        Seating."Seating Location" := OtherLocation.Code;
+        Seating.Description := 'New caption';
+        Seating."Seating No." := '42';
+        Seating.Modify();
+
+        // [WHEN] The caller reads both locations after moving and renaming the table.
+        Components := _RestaurantAPI.GetLayoutComponents(_SeatingLocation);
+
+        // [THEN] Only the new location shows the table with its current details.
+        _Assert.IsFalse(FindObjectByValue(Components, 'id', Seating.Code, Component), 'The old room must not contain the moved table.');
+        Components := _RestaurantAPI.GetLayoutComponents(OtherLocation);
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', Seating.Code, Component), 'A moved table must be in its current room.');
+        _Assert.AreEqual(Seating.Description, GetText(Component, 'caption'), 'Use the current caption.');
+        _Assert.AreEqual(Seating."Seating No.", GetText(Component, 'seatingNo'), 'Use the current seating number.');
+        _Assert.IsTrue(Component.Contains('properties'), 'Preserve the saved floor plan properties.');
+
+        // [WHEN] The table is deleted and the layout is read again.
+        Seating.Delete(false);
+        Components := _RestaurantAPI.GetLayoutComponents(_SeatingLocation);
+
+        // [THEN] The stale component is hidden and the stored layout remains unchanged.
+        _Assert.IsFalse(FindObjectByValue(Components, 'id', Seating.Code, Component), 'Ignore orphaned layout rows.');
+        Layout.Get(Seating.Code);
+        _Assert.AreEqual(_SeatingLocation.Code, Layout."Seating Location", 'Reading the map must not update the stored layout.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure LayoutComponentsDistinguishMalformedAndAbsentProperties()
+    var
+        Malformed: Record "NPR NPRE Location Layout";
+        Empty: Record "NPR NPRE Location Layout";
+        Components: JsonArray;
+        Component: JsonObject;
+        RawPropertiesTok: Label '{"x": 12,broken', Locked = true;
+    begin
+        // [SCENARIO] Invalid properties must be distinguishable from absent properties.
+        // [GIVEN] One decoration has malformed properties and another has none.
+        Initialize();
+        CreateDecoration(Malformed, _SeatingLocation.Code);
+        MoveComponent(Malformed, RawPropertiesTok);
+        CreateDecoration(Empty, _SeatingLocation.Code);
+
+        // [WHEN] The caller reads the layout.
+        Components := _RestaurantAPI.GetLayoutComponents(_SeatingLocation);
+
+        // [THEN] The malformed value survives as text and the absent key stays absent.
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', Malformed.Code, Component), 'The component with malformed properties must be present.');
+        _Assert.AreEqual(RawPropertiesTok, GetText(Component, 'properties'), 'Malformed properties must be returned verbatim as text.');
+        _Assert.IsTrue(FindObjectByValue(Components, 'id', Empty.Code, Component), 'The component without a blob must be present.');
+        _Assert.IsFalse(Component.Contains('properties'), 'An absent blob must omit the properties key.');
     end;
 
     [Test]

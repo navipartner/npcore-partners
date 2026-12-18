@@ -19,6 +19,11 @@
             DataClassification = CustomerContent;
             Description = 'Key';
         }
+        field(3; "Selected POS Line ID"; Guid)
+        {
+            Caption = 'Selected POS Line ID';
+            DataClassification = CustomerContent;
+        }
         field(11; "Register No."; Code[10])
         {
             Caption = 'POS Unit No.';

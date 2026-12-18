@@ -224,6 +224,27 @@
         exit(KitchenOrderCounter."Last Display Order No.");
     end;
 
+    internal procedure CancelSelectedLineKitchenRequests(PadLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        RequestToUpdate: Record "NPR NPRE Kitchen Request";
+        Source: Record "NPR NPRE Kitchen Req.Src. Link";
+        CancelledOrders: Codeunit "NPR HashSet of [BigInteger]";
+    begin
+        Source.InitSource(PadLine.RecordId);
+        Source."Created Date-Time" := CurrentDateTime();
+        FindKitchenRequestsForSourceDoc(KitchenRequest, Source);
+        if KitchenRequest.FindSet() then
+            repeat
+                RequestToUpdate.Reset();
+                RequestToUpdate.SetRange("Request No.", KitchenRequest."Request No.");
+                Source."Restaurant Code" := KitchenRequest."Restaurant Code";
+                Source."Serving Step" := KitchenRequest."Serving Step";
+                HandleQtyChange(RequestToUpdate, KitchenRequest, Source, CancelledOrders);
+            until KitchenRequest.Next() = 0;
+        UpdateOrderStatuses(CancelledOrders);
+    end;
+
     local procedure HandleQtyChange(var KitchenRequest: Record "NPR NPRE Kitchen Request"; KitchenRequestParam: Record "NPR NPRE Kitchen Request"; KitchenReqSourceParam: Record "NPR NPRE Kitchen Req.Src. Link"; CancelledKitchenOrders: Codeunit "NPR HashSet of [BigInteger]")
     begin
         KitchenRequest.FilterGroup(2);

@@ -12,6 +12,7 @@
         CFRM_Merge: Label 'Do you want to move lines from waiter pad %1 %2 into waiter pad %3 %4.';
         WPInAnotherSale: Label 'Waiter pad %1 (seating %2) is being processed in another sale at the moment. If you continue, you will get only lines, which were not copied to the other sale.\Are you sure you want to continue?';
         WPInParkedSale: Label 'Waiter pad %1 (seating %2) is currently held in a parked sale. If you continue, you will get only the lines that are not being held by the parked sale.\Are you sure you want to continue?';
+        _InvalidSelectionErr: Label 'The selected items have changed. Open the order and select the quantities again.';
         _MovedWaiterPadLineMap: Dictionary of [Text, Integer];
 
     procedure SplitWaiterPadLine(var FromWaiterPad: Record "NPR NPRE Waiter Pad"; var FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line"; MoveQty: Decimal; ToWaiterPad: Record "NPR NPRE Waiter Pad")
@@ -270,6 +271,292 @@
             RestaurantPrint.LinesAddedToWaiterPad(WaiterPad);
 
         Span.Finish();
+    end;
+
+    internal procedure SyncSelectedSaleLines(SalePOS: Record "NPR POS Sale"; WaiterPad: Record "NPR NPRE Waiter Pad"; SelectedQuantities: Dictionary of [Guid, Decimal])
+    var
+        LockedPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        RestaurantPrint: Codeunit "NPR NPRE Restaurant Print";
+        HiddenLines: List of [Integer];
+        TouchedLines: Dictionary of [Integer, Boolean];
+        Changed: Boolean;
+        BilledItemsErr: Label '%1 %2 already contains billed items. Save the selection on a new %1.', Comment = '%1 = waiter pad table caption, %2 = waiter pad number';
+    begin
+        WaiterPad.TestField("No.");
+        SalePOS.TestField(SystemId);
+        SalePOS.GetBySystemId(SalePOS.SystemId);
+        SalePOS.TestField("NPRE Pre-Set Waiter Pad No.", WaiterPad."No.");
+        LockedPad.ReadIsolation := IsolationLevel::UpdLock;
+        LockedPad.Get(WaiterPad."No.");
+        LockedPad.TestField(Closed, false);
+
+        PadLine.SetRange("Waiter Pad No.", LockedPad."No.");
+        PadLine.SetFilter("Billed Quantity", '<>%1', 0);
+        if not PadLine.IsEmpty() then
+            Error(BilledItemsErr, LockedPad.TableCaption(), LockedPad."No.");
+
+        PrepareSelectionLinks(SalePOS, SelectedQuantities);
+        GetHiddenLineNos(SalePOS, LockedPad, HiddenLines);
+        Changed := TransferSelectedLines(SalePOS, LockedPad, SelectedQuantities, TouchedLines);
+        if RemoveDeselectedLines(SalePOS, LockedPad, HiddenLines, TouchedLines) then
+            Changed := true;
+        if Changed then
+            RestaurantPrint.SetWaiterPadPreReceiptPrinted(LockedPad, false, true);
+    end;
+
+    local procedure PrepareSelectionLinks(SalePOS: Record "NPR POS Sale"; SelectedQuantities: Dictionary of [Guid, Decimal])
+    var
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        OtherPadErr: Label 'This sale already has items on %1 %2. Finish or cancel the sale before selecting another %1.', Comment = '%1 = waiter pad table caption, %2 = waiter pad number';
+    begin
+        PadLine.SetCurrentKey("Sale Retail ID");
+        PadLine.SetRange("Sale Retail ID", SalePOS.SystemId);
+        if PadLine.FindSet(true) then
+            repeat
+                if PadLine."Waiter Pad No." <> SalePOS."NPRE Pre-Set Waiter Pad No." then begin
+                    if not IsNullGuid(PadLine."Selected POS Line ID") or SelectedQuantities.ContainsKey(PadLine."Sale Line Retail ID") then
+                        Error(OtherPadErr, WaiterPad.TableCaption(), PadLine."Waiter Pad No.");
+                    continue;
+                end;
+                if (PadLine.Quantity = 0) and IsNullGuid(PadLine."Sale Line Retail ID") and
+                   SelectedQuantities.ContainsKey(PadLine."Selected POS Line ID")
+                then begin
+                    PadLine."Sale Line Retail ID" := PadLine."Selected POS Line ID";
+                    PadLine.Modify();
+                end;
+            until PadLine.Next() = 0;
+    end;
+
+    local procedure TransferSelectedLines(SalePOS: Record "NPR POS Sale"; var WaiterPad: Record "NPR NPRE Waiter Pad"; SelectedQuantities: Dictionary of [Guid, Decimal]; var TouchedLines: Dictionary of [Integer, Boolean]) Changed: Boolean
+    var
+        SaleLine: Record "NPR POS Sale Line";
+        ProjectedLine: Record "NPR POS Sale Line";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        TempLineRelation: Record "Line Number Buffer" temporary;
+        TempBufferedLine: Record "NPR NPRE Waiter Pad Line" temporary;
+        Quantity: Decimal;
+        Matched: Integer;
+    begin
+        FilterSupportedSaleLines(SalePOS, SaleLine);
+        if SaleLine.FindSet() then begin
+            UpdateWPHdrFromSaleHdr(SalePOS, WaiterPad);
+            CopySaleHdrPOSInfo(SalePOS."Register No.", SalePOS."Sales Ticket No.", WaiterPad."No.", true);
+            repeat
+                if not SelectedQuantities.Get(SaleLine.SystemId, Quantity) then begin
+                    AddLineRelation(TempLineRelation, SaleLine."Line No.", 0);
+                    continue;
+                end;
+                Matched += 1;
+                CheckSelectedQuantity(SaleLine, Quantity);
+                if HasUnselectedParent(SaleLine, TempLineRelation) then begin
+                    AddLineRelation(TempLineRelation, SaleLine."Line No.", 0);
+                    continue;
+                end;
+
+                ProjectedLine := SaleLine;
+                SetSelectedQuantity(ProjectedLine, Quantity);
+                MoveSaleLineFromPOSToWaiterPad(SalePOS, ProjectedLine, WaiterPad, PadLine, TempLineRelation, TempBufferedLine);
+                if (PadLine."Line Type" = PadLine."Line Type"::Item) and (PadLine."Selected POS Line ID" <> SaleLine.SystemId) then begin
+                    PadLine."Selected POS Line ID" := SaleLine.SystemId;
+                    PadLine.Modify();
+                end;
+                UpdateBufferedWaiterPadLine(TempBufferedLine, PadLine);
+                TouchedLines.Add(PadLine."Line No.", true);
+                if PadLine.Mark() then
+                    Changed := true;
+            until SaleLine.Next() = 0;
+        end;
+        if Matched <> SelectedQuantities.Count() then
+            Error(_InvalidSelectionErr);
+    end;
+
+    local procedure CheckSelectedQuantity(SaleLine: Record "NPR POS Sale Line"; Quantity: Decimal)
+    var
+        ItemQtyErr: Label 'Invalid selected quantity %1 for POS line %2. Omit items with zero or negative quantities. This is a programming bug.', Locked = true;
+        CommentQtyErr: Label 'Invalid selected quantity %1 for POS line %2. A comment must retain its quantity of %3. This is a programming bug.', Locked = true;
+    begin
+        if SaleLine."Line Type" = SaleLine."Line Type"::Comment then begin
+            if Quantity <> SaleLine.Quantity then
+                Error(CommentQtyErr, Quantity, SaleLine.SystemId, SaleLine.Quantity);
+            exit;
+        end;
+        if Quantity <= 0 then
+            Error(ItemQtyErr, Quantity, SaleLine.SystemId);
+        if Quantity > SaleLine.Quantity then
+            Error(_InvalidSelectionErr);
+    end;
+
+    local procedure HasUnselectedParent(SaleLine: Record "NPR POS Sale Line"; var TempLineRelation: Record "Line Number Buffer" temporary): Boolean
+    var
+        AddOn: Record "NPR NpIa SaleLinePOS AddOn";
+    begin
+        if not FindItemAddOnPOSLink(SaleLine, AddOn) then
+            exit(false);
+        exit(AttachToWaiterPadLineNo(AddOn, TempLineRelation) = 0);
+    end;
+
+    local procedure RemoveDeselectedLines(SalePOS: Record "NPR POS Sale"; WaiterPad: Record "NPR NPRE Waiter Pad"; HiddenLines: List of [Integer]; TouchedLines: Dictionary of [Integer, Boolean]) Removed: Boolean
+    var
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        PadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
+        PadLine.SetRange("Sale Retail ID", SalePOS.SystemId);
+        PadLine.SetAutoCalcFields("Kitchen Order Sent", "Serving Requested");
+        if PadLine.FindSet(true) then
+            repeat
+                if TouchedLines.ContainsKey(PadLine."Line No.") then
+                    continue;
+                if HiddenLines.Contains(PadLine."Line No.") then begin
+                    ClearAmounts(PadLine);
+                    continue;
+                end;
+                RemoveSelectedPadLine(PadLine);
+                Removed := true;
+            until PadLine.Next() = 0;
+    end;
+
+    local procedure RemoveSelectedPadLine(var PadLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        RetainedLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        CleanupWaiterPadLine(PadLine, false);
+        if RetainedLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.") then begin
+            Clear(RetainedLine."Sale Line Retail ID");
+            RetainedLine.Modify();
+        end;
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Create Entry", 'OnAfterInsertPOSSalesLine', '', false, false)]
+    local procedure BillSelectedQuantity(SalePOS: Record "NPR POS Sale"; SaleLinePOS: Record "NPR POS Sale Line"; var POSSalesLine: Record "NPR POS Entry Sales Line")
+    var
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        FirstLine: Record "NPR NPRE Waiter Pad Line";
+        QtyLeftBase: Decimal;
+    begin
+        if (SalePOS."NPRE Pre-Set Waiter Pad No." = '') or (SaleLinePOS."Line Type" <> SaleLinePOS."Line Type"::Item) then
+            exit;
+
+        PadLine.SetCurrentKey("Sale Line Retail ID");
+        PadLine.SetRange("Sale Line Retail ID", POSSalesLine.SystemId);
+        PadLine.SetRange("Selected POS Line ID", POSSalesLine.SystemId);
+        PadLine.SetRange("Sale Retail ID", SalePOS.SystemId);
+        PadLine.ReadIsolation := IsolationLevel::ReadCommitted;
+        if not PadLine.FindSet() then
+            exit;
+
+        QtyLeftBase := POSSalesLine."Quantity (Base)";
+        FirstLine := PadLine;
+        if PadLine.Next() = 0 then begin
+            if (QtyLeftBase > 0) and (QtyLeftBase <= FirstLine."Quantity (Base)" - FirstLine."Billed Qty. (Base)") then
+                exit;
+            ApplySelectedPayment(FirstLine, POSSalesLine, SalePOS."NPRE Pre-Set Waiter Pad No.", QtyLeftBase);
+            exit;
+        end;
+
+        // A split retains the same POS line ID on each share. Pay the preset pad first.
+        PadLine.ReadIsolation := IsolationLevel::UpdLock;
+        PadLine.SetRange("Waiter Pad No.", SalePOS."NPRE Pre-Set Waiter Pad No.");
+        ApplySplitPayment(PadLine, POSSalesLine, SalePOS."NPRE Pre-Set Waiter Pad No.", QtyLeftBase);
+        PadLine.SetFilter("Waiter Pad No.", '<>%1', SalePOS."NPRE Pre-Set Waiter Pad No.");
+        ApplySplitPayment(PadLine, POSSalesLine, SalePOS."NPRE Pre-Set Waiter Pad No.", QtyLeftBase);
+    end;
+
+    local procedure ApplySplitPayment(var PadLine: Record "NPR NPRE Waiter Pad Line"; POSSalesLine: Record "NPR POS Entry Sales Line"; PresetPadNo: Code[20]; var QtyLeftBase: Decimal)
+    begin
+        if PadLine.FindSet(true) then
+            repeat
+                ApplySelectedPayment(PadLine, POSSalesLine, PresetPadNo, QtyLeftBase);
+            until PadLine.Next() = 0;
+    end;
+
+    local procedure ApplySelectedPayment(var PadLine: Record "NPR NPRE Waiter Pad Line"; POSSalesLine: Record "NPR POS Entry Sales Line"; PresetPadNo: Code[20]; var QtyLeftBase: Decimal)
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        VisitedLineNos: List of [Integer];
+        UnbilledBase: Decimal;
+    begin
+        if (POSSalesLine."Quantity (Base)" <= 0) or (PadLine."Waiter Pad No." <> PresetPadNo) then
+            Pad.Get(PadLine."Waiter Pad No.");
+
+        if POSSalesLine."Quantity (Base)" <= 0 then
+            CancelSelectedDish(PadLine, Pad.Closed, VisitedLineNos)
+        else begin
+            UnbilledBase := PadLine."Quantity (Base)" - PadLine."Billed Qty. (Base)";
+            if (QtyLeftBase <= 0) and (UnbilledBase > 0) then begin
+                ClearSelectionLinks(PadLine);
+                exit;
+            end;
+
+            if UnbilledBase > 0 then begin
+                if QtyLeftBase >= UnbilledBase then begin
+                    PadLine.Validate("Billed Quantity", PadLine.Quantity);
+                    QtyLeftBase -= UnbilledBase;
+                end else begin
+                    PadLine.Validate("Billed Qty. (Base)", PadLine."Billed Qty. (Base)" + QtyLeftBase);
+                    QtyLeftBase := 0;
+                end;
+                AddPosEntrySalesLineWaiterPadLineLink(POSSalesLine, PadLine);
+            end;
+            ClearSelectionLinks(PadLine);
+        end;
+
+        if PadLine."Waiter Pad No." <> PresetPadNo then
+            WaiterPadMgt.TryCloseWaiterPad(Pad, false, "NPR NPRE W/Pad Closing Reason"::"Finished Sale");
+    end;
+
+    local procedure CancelSelectedDish(var PadLine: Record "NPR NPRE Waiter Pad Line"; PadClosed: Boolean; var VisitedLineNos: List of [Integer])
+    var
+        AttachedLine: Record "NPR NPRE Waiter Pad Line";
+        KitchenOrderMgt: Codeunit "NPR NPRE Kitchen Order Mgt.";
+    begin
+        if VisitedLineNos.Contains(PadLine."Line No.") then
+            exit;
+        VisitedLineNos.Add(PadLine."Line No.");
+        PadLine.CalcFields("Kitchen Order Sent", "Serving Requested");
+        if (PadLine."Kitchen Order Sent" or PadLine."Serving Requested") and (PadLine."Billed Quantity" = 0) then
+            KitchenOrderMgt.CancelSelectedLineKitchenRequests(PadLine);
+        if PadClosed then begin
+            ClearSelectionLinks(PadLine);
+            exit;
+        end;
+
+        AttachedLine.SetCurrentKey("Waiter Pad No.", "Attached to Line No.");
+        AttachedLine.SetRange("Waiter Pad No.", PadLine."Waiter Pad No.");
+        AttachedLine.SetRange("Attached to Line No.", PadLine."Line No.");
+        AttachedLine.SetRange("Sale Retail ID", PadLine."Sale Retail ID");
+        if AttachedLine.FindSet(true) then
+            repeat
+                if AttachedLine."Line Type" = AttachedLine."Line Type"::Item then
+                    CancelSelectedDish(AttachedLine, false, VisitedLineNos)
+                else
+                    AttachedLine.Delete(true);
+            until AttachedLine.Next() = 0;
+
+        Clear(PadLine."Selected POS Line ID");
+        RemoveSelectedPadLine(PadLine);
+    end;
+
+    local procedure ClearSelectionLinks(var PadLine: Record "NPR NPRE Waiter Pad Line")
+    begin
+        Clear(PadLine."Sale Line Retail ID");
+        Clear(PadLine."Selected POS Line ID");
+        PadLine.Modify();
+    end;
+
+    local procedure SetSelectedQuantity(var SaleLine: Record "NPR POS Sale Line"; Quantity: Decimal)
+    var
+        Ratio: Decimal;
+    begin
+        if Quantity = SaleLine.Quantity then
+            exit;
+        Ratio := Quantity / SaleLine.Quantity;
+        SaleLine.Quantity := Quantity;
+        SaleLine."Quantity (Base)" := Round(Quantity * SaleLine."Qty. per Unit of Measure", 0.00001);
+        SaleLine.Amount := Round(SaleLine.Amount * Ratio);
+        SaleLine."Amount Including VAT" := Round(SaleLine."Amount Including VAT" * Ratio);
+        SaleLine."Discount Amount" := Round(SaleLine."Discount Amount" * Ratio);
     end;
 
     procedure CleanupWaiterPadOnSaleCancel(SalePOS: Record "NPR POS Sale"; WaiterPad: Record "NPR NPRE Waiter Pad")

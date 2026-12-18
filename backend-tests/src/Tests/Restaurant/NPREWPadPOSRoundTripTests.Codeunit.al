@@ -4,6 +4,7 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
     Subtype = Test;
 
     var
+        _RestaurantAPI: Codeunit "NPR NPRE Restaurant API";
         _POSStore: Record "NPR POS Store";
         _POSUnit: Record "NPR POS Unit";
         _Restaurant: Record "NPR NPRE Restaurant";
@@ -814,6 +815,335 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure EmptySelectionOnBilledPadIsRejected()
+    var
+        PaidItem: Record Item;
+        ZeroQtyItem: Record Item;
+        OpenItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        PaidLine: Record "NPR NPRE Waiter Pad Line";
+        CommentLine: Record "NPR NPRE Waiter Pad Line";
+        ZeroQtyLine: Record "NPR NPRE Waiter Pad Line";
+        OpenLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        CommentTok: Label 'No onions', Locked = true;
+    begin
+        // [SCENARIO] An empty selection cannot reset a partly billed pad.
+        // [GIVEN] The last open item was deleted from a recalled sale with a paid dish.
+        Initialize();
+        CreatePad(WaiterPad);
+        CreateItem(PaidItem);
+        AddPadLine(WaiterPad, PaidItem."No.", 1, PaidLine);
+        _LibraryRestaurant.SetWaiterPadLineBilledQuantity(PaidLine, 1);
+        SetPadLinePrice(PaidLine, 20);
+        AddCommentNumberedBefore(PaidLine, CommentTok, CommentLine);
+        CreateItem(ZeroQtyItem);
+        AddPadLine(WaiterPad, ZeroQtyItem."No.", 0, ZeroQtyLine);
+        CreateItem(OpenItem);
+        AddPadLine(WaiterPad, OpenItem."No.", 1, OpenLine);
+
+        StartEmptySale(POSSession, SalePOS);
+        WaiterPadPOSMgt.GetSaleFromWaiterPadToPOS(WaiterPad, POSSession);
+        SalePOS.GetBySystemId(SalePOS.SystemId);
+        DeleteSaleLineForItem(SalePOS, OpenItem."No.");
+        Commit();
+
+        // [WHEN] The caller saves an empty selection.
+        asserterror SaveCurrentSelection(WaiterPad, SalePOS);
+
+        // [THEN] The save fails without removing comments, hidden lines or open quantities.
+        _Assert.ExpectedError('already contains billed items');
+        _Assert.IsTrue(CommentLine.Get(CommentLine."Waiter Pad No.", CommentLine."Line No."), 'The paid dish must retain its hidden kitchen note.');
+        _Assert.AreEqual(CommentTok, CommentLine.Description, 'The kitchen note must retain its text.');
+        _Assert.AreEqual(PaidLine."Line No.", CommentLine."Attached to Line No.", 'The note must stay attached to the paid dish.');
+        _Assert.IsTrue(ZeroQtyLine.Get(ZeroQtyLine."Waiter Pad No.", ZeroQtyLine."Line No."), 'The unsent zero-quantity dish hidden on recall must survive.');
+        PaidLine.Get(PaidLine."Waiter Pad No.", PaidLine."Line No.");
+        _Assert.AreEqual(1, PaidLine."Billed Quantity", 'The paid dish must retain its billed quantity.');
+        _Assert.AreEqual(20, PaidLine."Amount Incl. VAT", 'The rejected selection must preserve the paid amount.');
+        OpenLine.Get(OpenLine."Waiter Pad No.", OpenLine."Line No.");
+        _Assert.AreEqual(1, OpenLine.Quantity, 'The rejected selection must preserve the open dish.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaveSelectionPreservesHiddenZeroQuantityDishAndNote()
+    var
+        ZeroQtyItem: Record Item;
+        OpenItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLine: Record "NPR POS Sale Line";
+        Pad: Record "NPR NPRE Waiter Pad";
+        ZeroQtyLine: Record "NPR NPRE Waiter Pad Line";
+        CommentLine: Record "NPR NPRE Waiter Pad Line";
+        OpenLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        PadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        CommentTok: Label 'No onions', Locked = true;
+    begin
+        // [SCENARIO] Saving visible items preserves hidden order history.
+        // [GIVEN] A pad has an open item and a zero-quantity dish with a note.
+        Initialize();
+        CreatePad(Pad);
+        CreateItem(ZeroQtyItem);
+        AddPadLine(Pad, ZeroQtyItem."No.", 0, ZeroQtyLine);
+        AddCommentNumberedBefore(ZeroQtyLine, CommentTok, CommentLine);
+        CreateItem(OpenItem);
+        AddPadLine(Pad, OpenItem."No.", 1, OpenLine);
+        StartEmptySale(POSSession, SalePOS);
+        PadPOSMgt.GetSaleFromWaiterPadToPOS(Pad, POSSession);
+        SalePOS.GetBySystemId(SalePOS.SystemId);
+        FindSaleLineForItem(SalePOS, OpenItem."No.", SaleLine);
+
+        // [WHEN] The caller saves the recalled selection.
+        SaveCurrentSelection(Pad, SalePOS);
+
+        // [THEN] The hidden dish and note retain their link alongside the open item.
+        ZeroQtyLine.Get(Pad."No.", ZeroQtyLine."Line No.");
+        ZeroQtyLine.TestField(Quantity, 0);
+        CommentLine.Get(Pad."No.", CommentLine."Line No.");
+        CommentLine.TestField("Attached to Line No.", ZeroQtyLine."Line No.");
+        CommentLine.TestField(Description, CommentTok);
+        OpenLine.Get(Pad."No.", OpenLine."Line No.");
+        OpenLine.TestField("Selected POS Line ID", SaleLine.SystemId);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EmptySaleSyncDefersCancellationAndKeepsPadOpenForNewItems()
+    var
+        Item: Record Item;
+        ReplacementItem: Record Item;
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        SalePOS: Record "NPR POS Sale";
+        SeatingLink: Record "NPR NPRE Seat.: WaiterPadLink";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        StoredPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        TempItems: Record "NPR NPRE W.Pad.Line Out.Buffer" temporary;
+        CategoryByItem: Dictionary of [Code[20], Code[20]];
+        PadIds: List of [Guid];
+        POSSession: Codeunit "NPR POS Session";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        RequestNo: BigInteger;
+    begin
+        // [SCENARIO] Emptying a sale allows a replacement order on the same pad.
+        // [GIVEN] The cashier deletes the last sent dish after recall.
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        RequestNo := GetOnlyKitchenRequestNo(WaiterPad."No.");
+        StartEmptySale(POSSession, SalePOS);
+        WaiterPadPOSMgt.GetSaleFromWaiterPadToPOS(WaiterPad, POSSession);
+        SalePOS.GetBySystemId(SalePOS.SystemId);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        WaiterPad.Get(WaiterPad."No.");
+        WaiterPad."Pre-receipt Printed" := true;
+        WaiterPad.Modify();
+
+        // [WHEN] The caller synchronizes an empty selection.
+        SaveCurrentSelection(WaiterPad, SalePOS);
+
+        // [THEN] The pre-receipt is invalidated and the kitchen request stays active.
+        WaiterPad.Get(WaiterPad."No.");
+        _Assert.IsFalse(WaiterPad."Pre-receipt Printed", 'Removing the last sent dish must invalidate its pre-receipt.');
+        _Assert.IsFalse(WaiterPad.Closed, 'The pad must stay open until the kitchen receives the cancellation.');
+        SeatingLink.SetRange("Waiter Pad No.", WaiterPad."No.");
+        SeatingLink.SetRange("Seating Code", _Seating.Code);
+        SeatingLink.FindFirst();
+        _Assert.IsFalse(SeatingLink.Closed, 'Sync must keep the pad linked to its seating.');
+        WaiterPadLine.Get(WaiterPadLine."Waiter Pad No.", WaiterPadLine."Line No.");
+        _Assert.AreEqual(0, WaiterPadLine.Quantity, 'The removed dish must stay on the pad at zero quantity.');
+        KitchenRequest.Get(RequestNo);
+        _Assert.AreNotEqual(KitchenRequest."Line Status"::Cancelled, KitchenRequest."Line Status", 'Sync must defer the kitchen cancellation.');
+
+        // [WHEN] The cancellation is sent to the kitchen.
+        SendPadToKitchen(WaiterPad);
+
+        // [THEN] The request is cancelled and the pad remains open.
+        KitchenRequest.Get(RequestNo);
+        _Assert.AreEqual(KitchenRequest."Line Status"::Cancelled, KitchenRequest."Line Status", 'Sending the changes must cancel the original request.');
+        StoredPad.Get(WaiterPad."No.");
+        _Assert.IsFalse(StoredPad.Closed, 'Removing the last dish must leave the pad open for the next order.');
+        SeatingLink.Get(_Seating.Code, WaiterPad."No.");
+        _Assert.IsFalse(SeatingLink.Closed, 'Removing the last dish must keep the seating occupied.');
+        SalePOS.GetBySystemId(SalePOS.SystemId);
+        _Assert.AreEqual(WaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale must still belong to the pad.');
+
+        // [WHEN] The caller saves and sends a replacement item.
+        CreateRoutedItem(ReplacementItem);
+        _LibraryPOSMock.CreateItemLine(POSSession, ReplacementItem."No.", 1);
+        SaveCurrentSelection(WaiterPad, SalePOS);
+        SendPadToKitchen(WaiterPad);
+
+        // [THEN] Ordered items reflect the replacement and respect the pad filter.
+        PadIds.Add(WaiterPad.SystemId);
+        _RestaurantAPI.GetOrderedItems(PadIds, TempItems, CategoryByItem);
+        TempItems.SetRange("No.", ReplacementItem."No.");
+        _Assert.IsFalse(TempItems.IsEmpty(), 'The replacement dish must appear among the ordered items for the same pad.');
+        Clear(PadIds);
+        _RestaurantAPI.GetOrderedItems(PadIds, TempItems, CategoryByItem);
+        _Assert.IsTrue(TempItems.IsEmpty(), 'An empty request must clear the previous batch and return no items.');
+        _Assert.AreEqual(0, CategoryByItem.Count(), 'An empty request must clear item categories.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure LastAddOnRemovalIsDeferredUntilKitchenSend()
+    var
+        Dish: Record Item;
+        AddOn: Record Item;
+        Pad: Record "NPR NPRE Waiter Pad";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        AddOnLine: Record "NPR NPRE Waiter Pad Line";
+        Modifier: Record "NPR NPRE Kitchen Req. Modif.";
+        Station: Record "NPR NPRE Kitchen Req. Station";
+        Sale: Record "NPR POS Sale";
+        POSSession: Codeunit "NPR POS Session";
+        RequestNo: BigInteger;
+    begin
+        // [SCENARIO] Kitchen modifiers change only on an explicit send.
+        // [GIVEN] A kitchen station has acknowledged the only add-on.
+        Initialize();
+        CreateRoutedItem(Dish);
+        CreateItem(AddOn);
+        CreatePad(Pad);
+        AddPadLine(Pad, Dish."No.", 1, DishLine);
+        AddAddOnPadLine(Pad, AddOn."No.", 1, DishLine."Line No.", _ItemAddOn."No.", AddOnLine);
+        SendPadToKitchen(Pad);
+        RequestNo := GetOnlyKitchenRequestNo(Pad."No.");
+        Modifier.SetRange("Request No.", RequestNo);
+        _Assert.AreEqual(1, Modifier.Count(), 'The dish must start with exactly one kitchen modifier.');
+        Modifier.FindFirst();
+        _Assert.AreEqual(AddOn."No.", Modifier."No.", 'The modifier must be the add-on that will be removed.');
+        Station.SetRange("Request No.", RequestNo);
+        Station.FindFirst();
+        Station."Qty. Change Not Accepted" := false;
+        Station.Modify();
+
+        // [WHEN] The caller removes the add-on and saves the dish.
+        RecallPad(Pad, POSSession, Sale);
+        DeleteSaleLineForItem(Sale, AddOn."No.");
+        SaveCurrentSelection(Pad, Sale);
+
+        // [THEN] The pad changes while the kitchen retains the modifier.
+        FindPadLineForItem(Pad."No.", Dish."No.", DishLine);
+        _Assert.AreEqual(1, DishLine.Quantity, 'The dish quantity must stay unchanged.');
+        AddOnLine.SetRange("Waiter Pad No.", Pad."No.");
+        AddOnLine.SetRange("No.", AddOn."No.");
+        AddOnLine.SetFilter(Quantity, '<>0');
+        _Assert.IsTrue(AddOnLine.IsEmpty(), 'The pad must reflect the removal before sending.');
+        _Assert.IsTrue(Modifier.GetBySystemId(Modifier.SystemId), 'Sync must keep the original kitchen modifier.');
+        Station.Get(RequestNo, Station."Line No.");
+        _Assert.IsFalse(Station."Qty. Change Not Accepted", 'Sync must leave the kitchen station acknowledged.');
+
+        // [WHEN] The caller sends the changes.
+        _Assert.IsTrue(SendPadToKitchen(Pad), 'Removing only the last modifier must report a kitchen update.');
+
+        // [THEN] The modifier disappears and the station receives the update.
+        _Assert.IsTrue(Modifier.IsEmpty(), 'The explicit send must remove the last kitchen modifier.');
+        Station.Get(RequestNo, Station."Line No.");
+        _Assert.IsTrue(Station."Qty. Change Not Accepted", 'The explicit send must notify the station.');
+
+        Station."Qty. Change Not Accepted" := false;
+        Station.Modify();
+
+        // [WHEN] The same order is sent again after acknowledgement.
+        _Assert.IsFalse(SendPadToKitchen(Pad), 'Retrying an unchanged sale must report no kitchen update.');
+
+        // [THEN] The station gets no duplicate change.
+        Station.Get(RequestNo, Station."Line No.");
+        _Assert.IsFalse(Station."Qty. Change Not Accepted", 'A retry must leave the acknowledged station unchanged.');
+        _Assert.AreEqual(RequestNo, GetOnlyKitchenRequestNo(Pad."No."), 'The send and retry must keep the original request.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleSyncRejectsDifferentWaiterPad()
+    var
+        Item: Record Item;
+        Sale: Record "NPR POS Sale";
+        Pad: Record "NPR NPRE Waiter Pad";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A selection belongs to the preset pad.
+        // [GIVEN] The sale was recalled from one of two pads.
+        Initialize();
+        CreateItem(Item);
+        CreatePad(Pad);
+        CreatePad(OtherPad);
+        AddPadLine(Pad, Item."No.", 2, PadLine);
+        RecallPad(Pad, POSSession, Sale);
+        Commit();
+
+        // [WHEN] The caller targets the other pad.
+        asserterror SaveCurrentSelection(OtherPad, Sale);
+
+        // [THEN] The request fails without changing either pad.
+        _Assert.ExpectedError(Sale.FieldCaption("NPRE Pre-Set Waiter Pad No."));
+        _Assert.IsFalse(_RestaurantAPI.HasWaiterPadLines(OtherPad), 'The other pad must not receive a copy of the sale.');
+        PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.");
+        _Assert.AreEqual(2, PadLine.Quantity, 'The original pad must retain its quantity.');
+        _Assert.AreEqual(Sale.SystemId, PadLine."Sale Retail ID", 'The original pad must retain the sale link.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleSyncRejectsMissingSaleIdBeforeCleaningPad()
+    var
+        Item: Record Item;
+        EmptySale: Record "NPR POS Sale";
+        Pad: Record "NPR NPRE Waiter Pad";
+        PadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        // [SCENARIO] Clearing a selection requires a persisted sale.
+        // [GIVEN] An empty sale has a pad number but no SystemId.
+        Initialize();
+        CreateItem(Item);
+        CreatePad(Pad);
+        AddPadLine(Pad, Item."No.", 2, PadLine);
+        _Assert.IsTrue(IsNullGuid(PadLine."Sale Retail ID"), 'The pad line must have no sale link.');
+        EmptySale."NPRE Pre-Set Waiter Pad No." := Pad."No.";
+        Commit();
+
+        // [WHEN] The caller saves an empty selection.
+        asserterror SaveCurrentSelection(Pad, EmptySale);
+
+        // [THEN] Validation fails before removing any pad lines.
+        _Assert.ExpectedError(EmptySale.FieldCaption(SystemId));
+        PadLine.Get(PadLine."Waiter Pad No.", PadLine."Line No.");
+        _Assert.AreEqual(2, PadLine.Quantity, 'The unlinked pad line must survive the rejected sync.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EmptySaleSyncKeepsEmptyPadOpen()
+    var
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] An empty selection does not close a new pad.
+        // [GIVEN] An empty pad has been recalled.
+        Initialize();
+        CreatePad(WaiterPad);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [WHEN] The caller synchronizes the empty sale.
+        SaveCurrentSelection(WaiterPad, SalePOS);
+
+        // [THEN] The pad remains open.
+        WaiterPad.Get(WaiterPad."No.");
+        _Assert.IsFalse(WaiterPad.Closed, 'Syncing an empty sale must keep the empty pad open.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure PadWithOnlyHiddenLines_RecalledAndCancelled_PadClosed()
     var
         Item: Record Item;
@@ -1508,6 +1838,35 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure SelectionCannotRemoveAnUnpaidAddOnFromABilledDish()
+    var
+        Pad: Record "NPR NPRE Waiter Pad";
+        SalePOS: Record "NPR POS Sale";
+        AddOnLine: Record "NPR POS Sale Line";
+        POSSession: Codeunit "NPR POS Session";
+        Quantities: Dictionary of [Guid, Decimal];
+        BeforeSelection: Text;
+    begin
+        // [SCENARIO] Selection cannot detach an unpaid add-on from a billed dish.
+        // [GIVEN] A recalled pad holds a paid dish with a note and an unpaid add-on.
+        Initialize();
+        SaveSaleWithIndentedCommentToNewPad(POSSession, 'ADDON', true, 'DISH-A', 'No onions', 'DISH-A', Pad);
+        RecallPad(Pad, POSSession, SalePOS);
+        FindSaleLineByDescription(SalePOS, 'ADDON', AddOnLine);
+        Quantities.Add(AddOnLine.SystemId, AddOnLine.Quantity);
+        BeforeSelection := PadSnapshot(Pad."No.");
+        Commit();
+
+        // [WHEN] The caller selects only the add-on.
+        asserterror _RestaurantAPI.SaveSelectedSaleLines(Pad, SalePOS, Quantities);
+
+        // [THEN] The request fails and the complete pad remains unchanged.
+        _Assert.ExpectedError('already contains billed items');
+        _Assert.AreEqual(BeforeSelection, PadSnapshot(Pad."No."), 'The dish, its unpaid add-on and the comment must stay attached.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure IndentedCommentOnPaidDishWithUnpaidAddOn_Recalled_CommentOnSaleAttachedToDish()
     var
         DishSaleLinePOS: Record "NPR POS Sale Line";
@@ -1598,6 +1957,20 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
     #endregion
 
     #region Setup helpers
+
+    local procedure SaveCurrentSelection(var Pad: Record "NPR NPRE Waiter Pad"; Sale: Record "NPR POS Sale")
+    var
+        Line: Record "NPR POS Sale Line";
+        PadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        Quantities: Dictionary of [Guid, Decimal];
+    begin
+        PadPOSMgt.FilterSupportedSaleLines(Sale, Line);
+        if Line.FindSet() then
+            repeat
+                Quantities.Add(Line.SystemId, Line.Quantity);
+            until Line.Next() = 0;
+        _RestaurantAPI.SaveSelectedSaleLines(Pad, Sale, Quantities);
+    end;
 
     local procedure Initialize()
     var
@@ -1789,14 +2162,14 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         SaleLinePOS.Delete(true);
     end;
 
-    local procedure SendPadToKitchen(WaiterPad: Record "NPR NPRE Waiter Pad")
+    local procedure SendPadToKitchen(WaiterPad: Record "NPR NPRE Waiter Pad"): Boolean
     var
         PrintTemplate: Record "NPR NPRE Print Templ.";
         WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
         RestaurantPrint: Codeunit "NPR NPRE Restaurant Print";
     begin
         WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
-        RestaurantPrint.PrintWaiterPadLinesToKitchen(WaiterPad, WaiterPadLine, PrintTemplate."Print Type"::"Kitchen Order", '', false, false);
+        exit(RestaurantPrint.PrintWaiterPadLinesToKitchen(WaiterPad, WaiterPadLine, PrintTemplate."Print Type"::"Kitchen Order", '', false, false));
     end;
 
     local procedure GetOnlyKitchenRequestNo(WaiterPadNo: Code[20]): BigInteger
