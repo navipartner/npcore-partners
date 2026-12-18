@@ -3,6 +3,32 @@ codeunit 6184805 "NPR Spfy Integration Public"
 {
     Access = Public;
 
+    /// <summary>Fills an unposted Shopify gift card line for direct G/L posting from OnBeforeFillInSalesLine.</summary>
+    /// <param name="ShopifyStoreCode">Store that owns the order.</param>
+    /// <param name="OrderLine">Native Shopify gift card line.</param>
+    /// <param name="FulfilledQty">Cumulative quantity fulfilled by Shopify.</param>
+    /// <param name="ForPosting">Set when preparing the order for posting.</param>
+    /// <param name="SalesHeader">Sales order being imported.</param>
+    /// <param name="SalesLine">Line saved by the import after the subscriber sets Handled.</param>
+    /// <param name="GLAccountNo">Sales account for the gift card.</param>
+    procedure FillGiftCardSalesLine(ShopifyStoreCode: Code[20]; OrderLine: JsonToken; FulfilledQty: Decimal; ForPosting: Boolean; SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; GLAccountNo: Code[20])
+    var
+        DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
+    begin
+        DirectGiftCards.FillGiftCardSalesLine(ShopifyStoreCode, OrderLine, FulfilledQty, ForPosting, SalesHeader, SalesLine, GLAccountNo);
+    end;
+
+    /// <summary>Imports Shopify payments for a sales order, posting gift card redemptions directly to a G/L account.</summary>
+    /// <param name="ShopifyStoreCode">Store that owns the order.</param>
+    /// <param name="SalesHeader">Sales order linked to a Shopify order ID.</param>
+    /// <param name="GiftCardAccountNo">G/L account required only for gift card redemptions.</param>
+    procedure ImportOrderPayments(ShopifyStoreCode: Code[20]; SalesHeader: Record "Sales Header"; GiftCardAccountNo: Code[20])
+    var
+        CapturePayment: Codeunit "NPR Spfy Task Capture Payment";
+    begin
+        CapturePayment.ImportOrderPayments(ShopifyStoreCode, SalesHeader, GiftCardAccountNo);
+    end;
+
     /// <summary>
     /// Returns whether the given Shopify integration area is enabled for the given store.
     /// Combines the store-level "Enabled" flag, the area-specific setup checkbox on the store

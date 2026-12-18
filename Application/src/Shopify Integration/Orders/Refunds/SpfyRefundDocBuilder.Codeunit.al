@@ -1280,6 +1280,8 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
         SalesLine: Record "Sales Line";
         TempVoucher: Record "NPR NpRv Voucher" temporary;
         UnusedCount: Integer;
+        HasVoucherEntries: Boolean;
+        NoVoucherIssuedErr: Label 'No voucher issuance was found for the gift card on invoice %1. Check the gift card balance in Shopify and handle the refund manually.', Comment = '%1 = posted invoice number(s)';
         GiftCardSaleNotFoundErr: Label 'No posted %1 carries Shopify line item %2 of Shopify %3, so the gift card vouchers to revoke cannot be found. Handle it manually.', Comment = '%1 = Sales Invoice Line table caption, %2 = Shopify order line item id, %3 = Shopify document caption';
         GiftCardUsedErr: Label 'Shopify %1 credits %2 gift card(s) sold on %3 %4, but only %5 of the vouchers issued for that line are still untouched, not reserved as a payment and not claimed by another open return. Handle it manually.', Comment = '%1 = Shopify document caption, %2 = returned quantity, %3 = Sales Invoice Header table caption, %4 = posted invoice no(s)., %5 = number of vouchers still available';
         GiftCardNoRefundErr: Label 'Shopify %1 credits gift card line item %2 but refunds nothing for it, so there is no credit to revoke the vouchers against. Handle it manually.', Comment = '%1 = Shopify document caption, %2 = Shopify order line item id';
@@ -1289,7 +1291,9 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             Error(GiftCardNoRefundErr, ReturnName, TempLineBuffer."Order Line Item Id");
         if not FindPostedGiftCardSaleLines(ShopifyStore.Code, TempLineBuffer."Order Line Item Id", TempSalesInvoiceLine) then
             Error(GiftCardSaleNotFoundErr, TempSalesInvoiceLine.TableCaption(), TempLineBuffer."Order Line Item Id", ReturnName);
-        UnusedCount := CollectUnusedVouchers(TempSalesInvoiceLine, TempLineBuffer.Quantity, TempVoucher);
+        UnusedCount := CollectUnusedVouchers(TempSalesInvoiceLine, TempLineBuffer.Quantity, TempVoucher, HasVoucherEntries);
+        if not HasVoucherEntries then
+            Error(NoVoucherIssuedErr, InvoiceNos(TempSalesInvoiceLine));
         if UnusedCount < TempLineBuffer.Quantity then
             Error(GiftCardUsedErr, ReturnName, TempLineBuffer.Quantity, SalesInvoiceHeader.TableCaption(), InvoiceNos(TempSalesInvoiceLine), UnusedCount);
 
@@ -1476,7 +1480,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
     /// <summary>
     /// Collects up to MaxCount untouched vouchers of the invoice lines that no open document claims; used, topped-up or revoked cards are skipped.
     /// </summary>
-    local procedure CollectUnusedVouchers(var TempSalesInvoiceLine: Record "Sales Invoice Line" temporary; MaxCount: Decimal; var TempVoucher: Record "NPR NpRv Voucher" temporary) Collected: Integer
+    local procedure CollectUnusedVouchers(var TempSalesInvoiceLine: Record "Sales Invoice Line" temporary; MaxCount: Decimal; var TempVoucher: Record "NPR NpRv Voucher" temporary; var HasVoucherEntries: Boolean) Collected: Integer
     var
         VoucherEntry: Record "NPR NpRv Voucher Entry";
         Voucher: Record "NPR NpRv Voucher";
@@ -1491,6 +1495,7 @@ codeunit 6151263 "NPR Spfy Refund Doc. Builder"
             VoucherEntry.SetRange("Document Line No.", TempSalesInvoiceLine."Line No.");
             if VoucherEntry.FindSet() then
                 repeat
+                    HasVoucherEntries := true;
                     if Collected < MaxCount then
                         if Voucher.Get(VoucherEntry."Voucher No.") then
                             if IsUnusedVoucher(Voucher) then

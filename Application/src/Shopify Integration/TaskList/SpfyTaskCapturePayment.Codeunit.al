@@ -501,7 +501,33 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
             end;
     end;
 
+    internal procedure ImportOrderPayments(ShopifyStoreCode: Code[20]; SalesHeader: Record "Sales Header"; GiftCardAccountNo: Code[20])
+    var
+        SpfyTask: Record "NPR Spfy Task";
+        TempBuffer: Record "NPR Spfy Transaction Buffer" temporary;
+        DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
+        Response: JsonToken;
+        Transactions: JsonArray;
+        Transaction: JsonToken;
+    begin
+        DirectGiftCards.InitOrderTask(ShopifyStoreCode, SalesHeader, SpfyTask);
+        GetShopifyOrderTransactions(SpfyTask, Response);
+        Transactions := DirectGiftCards.GetTransactions(Response, SalesHeader."No.");
+        _SpfyCardDetailsMgt.EnrichNewPayments(Transactions, SpfyTask."Store Code", SpfyTask."Record ID");
+        Transactions := DirectGiftCards.PreparePayments(Transactions, SalesHeader."No.", GiftCardAccountNo);
+        foreach Transaction in Transactions do
+            ProcessTransaction(Transaction, SpfyTask, TempBuffer);
+        UpdatePmtLines(SpfyTask, Transactions, TempBuffer, DirectGiftCards);
+    end;
+
     internal procedure UpdatePmtLines(SpfyTask: Record "NPR Spfy Task"; OrderTransactions: JsonArray; var SpfyTransactionBuffer: Record "NPR Spfy Transaction Buffer")
+    var
+        DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
+    begin
+        UpdatePmtLines(SpfyTask, OrderTransactions, SpfyTransactionBuffer, DirectGiftCards);
+    end;
+
+    local procedure UpdatePmtLines(SpfyTask: Record "NPR Spfy Task"; OrderTransactions: JsonArray; var SpfyTransactionBuffer: Record "NPR Spfy Transaction Buffer"; DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.")
     var
         DocPaymentLine: Record "NPR Magento Payment Line";
         PaymentLine: Record "NPR Magento Payment Line";
@@ -564,8 +590,10 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
         DocPaymentLine.CopyFilters(PaymentLine);
         DocPaymentLine.SetRange("Points Payment", false);
         DocumentTotal := PaymentLineParam.Amount;
+        DirectGiftCards.DeductRecordedCaptures(SpfyTransactionBuffer, PaymentLineParam."Document No.", OrderTransactions, DocPaymentLine, DocumentTotal);
         _SpfyPaymentGatewayHdlr.CollectOpenAuthorizations(SpfyTransactionBuffer, OrderTransactions, PaymentLineParam."Document Table No.", PaymentLineParam."Document No.", OpenAuthorizations, CapturedAuthorizations);
         _SpfyPaymentGatewayHdlr.CapUncapturedLinesToAuthorizations(DocPaymentLine, OpenAuthorizations);
+        DirectGiftCards.ReconcileAuthorizations(DocPaymentLine, CapturedAuthorizations);
         _SpfyPaymentGatewayHdlr.CutRefundedSettledLines(DocPaymentLine, PaymentLineParam."Document Table No.", PaymentLineParam."Document Type", PaymentLineParam."Document No.", DocumentTotal, SpfyTransactionBuffer, OrderTransactions, OpenAuthorizations, CapturedAuthorizations);
 
         // Lines of fully refunded transactions go first, so the next passes size against what stays on the document. Money Shopify has
@@ -621,9 +649,16 @@ codeunit 6151485 "NPR Spfy Task Capture Payment"
                                     if not PaymentLine.FindLast() then
                                         PaymentLine."Line No." := 0;
 
-                                    GiftCardTransaction := false;
-                                    if IsSaleTransaction(SpfyTransactionBuffer.Kind) then
-                                        GiftCardTransaction := AddGiftCardPaymentLine(Transaction, PaymentLineParam, PaymentLine);
+                                    GiftCardTransaction := DirectGiftCards.InitPaymentLine(SpfyTransactionBuffer."Transaction ID", PaymentLineParam, PaymentLine);
+                                    if GiftCardTransaction then begin
+                                        SetPaymentAmounts(Transaction, PaymentLine);
+                                        AdjustAmounts(PaymentLineParam.Amount, PaymentLine);
+                                        SetDateCaptured(Transaction, PaymentLine);
+                                        EnsureCaptureDateIsSet(PaymentLine);
+                                        PaymentLine.Insert(true);
+                                    end else
+                                        if IsSaleTransaction(SpfyTransactionBuffer.Kind) then
+                                            GiftCardTransaction := AddGiftCardPaymentLine(Transaction, PaymentLineParam, PaymentLine);
                                     if not GiftCardTransaction then begin
                                         InitCreditCardPaymentLine(Transaction, OrderTransactions, PaymentLineParam, PaymentLine, DisplayReference);
                                         PaymentLine."No." := SpfyTransactionBuffer."Transaction ID";

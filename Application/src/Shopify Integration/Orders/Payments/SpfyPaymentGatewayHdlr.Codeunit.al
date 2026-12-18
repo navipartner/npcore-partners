@@ -839,7 +839,7 @@ codeunit 6184821 "NPR Spfy Payment Gateway Hdlr" implements "NPR IPaymentGateway
     /// Shopify gave the cut back, so the line asks for no more than it still holds and a release cannot grow it back. A voucher's reservation
     /// follows the line.
     /// </summary>
-    local procedure CutSettledLine(var PaymentLine: Record "NPR Magento Payment Line"; Cut: Decimal)
+    internal procedure CutSettledLine(var PaymentLine: Record "NPR Magento Payment Line"; Cut: Decimal)
     var
         NpRvSalesLine: Record "NPR NpRv Sales Line";
         SalesHeader: Record "Sales Header";

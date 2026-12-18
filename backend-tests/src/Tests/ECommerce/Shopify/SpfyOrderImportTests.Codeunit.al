@@ -16,6 +16,7 @@ codeunit 85389 "NPR Spfy Order Import Tests"
         _EditedOrderVoucherNoLbl: Label 'SPFYEDGC01', Locked = true;
         _EditedOrderGiftCardIdLbl: Label '9274659', Locked = true;
         _EditedOrderCardGatewayLbl: Label 'edited_order_card', Locked = true;
+        _DirectGiftCardAccount: Code[20];
         _FailCancellationCheck: Boolean;
         _MissingMappingSku: Code[20];
         _RejectedListRequests: Integer;
@@ -400,6 +401,110 @@ codeunit 85389 "NPR Spfy Order Import Tests"
         _Assert.IsFalse(Voucher."Spfy Send from Shopify", 'Shopify must not deliver when BC delivery is enabled.');
         _Assert.IsTrue(Voucher."Send via E-mail", 'BC email must be enabled on the issued voucher.');
         _Assert.AreEqual('buyer@npretail.test', Voucher."E-mail", 'The buyer email must survive import and posting.');
+    end;
+
+    [Test]
+    procedure DirectGiftCardSaleNeedsNoVoucherType()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        SalesVoucher: Record "NPR NpRv Sales Line";
+        Store: Record "NPR Spfy Store";
+        LibrarySales: Codeunit "Library - Sales";
+        LibraryERM: Codeunit "Library - ERM";
+        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
+        OrderMgt: Codeunit "NPR Spfy Order Mgt.";
+        Order: JsonToken;
+        OrderId: Code[20];
+    begin
+        // [SCENARIO] A native gift sale does not require a retail voucher type.
+
+        // [GIVEN] A Shopify gift line for 100 and a store without a voucher type.
+        OrderId := '941640000044';
+        LibrarySales.CreateSalesHeader(SalesHeader, SalesHeader."Document Type"::Order, LibrarySales.CreateCustomerNo());
+        SalesHeader."NPR External Order No." := OrderId;
+        SalesHeader.Modify();
+        LibrarySpfyImport.CreateStore('SPFYBCDELIVERY');
+        Store.Get('SPFYBCDELIVERY');
+        Store."Voucher Type (Sold at Shopify)" := '';
+        Store.Modify();
+        Order := LibrarySpfyImport.LegacyOrderJson(OrderId, LibrarySpfyImport.LegacyOrderLineText(OrderId, '', 100, 1, 1, '', true), '');
+        _DirectGiftCardAccount := LibraryERM.CreateGLAccountWithSalesSetup();
+
+        // [WHEN] The order is imported with a direct sale account.
+        BindSubscription(this);
+        OrderMgt.UpsertSalesLines('SPFYBCDELIVERY', Order, SalesHeader, false);
+        UnbindSubscription(this);
+
+        // [THEN] One G/L line records the full price and no voucher is issued.
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        _Assert.AreEqual(1, SalesLine.Count(), 'Expected one direct gift card sale.');
+        SalesLine.FindFirst();
+        SalesLine.TestField(Type, SalesLine.Type::"G/L Account");
+        SalesLine.TestField("No.", _DirectGiftCardAccount);
+        SalesLine.TestField(Quantity, 1);
+        SalesLine.TestField("Unit Price", 100);
+        SalesVoucher.SetRange("Document Type", SalesHeader."Document Type");
+        SalesVoucher.SetRange("Document No.", SalesHeader."No.");
+        _Assert.IsTrue(SalesVoucher.IsEmpty(), 'A direct gift card sale must not issue a voucher.');
+    end;
+
+    [Test]
+    procedure DirectGiftCardReplayRemovesOnlyItsUnpostedVoucherLine()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        SalesVoucher: Record "NPR NpRv Sales Line";
+        PaymentVoucher: Record "NPR NpRv Sales Line";
+        VoucherType: Record "NPR NpRv Voucher Type";
+        LibraryERM: Codeunit "Library - ERM";
+        LibrarySpfyImport: Codeunit "NPR Library Spfy Import";
+        OrderMgt: Codeunit "NPR Spfy Order Mgt.";
+        Order: JsonToken;
+        OrderId: Text[30];
+        Fulfillment: Text;
+    begin
+        // [SCENARIO] Replaying a sale in direct mode preserves payment reservations.
+
+        // [GIVEN] An unposted voucher issue and a payment reservation share a line number.
+        OrderId := '941640000042';
+        SetupLegacyVoucherDelivery(OrderId, SalesHeader, VoucherType, Order);
+        Fulfillment := '{"status":"success","line_items":[{"id":941640000042,"quantity":1,"fulfillment_status":"fulfilled"}],"receipt":{"gift_cards":[{"line_item_id":941640000042,"id":941640000043,"masked_code":"4242"}]}}';
+        Order := LibrarySpfyImport.LegacyOrderJson(OrderId, LibrarySpfyImport.LegacyOrderLineText(OrderId, '', 100, 1, 0, 'fulfilled', true), Fulfillment);
+        OrderMgt.UpsertSalesLines('SPFYBCDELIVERY', Order, SalesHeader, false);
+        SalesVoucher.SetRange("Document Source", SalesVoucher."Document Source"::"Sales Document");
+        SalesVoucher.SetRange("Document Type", SalesHeader."Document Type");
+        SalesVoucher.SetRange("Document No.", SalesHeader."No.");
+        SalesVoucher.FindFirst();
+
+        PaymentVoucher := SalesVoucher;
+        PaymentVoucher.Id := CreateGuid();
+        PaymentVoucher."Document Source" := PaymentVoucher."Document Source"::"Payment Line";
+        PaymentVoucher.Insert();
+
+        // [WHEN] The sale is imported again with a direct sale account.
+        _DirectGiftCardAccount := LibraryERM.CreateGLAccountWithSalesSetup();
+        BindSubscription(this);
+        OrderMgt.UpsertSalesLines('SPFYBCDELIVERY', Order, SalesHeader, false);
+        UnbindSubscription(this);
+
+        // [THEN] The sale moves to the G/L account and only the unposted issue is removed.
+        SalesLine.Get(SalesHeader."Document Type", SalesHeader."No.", SalesVoucher."Document Line No.");
+        _Assert.AreEqual(_DirectGiftCardAccount, SalesLine."No.", 'The unposted line must use the configured sale account.');
+        _Assert.IsTrue(SalesVoucher.IsEmpty(), 'Direct sale replay must clear the unposted voucher issue before posting.');
+        _Assert.IsTrue(PaymentVoucher.Get(PaymentVoucher.Id), 'Replaying a sale must preserve a payment reservation with the same line number.');
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Spfy Integration Events", OnBeforeFillInSalesLine, '', false, false)]
+    local procedure FillDirectGiftCardSalesLine(OrderLine: JsonToken; FulfilledQty: Decimal; ForPosting: Boolean; SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; var Handled: Boolean)
+    var
+        Shopify: Codeunit "NPR Spfy Integration Public";
+    begin
+        if Handled or (_DirectGiftCardAccount = '') or not (SalesHeader."NPR External Order No." in ['941640000042', '941640000044']) then
+            exit;
+        Shopify.FillGiftCardSalesLine('SPFYBCDELIVERY', OrderLine, FulfilledQty, ForPosting, SalesHeader, SalesLine, _DirectGiftCardAccount);
+        Handled := true;
     end;
 
     local procedure SetupLegacyVoucherDelivery(ShopifyOrderId: Text[30]; var SalesHeader: Record "Sales Header"; var VoucherType: Record "NPR NpRv Voucher Type"; var Order: JsonToken)

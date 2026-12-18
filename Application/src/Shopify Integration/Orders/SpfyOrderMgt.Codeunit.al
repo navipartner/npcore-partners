@@ -1282,7 +1282,6 @@ codeunit 6184814 "NPR Spfy Order Mgt."
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
         SpfyItemMgt: Codeunit "NPR Spfy Item Mgt.";
         PropertyDict: Dictionary of [Text, Text];
-        Qty: Decimal;
         UnitPrice: Decimal;
         OrderLineID: Text[30];
         Sku: Text;
@@ -1295,9 +1294,7 @@ codeunit 6184814 "NPR Spfy Order Mgt."
         OrderLineID := GetOrderID(OrderLine);
         GetOrderLineProperties(OrderLine, PropertyDict, 'properties', 'name');
         IsGiftCard := OrderLineIsGiftCard(OrderLine, PropertyDict, IsNPGiftCard);
-        if IsGiftCard then
-            GetVoucherType(ShopifyStoreCode, PropertyDict, VoucherType)
-        else
+        if not IsGiftCard then
             if not SpfyItemMgt.ParseItemForDocumentImport(ShopifyStoreCode, OrderLine, ItemVariant, Sku) then
                 Error(UnknownIdErr, 'sku', Sku, StrSubstNo(' (line ID: %1, name: %2)', OrderLineID, JsonHelper.GetJText(OrderLine, 'name', false)));
 
@@ -1332,6 +1329,7 @@ codeunit 6184814 "NPR Spfy Order Mgt."
         SpfyIntegrationEvents.OnBeforeFillInSalesLine(OrderLine, FulfillmentLineBuffer."Fulfilled Quantity", ForPosting, ItemVariant, SalesHeader, SalesLine, Handled);
         if not Handled then begin
             if IsGiftCard then begin
+                GetVoucherType(ShopifyStoreCode, PropertyDict, VoucherType);
                 if ExistingLineFound then begin
                     SalesLine.TestField(Type, SalesLine.Type::"G/L Account");
                     SalesLine.TestField("No.", VoucherType."Account No.");
@@ -1359,27 +1357,7 @@ codeunit 6184814 "NPR Spfy Order Mgt."
                 SalesLine."Description 2" := JsonHelper.GetJText(OrderLine, 'variant_title', MaxStrLen(SalesLine."Description 2"), false);
 #pragma warning restore AA0139
             end;
-            Qty := JsonHelper.GetJDecimal(OrderLine, 'fulfillable_quantity', true) + FulfillmentLineBuffer."Fulfilled Quantity";
-            if Qty < SalesLine."Quantity Shipped" then
-                Qty := SalesLine."Quantity Shipped";
-            if SalesLine.Quantity <> Qty then
-                SalesLine.Validate(Quantity, Qty);
-            case true of
-                IsNPGiftCard and VoucherType."Spfy Auto-Fulfill":
-                    if SalesLine."Qty. to Ship" <> SalesLine."Outstanding Quantity" then
-                        SalesLine.Validate("Qty. to Ship", SalesLine."Outstanding Quantity");
-                ForPosting:
-                    begin
-                        if SalesLine."Qty. to Ship" <> FulfillmentLineBuffer."Fulfilled Quantity" - SalesLine."Quantity Shipped" then
-                            if FulfillmentLineBuffer."Fulfilled Quantity" - SalesLine."Quantity Shipped" <= 0 then
-                                SalesLine.Validate("Qty. to Ship", 0)
-                            else
-                                SalesLine.Validate("Qty. to Ship", FulfillmentLineBuffer."Fulfilled Quantity" - SalesLine."Quantity Shipped");
-                    end;
-                else
-                    SalesLine.Validate("Qty. to Ship", 0);  //Will be reset after posting of auto-fulfillable lines (gift cards)
-            end;
-            SetOrderLineUnitPriceAndDiscount(SalesHeader, ShopifyStoreCode, UnitPrice, CalcLineDiscountAmount(OrderLine, SalesLine), SalesLine);
+            SetOrderLineAmounts(ShopifyStoreCode, OrderLine, SalesHeader, SalesLine, FulfillmentLineBuffer."Fulfilled Quantity", ForPosting, IsNPGiftCard and VoucherType."Spfy Auto-Fulfill", UnitPrice);
             if IsGiftCard and (not ExistingLineFound or (SalesLine."Outstanding Quantity" <> 0)) then begin
                 SetRetailVoucher(SalesHeader, OrderLine, SalesLine, IsNPGiftCard, VoucherType, PropertyDict, FulfillmentLineBuffer, FulfillmEntryDetailBuffer);
                 FulfillmEntryDetailBuffer.Reset();
@@ -1392,6 +1370,33 @@ codeunit 6184814 "NPR Spfy Order Mgt."
             SalesLine.Modify(true);
 
         SpfyIntegrationEvents.OnAfterUpsertSalesLine(SalesHeader, SalesLine, not ExistingLineFound, xSalesLine, LastLineNo);
+    end;
+
+    internal procedure SetOrderLineAmounts(ShopifyStoreCode: Code[20]; OrderLine: JsonToken; SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; FulfilledQty: Decimal; ForPosting: Boolean; AutoFulfill: Boolean; UnitPrice: Decimal)
+    var
+        Qty: Decimal;
+    begin
+        Qty := JsonHelper.GetJDecimal(OrderLine, 'fulfillable_quantity', true) + FulfilledQty;
+        if Qty < SalesLine."Quantity Shipped" then
+            Qty := SalesLine."Quantity Shipped";
+        if SalesLine.Quantity <> Qty then
+            SalesLine.Validate(Quantity, Qty);
+        case true of
+            AutoFulfill:
+                if SalesLine."Qty. to Ship" <> SalesLine."Outstanding Quantity" then
+                    SalesLine.Validate("Qty. to Ship", SalesLine."Outstanding Quantity");
+            ForPosting:
+                begin
+                    if SalesLine."Qty. to Ship" <> FulfilledQty - SalesLine."Quantity Shipped" then
+                        if FulfilledQty - SalesLine."Quantity Shipped" <= 0 then
+                            SalesLine.Validate("Qty. to Ship", 0)
+                        else
+                            SalesLine.Validate("Qty. to Ship", FulfilledQty - SalesLine."Quantity Shipped");
+                end;
+            else
+                SalesLine.Validate("Qty. to Ship", 0);  //Will be reset after posting of auto-fulfillable lines (gift cards)
+        end;
+        SetOrderLineUnitPriceAndDiscount(SalesHeader, ShopifyStoreCode, UnitPrice, CalcLineDiscountAmount(OrderLine, SalesLine), SalesLine);
     end;
 
     internal procedure SetOrderLineUnitPriceAndDiscount(SalesHeader: Record "Sales Header"; ShopifyStoreCode: Code[20]; ActualUnitPrice: Decimal; LineDiscountAmount: Decimal; var SalesLine: Record "Sales Line")
@@ -1669,10 +1674,11 @@ codeunit 6184814 "NPR Spfy Order Mgt."
         until FulfillmEntryDetailBuffer.Next() = 0;
     end;
 
-    local procedure DeleteUnpostedVoucherLines(SalesLine: Record "Sales Line")
+    internal procedure DeleteUnpostedVoucherLines(SalesLine: Record "Sales Line")
     var
         NpRvSalesLine: Record "NPR NpRv Sales Line";
     begin
+        NpRvSalesLine.SetRange("Document Source", NpRvSalesLine."Document Source"::"Sales Document");
         NpRvSalesLine.SetRange("Document Type", SalesLine."Document Type");
         NpRvSalesLine.SetRange("Document No.", SalesLine."Document No.");
         NpRvSalesLine.SetRange("Document Line No.", SalesLine."Line No.");

@@ -140,18 +140,24 @@
     #region Base app subscribers
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Copy Document Mgt.", 'OnAfterCopySalesDocument', '', true, true)]
     local procedure CopySalesDoc(FromDocumentType: Option; FromDocumentNo: Code[20]; IncludeHeader: Boolean; var ToSalesHeader: Record "Sales Header")
-    var
-        PaymentLine: Record "NPR Magento Payment Line";
-        PaymentLine2: Record "NPR Magento Payment Line";
-        PaymentLineBal: Record "NPR Magento Payment Line";
-        BalanceLineFound: Boolean;
     begin
         if not IncludeHeader then
             exit;
         if not ToSalesHeader.IsCreditDocType() then
             exit;
 
-        case "Sales Document Type From".FromInteger(FromDocumentType) of
+        CopyRefundPaymentLines("Sales Document Type From".FromInteger(FromDocumentType), FromDocumentNo, ToSalesHeader);
+    end;
+
+    internal procedure CopyRefundPaymentLines(FromDocumentType: Enum "Sales Document Type From"; FromDocumentNo: Code[20]; var ToSalesHeader: Record "Sales Header")
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        PaymentLine2: Record "NPR Magento Payment Line";
+        PaymentLineBal: Record "NPR Magento Payment Line";
+        DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
+        BalanceLineFound: Boolean;
+    begin
+        case FromDocumentType of
             "Sales Document Type From"::Order:
                 begin
                     PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
@@ -205,8 +211,9 @@
                     PaymentLine."Payment Type"::Voucher:
                         if (PaymentLine."Account No." <> '') and (PaymentLine.Amount <> 0) then
                             PaymentLineBal := PaymentLine;
-
-                end;
+                end
+            else
+                DirectGiftCards.PreferNonGiftRefund(PaymentLineBal, PaymentLine);
         until PaymentLine.Next() = 0;
 
         if (ToSalesHeader."Applies-to Doc. No." <> '') or (ToSalesHeader."Applies-to ID" <> '') then
@@ -500,6 +507,7 @@
     var
         PaymentLine: Record "NPR Magento Payment Line";
         PaymentLine2: Record "NPR Magento Payment Line";
+        DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
         NoSeriesLine: Record "No. Series Line";
 #IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
         NoSeriesMgt: Codeunit "No. Series";
@@ -543,6 +551,9 @@
         PaymentLine.SetFilter(Amount, '<>%1', 0);
         if PaymentLine.FindSet(true) then
             repeat
+                if PaymentLine."Skip Posting" then
+                    if DirectGiftCards.ExcludeSkippedPaymentFromRefund(SalesHeader, PaymentLine) then
+                        continue;
                 if not LastPostingDocExists(PaymentLine) then begin
                     PaymentLine.SetAmountKeepingStoreCurrency(PaymentLine.Amount + PaymentLine."Last Amount");
                     PaymentLine."Last Amount" := 0;

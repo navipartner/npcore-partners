@@ -1566,6 +1566,47 @@ codeunit 85510 "NPR Spfy Legacy Refund Tests"
     end;
 
     [Test]
+    procedure Import_GiftCardRefund_NoVoucherIssued_RequiresManualReview()
+    var
+        QueueRow: Record "NPR Spfy NC Return Queue";
+        InvoiceLine: Record "Sales Invoice Line";
+        AssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        MockClient: Codeunit "NPR Spfy Mock GraphQL Client";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] Refunding a gift card sold directly on a G/L account requires a manual balance check.
+        // [GIVEN] A posted gift card sale without a voucher issuance entry and a queued refund.
+        _ReturnLib.SetupLegacyReturnStore(StoreCode, Sku, CustomerNo, LocationCode);
+        _ReturnLib.InsertPostedInvoiceWithOrderIds('SI-230143', StoreCode, '2301043');
+        InvoiceLine."Document No." := 'SI-230143';
+        InvoiceLine."Line No." := 10000;
+        InvoiceLine.Type := InvoiceLine.Type::"G/L Account";
+        InvoiceLine."No." := _ReturnLib.CreateSalesGLAccountNo(Sku);
+        InvoiceLine.Quantity := 1;
+        InvoiceLine."Unit Price" := 50;
+        InvoiceLine.Amount := 50;
+        InvoiceLine."Amount Including VAT" := 50;
+        InvoiceLine.Insert();
+        AssignedIDMgt.AssignShopifyID(InvoiceLine.RecordId(), "NPR Spfy ID Type"::"Entry ID", '2301743', false);
+        _Lib.InsertRefundQueueRow(StoreCode, '2301943', '2301043', '#2301043', QueueRow);
+        MockClient.AddResponse('GetRefund', _Lib.RefundDetailResponse('2301943', '2301043', '#2301043', _Lib.RefundTimeAfterNow(), true, _Lib.GiftCardRefundLineJson('2301743', 1, 50, true), '', '', _ReturnLib.RefundTxnJson('2301843', 'bogus', 50, _ReturnLib.Lcy(), '')));
+        MockClient.AddResponse('GetOrderRefunds', _Lib.OrderRefundsResponse('2301043', _Lib.RefundListItemJson('2301943', '2026-09-20T10:00:00Z', '')));
+
+        // [WHEN] The refund is imported.
+        Succeeded := _ReturnLib.RunImport(QueueRow, MockClient);
+
+        // [THEN] The error names the invoice and directs the user to Shopify without creating a return.
+        _Assert.IsFalse(Succeeded, 'A sale without a voucher cannot be refunded automatically.');
+        _Assert.ExpectedError('SI-230143');
+        _Assert.ExpectedError('Check the gift card balance in Shopify');
+        _Lib.AssertNoReturnOrder(CustomerNo);
+    end;
+
+    [Test]
     procedure Import_GiftCardRefund_UsedVoucher_IsRefusedNamingTheInvoice()
     var
         QueueRow: Record "NPR Spfy NC Return Queue";

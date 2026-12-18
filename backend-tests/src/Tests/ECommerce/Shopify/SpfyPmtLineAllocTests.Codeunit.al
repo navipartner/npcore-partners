@@ -20,7 +20,10 @@ codeunit 85547 "NPR Spfy Pmt Line Alloc Tests"
         _CapturedAuthorizationTxnId: Text[30];
         _PointsTxnId: Text[30];
         _TestSeed: Integer;
+        _CardRefundScenario: Option SkipFirst,SkipLast,GiftFirst,GiftLast,DeleteFirst,DeleteOnSecondInvoice,InsufficientCoverage,SkipGiftAndCard,DeleteGiftSkipCard,DeleteGiftAndCard;
+        _SecondCardRefundScenario: Option KeepGift,DeleteGift,SkipGift,ZeroFirstCard;
         _GiftCardIdLbl: Label '2381009', Locked = true;
+        _GiftCardId: Text[30];
         _GatewayLbl: Label 'altapay_mobilepay', Locked = true;
 
     [Test]
@@ -2196,21 +2199,3429 @@ codeunit 85547 "NPR Spfy Pmt Line Alloc Tests"
         _Assert.AreEqual(150, LineAmount(CardLine), 'An uncaptured invoice line must not count against what Shopify captured.');
     end;
 
+    [Test]
+    procedure DirectGiftSaleRefundReducesExistingPayment()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+        PaymentId: Guid;
+    begin
+        // [SCENARIO] Reimport applies a gift refund once to the original payment.
+
+        // [GIVEN] A gift payment of 35 and an order reduced to 25.
+        InitializeDirectGift();
+        InsertOrder('SPFYPA-GLREFUND', 35);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-GLREFUND');
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(35), AccountNo);
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        PaymentId := PaymentLine.SystemId;
+        _Assert.AreEqual(35, PaymentLine.Amount, 'Initial gift payment');
+
+        SalesLine.Get(SalesHeader."Document Type", SalesHeader."No.", 10000);
+        SalesLine.Amount := 25;
+        SalesLine."Amount Including VAT" := 25;
+        SalesLine.Modify();
+
+        // [WHEN] The same refund of 10 is imported twice.
+        ImportReceivedPayments(SalesHeader, PartlyRefundedGiftCardJson(35, 10), AccountNo);
+        ImportReceivedPayments(SalesHeader, PartlyRefundedGiftCardJson(35, 10), AccountNo);
+
+        // [THEN] The original line holds 25 for both the payment and the requested amount.
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        _Assert.AreEqual(PaymentId, PaymentLine.SystemId, 'Replay must update the original payment.');
+        _Assert.AreEqual(25, PaymentLine.Amount, 'The refund must reduce the gift payment exactly once.');
+        _Assert.AreEqual(25, PaymentLine."Requested Amount", 'Releasing the order must keep the net amount.');
+    end;
+
+    [Test]
+    procedure DirectGiftCaptureAndCardAuthorizationAreAllocatedOnce()
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+        AccountNo: Code[20];
+        Transactions: Text;
+    begin
+        // [SCENARIO] A captured gift takes precedence over an open card authorization.
+
+        // [GIVEN] An order for 100 with separate card and gift authorizations.
+        InitializeDirectGift();
+        InsertOrder('SPFYPA-GLCAPTURE', 100);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-GLCAPTURE');
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        Transactions := '[' + AuthorizationJson(100) + ',' + AuthorizationJson(_CapturedAuthorizationTxnId, 35, 0) + ',' + GiftCaptureJson(35) + ']';
+
+        // [WHEN] The gift capture of 35 is imported twice.
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+
+        // [THEN] One settled gift line covers 35 and the card stays open for 65.
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        _Assert.AreEqual(PaymentLine."Payment Type"::"Payment Method", PaymentLine."Payment Type", 'Direct payments must support partial invoicing.');
+        _Assert.AreEqual(_GiftCardId, PaymentLine."No.", 'Gift card reference');
+        _Assert.AreEqual(_GiftCardTxnId, AssignedIDMgt.GetAssignedShopifyID(PaymentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'The payment must reference the capture.');
+        _Assert.AreEqual(35, PaymentLine.Amount, 'Gift capture amount');
+        _Assert.AreNotEqual(0D, PaymentLine."Date Captured", 'The gift amount is already captured.');
+        _Assert.AreEqual('', PaymentLine."Payment Gateway Code", 'The gift amount must not be captured again.');
+        PaymentLine.SetRange("Source Table No.");
+        _Assert.AreEqual(2, PaymentLine.Count(), 'The gift authorization must not create another payment.');
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(65, PaymentLine.Amount, 'The card covers the remaining amount.');
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'The card authorization must stay open.');
+    end;
+
+    [Test]
+    procedure GiftCaptureReplacesPreviousAuthorization()
+    begin
+        // [SCENARIO] A fully captured gift replaces its authorization.
+        // [GIVEN] An order authorized for 35 on a gift card.
+        // [WHEN] Shopify reports that the entire gift amount was captured.
+        // [THEN] Only the settled payment of 35 remains.
+
+        VerifyGiftCaptureReplacesAuthorization('SPFYPA-GLREPLAY', 0);
+    end;
+
+    [Test]
+    procedure GiftCaptureReplacesOnlyItsOwnAuthorization()
+    begin
+        // [SCENARIO] A gift capture leaves an unrelated card authorization open.
+        // [GIVEN] A gift authorization of 35 and a card authorization of 65.
+        // [WHEN] Shopify reports that the entire gift amount was captured.
+        // [THEN] The gift line is settled for 35 and the card retains 65.
+
+        VerifyGiftCaptureReplacesAuthorization('SPFYPA-GLMIXREPLAY', 65);
+    end;
+
+    local procedure VerifyGiftCaptureReplacesAuthorization(OrderNo: Code[20]; CardAmount: Decimal)
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+        Transactions: Text;
+        Card: Text;
+    begin
+        InitializeDirectGift();
+        InsertOrder(OrderNo, 35 + CardAmount);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, OrderNo);
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        EnsureGiftPaymentMapping();
+
+        if CardAmount > 0 then
+            Card := ',' + AuthorizationJson(CardAmount);
+        Transactions := '[' + GiftAuthorizationJson(35) + Card + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange("External Payment Gateway", 'gift_card');
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(35, PaymentLine.Amount, 'Initial gift authorization');
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'The authorization starts open.');
+
+        Transactions := '[' + GiftAuthorizationJson(0) + ',' + GiftCaptureJson(35) + Card + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+
+        _Assert.IsTrue(PaymentLine.IsEmpty(), 'Remove the gateway line for the settled gift authorization.');
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        _Assert.AreEqual(35, PaymentLine.Amount, 'The captured amount belongs on the gift account.');
+        _Assert.AreNotEqual(0D, PaymentLine."Date Captured", 'The gift payment must not be captured again.');
+        _Assert.AreEqual('', PaymentLine."Payment Gateway Code", 'No gateway on a settled gift payment.');
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        if CardAmount = 0 then
+            _Assert.IsTrue(PaymentLine.IsEmpty(), 'No card authorization expected.')
+        else begin
+            _Assert.AreEqual(1, PaymentLine.Count(), 'Keep the unrelated authorization.');
+            PaymentLine.FindFirst();
+            _Assert.AreEqual(CardAmount, PaymentLine.Amount, 'Ordinary card amount');
+            _Assert.AreEqual(0D, PaymentLine."Date Captured", 'The card is still open.');
+        end;
+    end;
+
+    local procedure EnsureGiftPaymentMapping()
+    var
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        GiftPaymentType: Text[50];
+    begin
+        GiftPaymentType := CopyStr(LowerCase(_StoreCodeLbl + '_gift_card'), 1, MaxStrLen(GiftPaymentType));
+        if not PaymentMapping.Get('Shopify', GiftPaymentType) then begin
+            PaymentMapping.Get('Shopify', LowerCase(_StoreCodeLbl + '_' + _GatewayLbl));
+            PaymentMapping."External Payment Type" := GiftPaymentType;
+            PaymentMapping.Insert();
+        end;
+    end;
+
+    local procedure GiftAuthorizationJson(UnsettledAmount: Decimal): Text
+    begin
+        exit(AuthorizationJson(_CapturedAuthorizationTxnId, 35, UnsettledAmount).Replace(_GatewayLbl, 'gift_card'));
+    end;
+
+    [Test]
+    procedure CardOnlyImportDoesNotRequireGiftAccount()
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+    begin
+        // [SCENARIO] An ordinary card order can be imported without gift card setup.
+
+        // [GIVEN] An order for 100 with no gift redemption account.
+        Initialize();
+        InsertOrder('SPFYPA-CARDONLY', 100);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-CARDONLY');
+
+        // [WHEN] A card authorization covers the entire order.
+        ImportReceivedPayments(SalesHeader, '[' + AuthorizationJson(100) + ']', '');
+
+        // [THEN] The card payment retains the full 100.
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(100, PaymentLine.Amount, 'The ordinary card covers the order.');
+    end;
+
+    [Test]
+    procedure DirectImportRequiresGiftAccountForRedemption()
+    var
+        SalesHeader: Record "Sales Header";
+    begin
+        // [SCENARIO] A native gift payment requires a redemption account.
+
+        // [GIVEN] An order without a configured redemption account.
+        InitializeDirectGift();
+        InsertOrder('SPFYPA-NOACCOUNT', 100);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-NOACCOUNT');
+
+        // [WHEN] The import includes a gift payment and a card authorization.
+        asserterror ImportReceivedPayments(SalesHeader, '[' + AuthorizationJson(65) + ',' + GiftCardSaleJson(35) + ']', '');
+
+        // [THEN] The error identifies the missing redemption account.
+        _Assert.ExpectedError('gift card redemption account');
+    end;
+
+    [Test]
+    procedure GiftCaptureRefundPreservesCardCaptureOnSameAuthorization()
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+        Transactions: Text;
+    begin
+        // [SCENARIO] A refund affects only the gift capture of a shared authorization.
+
+        // [GIVEN] One authorization covers a card capture of 65 and a gift capture of 35.
+        InitializeDirectGift();
+        InsertOrder('SPFYPA-GLSHARED', 90);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-GLSHARED');
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 0) + ',' + GiftCaptureJson(35) + ',' +
+            CaptureJson(TransactionId(14), _CapturedAuthorizationTxnId, 65) + ',' + RefundJson(_GiftCardRefundTxnId, _GiftCardTxnId, 'gift_card', 10) + ']';
+
+        // [WHEN] The import is repeated after a gift refund of 10.
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+
+        // [THEN] The gift payment falls to 25 and the card retains 65.
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        _Assert.AreEqual(25, PaymentLine.Amount, 'Only the gift capture is refunded.');
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        _Assert.AreEqual(1, PaymentLine.Count(), 'Keep one payment for the ordinary capture.');
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(65, PaymentLine.Amount, 'The card capture must not include the gift amount.');
+        _Assert.AreNotEqual(0D, PaymentLine."Date Captured", 'The card capture is already settled.');
+    end;
+
+    [Test]
+    procedure ReimportSplitsExistingAuthorizationWithGiftCapture()
+    begin
+        // [SCENARIO] A shared authorization splits into card and gift captures.
+        // [GIVEN] An order originally authorized for 100 on one card.
+        // [WHEN] Shopify reports captures of 65 by card and 35 by gift card.
+        // [THEN] The invoice debits 65 to the card account and 35 to the gift account.
+
+        VerifyMixedPaymentReimport(true, 0);
+    end;
+
+    [Test]
+    procedure ReimportSplitsExistingAuthorizationWithGiftSale()
+    begin
+        // [SCENARIO] A separate gift sale reduces the original card authorization.
+        // [GIVEN] An order originally authorized for 100 on one card.
+        // [WHEN] Shopify reports a card capture of 65 and a separate gift sale of 35.
+        // [THEN] The invoice debits 65 to the card account and 35 to the gift account.
+
+        VerifyMixedPaymentReimport(false, 0);
+    end;
+
+    [Test]
+    procedure ReimportSplitsExistingAuthorizationWithRefundedGiftCapture()
+    begin
+        // [SCENARIO] A refunded gift capture keeps the card share intact.
+        // [GIVEN] An order originally authorized for 100 on one card.
+        // [WHEN] Shopify reports a card capture of 65 and a gift capture of 35 with a refund of 10.
+        // [THEN] The invoice debits 65 to the card account and 25 to the gift account.
+
+        VerifyMixedPaymentReimport(true, 10);
+    end;
+
+    local procedure VerifyMixedPaymentReimport(SharedAuthorization: Boolean; GiftRefund: Decimal)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        CardLineId: Guid;
+        GiftTransaction: Text;
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        ImportReceivedPayments(SalesHeader, '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 100) + ']', AccountNo);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.FindFirst();
+        CardLineId := PaymentLine.SystemId;
+        _Assert.AreEqual(100, PaymentLine.Amount, 'The initial authorization covers the order.');
+        _Assert.AreEqual(0D, PaymentLine."Date Captured", 'The authorization is still open.');
+
+        if SharedAuthorization then
+            GiftTransaction := GiftCaptureJson(35)
+        else
+            GiftTransaction := GiftCardSaleJson(35);
+        if GiftRefund > 0 then begin
+            SalesLine.Validate("Unit Price", (100 - GiftRefund) / SalesLine.Quantity);
+            SalesLine.Modify(true);
+            GiftTransaction += ',' + RefundJson(_GiftCardRefundTxnId, _GiftCardTxnId, 'gift_card', GiftRefund);
+        end;
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 0) + ',' +
+            CaptureJson(TransactionId(14), _CapturedAuthorizationTxnId, 65) + ',' + GiftTransaction + ']';
+
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        PaymentLine.GetBySystemId(CardLineId);
+        _Assert.AreEqual(65, PaymentLine.Amount, 'The card line must match the actual card capture.');
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+
+        _Assert.AreEqual(2, PaymentLine.Count(), 'Replay must keep exactly one card line and one gift line.');
+        PaymentLine.GetBySystemId(CardLineId);
+        _Assert.AreEqual(65, PaymentLine.Amount, 'Replay must preserve the card capture.');
+        _Assert.AreEqual(65, PaymentLine."Requested Amount", 'Release must not restore the initial authorization.');
+        _Assert.AreEqual(65, PaymentLine."Amount (Store Currency)", 'Store amount must follow the card capture.');
+        _Assert.AreNotEqual(0D, PaymentLine."Date Captured", 'The card payment is settled.');
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        _Assert.AreEqual(35 - GiftRefund, PaymentLine.Amount, 'Only the gift payment absorbs the gift refund.');
+
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        PaymentMethod.Get('SPFYPMT');
+        AssertPaymentDebit(InvoiceNo, PaymentMethod."Bal. Account No.", 65);
+        AssertPaymentDebit(InvoiceNo, AccountNo, 35 - GiftRefund);
+    end;
+
+    [Test]
+    procedure GiftReplayRejectsChangedRedemptionAccount()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+        NewAccountNo: Code[20];
+    begin
+        // [SCENARIO] A replay cannot move a redemption to another account.
+
+        // [GIVEN] An order with an existing direct gift payment.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        NewAccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(100), AccountNo);
+
+        // [WHEN] The same payment is imported with a different redemption account.
+        asserterror ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(100), NewAccountNo);
+
+        // [THEN] The import rejects the account change.
+        _Assert.ExpectedError('already uses gift card redemption account');
+    end;
+
+    [Test]
+    procedure SecondGiftCannotUseAnotherRedemptionAccount()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+        NewAccountNo: Code[20];
+    begin
+        // [SCENARIO] All gift payments on one order must use the same account.
+
+        // [GIVEN] An order with an existing direct gift payment.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        NewAccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(35), AccountNo);
+
+        // [WHEN] A second gift payment is imported with another redemption account.
+        asserterror ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(), NewAccountNo);
+
+        // [THEN] The import rejects the account change.
+        _Assert.ExpectedError('already uses gift card redemption account');
+    end;
+
+    [Test]
+    procedure TwoGiftsOnSameAccountCanBeReturned()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        ReturnHeader: Record "Sales Header";
+        GLEntry: Record "G/L Entry";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        // [SCENARIO] Two gift payments on one account can be returned together.
+
+        // [GIVEN] An invoice paid with two gift cards for 35 and 65.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(35), AccountNo);
+        ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(), AccountNo);
+        ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(), AccountNo);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, AccountNo, 100);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Return Order", true, true, ReturnHeader);
+
+        // [WHEN] A full return is posted against the invoice.
+        CreditMemoNo := LibrarySales.PostSalesDocument(ReturnHeader, true, true);
+
+        // [THEN] The redemption account is credited for the combined amount of 100.
+        GLEntry.SetRange("Document No.", CreditMemoNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        GLEntry.CalcSums(Amount);
+        _Assert.AreEqual(-100, GLEntry.Amount, 'Both redemptions must be reversed on their original account.');
+        AssertGiftRefundPosted(CreditMemoNo, AccountNo);
+    end;
+
+    local procedure TwoGiftPaymentsJson(): Text
+    begin
+        exit(TwoGiftPaymentsJson(0));
+    end;
+
+    local procedure TwoGiftPaymentsJson(CardAmount: Decimal): Text
+    var
+        SecondGift: Text;
+        Card: Text;
+    begin
+        SecondGift := GiftCardSaleJson(65 - CardAmount).Replace(_GiftCardTxnId, TransactionId(19)).Replace(_GiftCardId, '2381008');
+        if CardAmount > 0 then
+            Card := ',' + CardSaleJson(CardAmount);
+        exit('[' + GiftCardSaleJson(35) + ',' + SecondGift + Card + ']');
+    end;
+
+    [Test]
+    procedure CardOnlyCreditAfterDeletingFirstGiftPayment()
+    begin
+        // [SCENARIO] The remaining card covers a credit after removing the first payment.
+        // [GIVEN] A credit of 50 copied from an invoice paid with 35 by gift card and 65 by card.
+        // [WHEN] The gift payment is deleted and the credit memo is posted.
+        // [THEN] The card receives all 50 and no gift refund is posted.
+
+        VerifyCardOnlyCredit(false, true);
+    end;
+
+    [Test]
+    procedure CardOnlyCreditAfterDeletingLastGiftPayment()
+    begin
+        // [SCENARIO] The remaining card covers a credit after removing the last payment.
+        // [GIVEN] A credit of 50 copied from an invoice paid with 35 by gift card and 65 by card.
+        // [WHEN] The gift payment is deleted and the credit memo is posted.
+        // [THEN] The card receives all 50 and no gift refund is posted.
+
+        VerifyCardOnlyCredit(true, true);
+    end;
+
+    [Test]
+    procedure DeletingStandardPaymentKeepsCreditBalance()
+    begin
+        // [SCENARIO] Deleting an ordinary G/L payment preserves the original balancing account.
+        // [GIVEN] A credit memo with an ordinary G/L payment and a card.
+        // [WHEN] The G/L payment is deleted.
+        // [THEN] The header keeps its original balancing account.
+
+        VerifyCardOnlyCredit(false, false);
+    end;
+
+    local procedure VerifyCardOnlyCredit(CardFirst: Boolean; DirectGift: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+    begin
+        CreateMixedCredit("Sales Document Type"::"Credit Memo", CardFirst, DirectGift, 35, CreditHeader, GiftAccount, CardAccount);
+        SetCreditQuantityToOne(CreditHeader);
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+        PaymentLine.Delete(true);
+        if DirectGift then
+            PostCardOnlyRefund(CreditHeader, GiftAccount, CardAccount)
+        else begin
+            CreditHeader.Get(CreditHeader."Document Type", CreditHeader."No.");
+            CreditHeader.TestField("Bal. Account No.", GiftAccount);
+        end;
+    end;
+
+    [Test]
+    procedure CreditAfterZeroGiftPayment()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A zero gift amount leaves the credit to the card.
+
+        // [GIVEN] A credit memo for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Credit Memo", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift amount is set to zero.
+        PaymentLine.Validate(Amount, 0);
+        PaymentLine.Modify(true);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure CreditAfterSkippingGiftPayment()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A skipped gift payment does not consume a credit.
+
+        // [GIVEN] A credit memo for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Credit Memo", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift payment is skipped.
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure CreditAfterDeletingSkippedGiftPayment()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] Removing a skipped gift line preserves the card refund.
+
+        // [GIVEN] A credit memo for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Credit Memo", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift payment is skipped and deleted.
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+        PaymentLine.Delete(true);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure CreditAfterDeletingGiftWithoutTrigger()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] The card refund does not depend on the gift line delete trigger.
+
+        // [GIVEN] A credit memo for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Credit Memo", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift payment is deleted without running its trigger.
+        PaymentLine.Delete(false);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure ReturnAfterDeletingGiftPayment()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A return can be refunded after removing the gift payment.
+
+        // [GIVEN] A return order for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Return Order", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift payment is deleted.
+        PaymentLine.Delete(true);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure ReturnAfterSkippingGiftPayment()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A return ignores a skipped gift payment.
+
+        // [GIVEN] A return order for 50 with a gift payment of 35 and a card payment of 65.
+        CreatePartialGiftCredit("Sales Document Type"::"Return Order", CreditHeader, PaymentLine, CardAccount);
+
+        // [WHEN] The gift payment is skipped.
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+
+        // [THEN] Posting refunds the full 50 to the card.
+        PostCardOnlyRefund(CreditHeader, PaymentLine."Account No.", CardAccount);
+    end;
+
+    [Test]
+    procedure CreditSkipsFirstOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A credit memo ignores the skipped first card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::SkipFirst);
+    end;
+
+    [Test]
+    procedure CreditSkipsLastOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A credit memo ignores the skipped last card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The last card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::SkipLast);
+    end;
+
+    [Test]
+    procedure ReturnSkipsFirstOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A return order ignores the skipped first card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::SkipFirst);
+    end;
+
+    [Test]
+    procedure ReturnSkipsLastOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A return order ignores the skipped last card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The last card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::SkipLast);
+    end;
+
+    [Test]
+    procedure CreditSkipsCardAfterGift()
+    begin
+        // [SCENARIO] A credit memo keeps the gift share when the next card is skipped.
+        // [GIVEN] A gift payment of 20 precedes two cards on different accounts.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::GiftFirst);
+    end;
+
+    [Test]
+    procedure CreditSkipsCardBeforeCardOnlyRefund()
+    begin
+        // [SCENARIO] A credit memo can be covered by the remaining card.
+        // [GIVEN] The active card precedes the gift line and can cover 50.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] Only the active card is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::GiftLast);
+    end;
+
+    [Test]
+    procedure CreditDeletesFirstOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A credit memo ignores the deleted first card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The first card is deleted before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::DeleteFirst);
+    end;
+
+    [Test]
+    procedure ReturnSkipsCardAfterGift()
+    begin
+        // [SCENARIO] A return order keeps the gift share when the next card is skipped.
+        // [GIVEN] A gift payment of 20 precedes two cards on different accounts.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::GiftFirst);
+    end;
+
+    [Test]
+    procedure ReturnSkipsCardBeforeCardOnlyRefund()
+    begin
+        // [SCENARIO] A return order can be covered by the remaining card.
+        // [GIVEN] The active card precedes the gift line and can cover 50.
+        // [WHEN] The first card is skipped before posting a refund of 50.
+        // [THEN] Only the active card is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::GiftLast);
+    end;
+
+    [Test]
+    procedure ReturnDeletesFirstOfTwoCardAccounts()
+    begin
+        // [SCENARIO] A return order ignores the deleted first card account.
+        // [GIVEN] An invoice paid with a gift card and two cards on different accounts.
+        // [WHEN] The first card is deleted before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::DeleteFirst);
+    end;
+
+    [Test]
+    procedure CreditDeletesCardOnSecondInvoice()
+    begin
+        // [SCENARIO] A credit memo uses the card from the second invoice.
+        // [GIVEN] The second invoice uses 20 from the gift card and payments from two card accounts.
+        // [WHEN] The first card is deleted before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::DeleteOnSecondInvoice);
+    end;
+
+    [Test]
+    procedure ReturnDeletesCardOnSecondInvoice()
+    begin
+        // [SCENARIO] A return order uses the card from the second invoice.
+        // [GIVEN] The second invoice uses 20 from the gift card and payments from two card accounts.
+        // [WHEN] The first card is deleted before posting a refund of 50.
+        // [THEN] The gift account receives 20 and the active card receives 30.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::DeleteOnSecondInvoice);
+    end;
+
+    [Test]
+    procedure CreditRejectsInsufficientActiveCard()
+    begin
+        // [SCENARIO] Skipping a card cannot shift an uncovered amount to another card.
+        // [GIVEN] A credit of 50 with a gift payment of 20, an active card of 10 and a skipped card of 70.
+        // [WHEN] The credit memo is posted.
+        // [THEN] Posting fails for the missing 20 and all payment lines remain unposted.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::InsufficientCoverage);
+    end;
+
+    [Test]
+    procedure ReturnRejectsInsufficientActiveCard()
+    begin
+        // [SCENARIO] A partial return requires enough active payments for the quantity being invoiced.
+        // [GIVEN] The return is worth 50 and only a gift payment of 20 and a card payment of 10 remain active.
+        // [WHEN] The first return invoice is posted.
+        // [THEN] The missing 20 blocks posting and leaves all three payment lines unposted.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::InsufficientCoverage);
+    end;
+
+    [Test]
+    procedure CreditRejectsSkippedGiftShortfall()
+    begin
+        // [SCENARIO] A skipped gift cannot increase the amount refunded to the card.
+        // [GIVEN] A gift payment of 70 is skipped and the remaining card payment is 30.
+        // [WHEN] A credit memo for 50 is posted.
+        // [THEN] Posting fails for the uncovered 20 and both payments remain unposted.
+
+        VerifySkippedGiftShortfall("Sales Document Type"::"Credit Memo");
+    end;
+
+    [Test]
+    procedure ReturnRejectsSkippedGiftShortfall()
+    begin
+        // [SCENARIO] A skipped gift cannot increase the amount refunded to the card.
+        // [GIVEN] A gift payment of 70 is skipped and the remaining card payment is 30.
+        // [WHEN] The return order is received and invoiced for 50.
+        // [THEN] Posting fails for the uncovered 20 and both payments remain unposted.
+
+        VerifySkippedGiftShortfall("Sales Document Type"::"Return Order");
+    end;
+
+    [Test]
+    procedure CreditRejectsSkippedGiftAndCardShortfall()
+    begin
+        // [SCENARIO] A skipped gift and a skipped card cannot cover a partial refund.
+        // [GIVEN] Only a card payment of 30 remains active after skipping a gift of 20 and a card of 50.
+        // [WHEN] A credit memo for 50 is posted.
+        // [THEN] Posting fails for the uncovered 20 and all three payments remain unposted.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::SkipGiftAndCard);
+    end;
+
+    [Test]
+    procedure ReturnRejectsSkippedGiftAndCardShortfall()
+    begin
+        // [SCENARIO] A skipped gift and a skipped card cannot cover a partial refund.
+        // [GIVEN] Only a card payment of 30 remains active after skipping a gift of 20 and a card of 50.
+        // [WHEN] The return order is received and invoiced for 50.
+        // [THEN] Posting fails for the uncovered 20 and all three payments remain unposted.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::SkipGiftAndCard);
+    end;
+
+    [Test]
+    procedure CreditUsesOnlyActiveCardForExactCover()
+    begin
+        // [SCENARIO] The only active card covers the entire refund.
+        // [GIVEN] A gift of 20 and the first card of 30 are skipped, leaving a card payment of 50.
+        // [WHEN] A credit memo for 50 is posted.
+        // [THEN] Only the active card account is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::SkipGiftAndCard, 50);
+    end;
+
+    [Test]
+    procedure CreditUsesOnlyActiveCardForPartialRefund()
+    begin
+        // [SCENARIO] A partial refund uses only the active card.
+        // [GIVEN] A gift of 20 and the first card of 20 are skipped, leaving a card payment of 60.
+        // [WHEN] A credit memo for 50 is posted.
+        // [THEN] Only the active card account is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::SkipGiftAndCard, 60);
+    end;
+
+    [Test]
+    procedure ReturnUsesOnlyActiveCardForExactCover()
+    begin
+        // [SCENARIO] The only active card covers the entire refund.
+        // [GIVEN] A gift of 20 and the first card of 30 are skipped, leaving a card payment of 50.
+        // [WHEN] The return order is received and invoiced for 50.
+        // [THEN] Only the active card account is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::SkipGiftAndCard, 50);
+    end;
+
+    [Test]
+    procedure ReturnUsesOnlyActiveCardForPartialRefund()
+    begin
+        // [SCENARIO] A partial refund uses only the active card.
+        // [GIVEN] A gift of 20 and the first card of 20 are skipped, leaving a card payment of 60.
+        // [WHEN] The return order is received and invoiced for 50.
+        // [THEN] Only the active card account is credited for 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::SkipGiftAndCard, 60);
+    end;
+
+    [Test]
+    procedure CreditSkipsCardAfterGiftDeletion()
+    begin
+        // [SCENARIO] A credit memo uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (30), a direct gift card (20) and card B (50).
+        // [WHEN] The gift is deleted, card A is skipped and the credit memo is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::DeleteGiftSkipCard, 50);
+    end;
+
+    [Test]
+    procedure CreditPartlyRefundsCardAfterGiftDeletion()
+    begin
+        // [SCENARIO] A credit memo uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (20), a direct gift card (20) and card B (60).
+        // [WHEN] The gift is deleted, card A is skipped and the credit memo is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::DeleteGiftSkipCard, 60);
+    end;
+
+    [Test]
+    procedure CreditDeletesGiftAndFirstCard()
+    begin
+        // [SCENARIO] A credit memo uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (30), a direct gift card (20) and card B (50).
+        // [WHEN] The gift is deleted, card A is deleted and the credit memo is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Credit Memo", _CardRefundScenario::DeleteGiftAndCard, 50);
+    end;
+
+    [Test]
+    procedure CreditRejectsSkippedOnlyCardBeforeGift()
+    begin
+        // [SCENARIO] Deleting the gift must not let a skipped card cover a credit memo.
+        // [GIVEN] An invoice paid with a card of 65 followed by a gift of 35.
+        // [WHEN] The gift is deleted and the only card is skipped on the credit memo for 65.
+        // [THEN] Posting fails without consuming the card and succeeds once the card is enabled.
+
+        VerifyOnlyCardSkippedAfterGiftDeletion("Sales Document Type"::"Credit Memo", true);
+    end;
+
+    [Test]
+    procedure CreditRejectsSkippedOnlyCardAfterGift()
+    begin
+        // [SCENARIO] Deleting the gift must not let a skipped card cover a credit memo.
+        // [GIVEN] An invoice paid with a gift of 35 followed by a card of 65.
+        // [WHEN] The gift is deleted and the only card is skipped on the credit memo for 65.
+        // [THEN] Posting fails without consuming the card and succeeds once the card is enabled.
+
+        VerifyOnlyCardSkippedAfterGiftDeletion("Sales Document Type"::"Credit Memo", false);
+    end;
+
+    [Test]
+    procedure ReturnSkipsCardAfterGiftDeletion()
+    begin
+        // [SCENARIO] A return order uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (30), a direct gift card (20) and card B (50).
+        // [WHEN] The gift is deleted, card A is skipped and the return order is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::DeleteGiftSkipCard, 50);
+    end;
+
+    [Test]
+    procedure ReturnPartlyRefundsCardAfterGiftDeletion()
+    begin
+        // [SCENARIO] A return order uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (20), a direct gift card (20) and card B (60).
+        // [WHEN] The gift is deleted, card A is skipped and the return order is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::DeleteGiftSkipCard, 60);
+    end;
+
+    [Test]
+    procedure ReturnDeletesGiftAndFirstCard()
+    begin
+        // [SCENARIO] A return order uses the only remaining card after removal of the gift payment.
+        // [GIVEN] An invoice paid by card A (30), a direct gift card (20) and card B (50).
+        // [WHEN] The gift is deleted, card A is deleted and the return order is posted for 50.
+        // [THEN] Only card B receives the payment allocation and the G/L reversal of 50.
+
+        VerifyTwoCardRefund("Sales Document Type"::"Return Order", _CardRefundScenario::DeleteGiftAndCard, 50);
+    end;
+
+    [Test]
+    procedure ReturnRejectsSkippedOnlyCardBeforeGift()
+    begin
+        // [SCENARIO] Deleting the gift must not let a skipped card cover a return order.
+        // [GIVEN] An invoice paid with a card of 65 followed by a gift of 35.
+        // [WHEN] The gift is deleted and the only card is skipped on the return order for 65.
+        // [THEN] Posting fails without consuming the card and succeeds once the card is enabled.
+
+        VerifyOnlyCardSkippedAfterGiftDeletion("Sales Document Type"::"Return Order", true);
+    end;
+
+    [Test]
+    procedure ReturnRejectsSkippedOnlyCardAfterGift()
+    begin
+        // [SCENARIO] Deleting the gift must not let a skipped card cover a return order.
+        // [GIVEN] An invoice paid with a gift of 35 followed by a card of 65.
+        // [WHEN] The gift is deleted and the only card is skipped on the return order for 65.
+        // [THEN] Posting fails without consuming the card and succeeds once the card is enabled.
+
+        VerifyOnlyCardSkippedAfterGiftDeletion("Sales Document Type"::"Return Order", false);
+    end;
+
+    [Test]
+    procedure SecondCreditUsesSecondCardAndGift()
+    begin
+        // [SCENARIO] A second credit memo must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next credit memo, the gift payment is kept and 70 is refunded.
+        // [THEN] The gift account receives 20 and only card B receives the remaining 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Credit Memo", _SecondCardRefundScenario::KeepGift);
+    end;
+
+    [Test]
+    procedure SecondCreditUsesSecondCardAfterDeletingGift()
+    begin
+        // [SCENARIO] A second credit memo must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next credit memo, the gift payment is deleted and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Credit Memo", _SecondCardRefundScenario::DeleteGift);
+    end;
+
+    [Test]
+    procedure SecondCreditUsesSecondCardAfterSkippingGift()
+    begin
+        // [SCENARIO] A second credit memo must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next credit memo, the gift payment is marked Skip Posting and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Credit Memo", _SecondCardRefundScenario::SkipGift);
+    end;
+
+    [Test]
+    procedure SecondCreditUsesSecondCardWithFirstCardAtZero()
+    begin
+        // [SCENARIO] A second credit memo must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next credit memo, the gift payment is deleted and card A is set to zero and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Credit Memo", _SecondCardRefundScenario::ZeroFirstCard);
+    end;
+
+    [Test]
+    procedure SecondReturnUsesSecondCardAndGift()
+    begin
+        // [SCENARIO] A second return order must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next return order, the gift payment is kept and 70 is refunded.
+        // [THEN] The gift account receives 20 and only card B receives the remaining 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Return Order", _SecondCardRefundScenario::KeepGift);
+    end;
+
+    [Test]
+    procedure SecondReturnUsesSecondCardAfterDeletingGift()
+    begin
+        // [SCENARIO] A second return order must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next return order, the gift payment is deleted and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Return Order", _SecondCardRefundScenario::DeleteGift);
+    end;
+
+    [Test]
+    procedure SecondReturnUsesSecondCardAfterSkippingGift()
+    begin
+        // [SCENARIO] A second return order must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next return order, the gift payment is marked Skip Posting and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Return Order", _SecondCardRefundScenario::SkipGift);
+    end;
+
+    [Test]
+    procedure SecondReturnUsesSecondCardWithFirstCardAtZero()
+    begin
+        // [SCENARIO] A second return order must not credit an already refunded card.
+        // [GIVEN] An invoice paid by card A (30), a gift card (20) and card B (50), with A fully refunded.
+        // [WHEN] On the next return order, the gift payment is deleted and card A is set to zero and 50 is refunded.
+        // [THEN] Only card B receives the allocation and G/L reversal of 50.
+
+        VerifySecondCardRefund("Sales Document Type"::"Return Order", _SecondCardRefundScenario::ZeroFirstCard);
+    end;
+
+    local procedure VerifySecondCardRefund(DocumentType: Enum "Sales Document Type"; Scenario: Option)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        FirstCardAccount: Code[20];
+        SecondCardAccount: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        GiftAmount: Decimal;
+        SecondGatewayTok: Label 'second_card', Locked = true;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        PaymentMethod.Get('SPFYPMT');
+        FirstCardAccount := PaymentMethod."Bal. Account No.";
+        SecondCardAccount := EnsureCardMapping('SPFYPMT2', SecondGatewayTok);
+        ImportReceivedPayments(SalesHeader, '[' + CardSaleJson(30, TransactionId(1), _GatewayLbl) + ',' + GiftCardSaleJson(20) + ',' +
+            CardSaleJson(50, TransactionId(9), SecondGatewayTok) + ']', GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, FirstCardAccount, 30);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 20);
+        AssertPaymentDebit(InvoiceNo, SecondCardAccount, 50);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        SetCreditAmount(CreditHeader, 30);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundAmount(CreditMemoNo, FirstCardAccount, 30);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+        AssertRefundAmount(CreditMemoNo, SecondCardAccount, 0);
+
+        Clear(CreditHeader);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        CreditHeader.TestField("Bal. Account No.", FirstCardAccount);
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+        case Scenario of
+            _SecondCardRefundScenario::KeepGift:
+                GiftAmount := 20;
+            _SecondCardRefundScenario::SkipGift:
+                begin
+                    PaymentLine.Validate("Skip Posting", true);
+                    PaymentLine.Modify(true);
+                end;
+            _SecondCardRefundScenario::DeleteGift, _SecondCardRefundScenario::ZeroFirstCard:
+                PaymentLine.Delete(true);
+        end;
+        if Scenario = _SecondCardRefundScenario::ZeroFirstCard then begin
+            PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+            PaymentLine.SetRange("Account No.", FirstCardAccount);
+            PaymentLine.FindFirst();
+            PaymentLine.Validate(Amount, 0);
+            PaymentLine.Modify(true);
+        end;
+
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+        SetCreditAmount(CreditHeader, 50 + GiftAmount);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        PaymentLine.Reset();
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
+        PaymentLine.SetRange("Document Type", 0);
+        PaymentLine.SetRange("Document No.", CreditMemoNo);
+        PaymentLine.SetRange("Account No.", FirstCardAccount);
+        _Assert.IsTrue(PaymentLine.IsEmpty(), 'The first card has already been refunded.');
+        PaymentLine.SetRange("Account No.", SecondCardAccount);
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Amount, 50);
+        AssertRefundAmount(CreditMemoNo, FirstCardAccount, 0);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, SecondCardAccount, GiftAmount, 50 + GiftAmount);
+    end;
+
+    local procedure VerifyOnlyCardSkippedAfterGiftDeletion(DocumentType: Enum "Sales Document Type"; CardFirst: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateMixedCredit(DocumentType, CardFirst, true, 35, CreditHeader, GiftAccount, CardAccount);
+        SetCreditAmount(CreditHeader, 65);
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+        PaymentLine.Delete(true);
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.FindFirst();
+        PaymentLine.TestField("Account No.", CardAccount);
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 65');
+        PaymentLine.Find();
+        PaymentLine.TestField(Posted, false);
+        PaymentLine.TestField(Amount, 65);
+        PaymentLine.Validate("Skip Posting", false);
+        PaymentLine.Modify(true);
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundAmount(CreditMemoNo, CardAccount, 65);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+    end;
+
+    local procedure VerifySkippedGiftShortfall(DocumentType: Enum "Sales Document Type")
+    var
+        CreditHeader: Record "Sales Header";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+    begin
+        CreateMixedCredit(DocumentType, false, true, 70, CreditHeader, GiftAccount, CardAccount);
+        SetCreditQuantityToOne(CreditHeader);
+        SkipGiftAndAssertShortfall(CreditHeader, GiftAccount, 2);
+    end;
+
+    local procedure SkipGiftAndAssertShortfall(CreditHeader: Record "Sales Header"; GiftAccount: Code[20]; PaymentCount: Integer)
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+    begin
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 20');
+        PaymentLine.SetRange("Source Table No.");
+        PaymentLine.SetRange(Posted, false);
+        _Assert.AreEqual(PaymentCount, PaymentLine.Count(), 'All payments must remain unposted.');
+    end;
+
+    local procedure VerifyTwoCardRefund(DocumentType: Enum "Sales Document Type"; Scenario: Option)
+    begin
+        VerifyTwoCardRefund(DocumentType, Scenario, 30);
+    end;
+
+    local procedure VerifyTwoCardRefund(DocumentType: Enum "Sales Document Type"; Scenario: Option; ActiveAmount: Decimal)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        ExcludedAccount: Code[20];
+        ActiveAccount: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        ExcludedTxnId: Text[30];
+        ActiveTxnId: Text[30];
+        GiftAmount: Decimal;
+        ExpectedGiftAmount: Decimal;
+        Transactions: Text;
+        SecondGatewayTok: Label 'second_card', Locked = true;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        PaymentMethod.Get('SPFYPMT');
+        ExcludedAccount := PaymentMethod."Bal. Account No.";
+        ActiveAccount := EnsureCardMapping('SPFYPMT2', SecondGatewayTok);
+        ExcludedTxnId := TransactionId(1);
+        ActiveTxnId := TransactionId(9);
+        GiftAmount := 20;
+        ExpectedGiftAmount := 20;
+        case Scenario of
+            _CardRefundScenario::InsufficientCoverage:
+                ActiveAmount := 10;
+            _CardRefundScenario::SkipLast:
+                begin
+                    ExcludedTxnId := TransactionId(9);
+                    ActiveTxnId := TransactionId(1);
+                end;
+            _CardRefundScenario::GiftFirst:
+                ExcludedTxnId := TransactionId(5);
+            _CardRefundScenario::DeleteOnSecondInvoice:
+                begin
+                    SalesLine.Validate(Quantity, 3);
+                    SalesLine.Validate("Unit Price", 50);
+                    SalesLine.Modify(true);
+                    GiftAmount := 70;
+                    ExcludedTxnId := TransactionId(5);
+                end;
+            _CardRefundScenario::GiftLast:
+                begin
+                    _GiftCardTxnId := TransactionId(12);
+                    ActiveAmount := 50;
+                    ExpectedGiftAmount := 0;
+                end;
+        end;
+        Transactions := '[' + CardSaleJson(80 - ActiveAmount, ExcludedTxnId, _GatewayLbl) + ',' + GiftCardSaleJson(GiftAmount) + ',' + CardSaleJson(ActiveAmount, ActiveTxnId, SecondGatewayTok) + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, GiftAccount);
+        if Scenario = _CardRefundScenario::DeleteOnSecondInvoice then
+            PostFirstPaymentInvoice(SalesHeader, SalesLine, GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, ExcludedAccount, 80 - ActiveAmount);
+        AssertPaymentDebit(InvoiceNo, ActiveAccount, ActiveAmount);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 20);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        SetCreditQuantityToOne(CreditHeader);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", DocumentType);
+        PaymentLine.SetRange("Document No.", CreditHeader."No.");
+        if Scenario = _CardRefundScenario::SkipLast then
+            CreditHeader.TestField("Bal. Account No.", ActiveAccount)
+        else
+            CreditHeader.TestField("Bal. Account No.", ExcludedAccount);
+        if Scenario in [_CardRefundScenario::DeleteGiftSkipCard, _CardRefundScenario::DeleteGiftAndCard] then begin
+            FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+            PaymentLine.Delete(true);
+            PaymentLine.SetRange("Source Table No.");
+            ExpectedGiftAmount := 0;
+        end;
+        PaymentLine.SetRange("Account No.", ExcludedAccount);
+        PaymentLine.FindFirst();
+        if Scenario in [_CardRefundScenario::DeleteFirst, _CardRefundScenario::DeleteOnSecondInvoice, _CardRefundScenario::DeleteGiftAndCard] then
+            PaymentLine.Delete(true)
+        else begin
+            PaymentLine.Validate("Skip Posting", true);
+            PaymentLine.Modify(true);
+        end;
+        if Scenario = _CardRefundScenario::SkipGiftAndCard then begin
+            if ActiveAmount < 50 then begin
+                SkipGiftAndAssertShortfall(CreditHeader, GiftAccount, 3);
+                exit;
+            end;
+            FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+            PaymentLine.Validate("Skip Posting", true);
+            PaymentLine.Modify(true);
+            ExpectedGiftAmount := 0;
+        end;
+        if Scenario = _CardRefundScenario::InsufficientCoverage then begin
+            asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+            _Assert.ExpectedError('No active refund payment covers the remaining amount of 20');
+            PaymentLine.SetRange("Account No.");
+            PaymentLine.SetRange(Posted, false);
+            _Assert.AreEqual(3, PaymentLine.Count(), 'All three payments must remain unposted.');
+            exit;
+        end;
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        PaymentLine.Reset();
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
+        PaymentLine.SetRange("Document No.", CreditMemoNo);
+        if ExpectedGiftAmount = 0 then
+            _Assert.AreEqual(1, PaymentLine.Count(), 'Only the active card should be refunded.')
+        else
+            _Assert.AreEqual(2, PaymentLine.Count(), 'Only the active card and gift payment should be refunded.');
+        PaymentLine.SetRange("Account No.", ActiveAccount);
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Amount, 50 - ExpectedGiftAmount);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, ActiveAccount, ExpectedGiftAmount);
+        AssertNoCardRefund(CreditMemoNo, ExcludedAccount);
+    end;
+
+    local procedure PostFirstPaymentInvoice(var SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; AccountNo: Code[20])
+    var
+        LibrarySales: Codeunit "Library - Sales";
+        InvoiceNo: Code[20];
+    begin
+        SalesLine.Validate("Qty. to Ship", 1);
+        SalesLine.Validate("Qty. to Invoice", 1);
+        SalesLine.Modify(true);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, AccountNo, 50);
+
+        SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+        SalesLine.Find();
+        SalesLine.Validate("Qty. to Ship", 2);
+        SalesLine.Validate("Qty. to Invoice", 2);
+        SalesLine.Modify(true);
+    end;
+
+    local procedure AssertNoCardRefund(CreditMemoNo: Code[20]; AccountNo: Code[20])
+    var
+        GLEntry: Record "G/L Entry";
+    begin
+        GLEntry.SetRange("Document No.", CreditMemoNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        _Assert.IsTrue(GLEntry.IsEmpty(), 'No G/L entry should be posted to the skipped card account.');
+    end;
+
+    [Test]
+    procedure GiftOnlyCreditAfterRemovingCard()
+    begin
+        // [SCENARIO] A credit can be paid entirely by gift card after removing the card.
+        // [GIVEN] The card line precedes a direct gift payment of 50.
+        // [WHEN] The card is deleted and a refund of 50 is posted.
+        // [THEN] Only the gift account is credited for 50.
+
+        VerifyCardFirstRefund("Sales Document Type"::"Credit Memo", false, true);
+    end;
+
+    [Test]
+    procedure GiftOnlyReturnAfterRemovingCard()
+    begin
+        // [SCENARIO] A return can be paid entirely by gift card after removing the card.
+        // [GIVEN] The card line precedes a direct gift payment of 50.
+        // [WHEN] The card is deleted and a refund of 50 is posted.
+        // [THEN] Only the gift account is credited for 50.
+
+        VerifyCardFirstRefund("Sales Document Type"::"Return Order", false, true);
+    end;
+
+    [Test]
+    procedure GiftOnlyCreditAfterSkippingCard()
+    begin
+        // [SCENARIO] A credit can be paid entirely by gift card after skipping the card.
+        // [GIVEN] The card line precedes a direct gift payment of 50.
+        // [WHEN] The card is skipped and a refund of 50 is posted.
+        // [THEN] Only the gift account is credited for 50.
+
+        VerifyCardFirstRefund("Sales Document Type"::"Credit Memo", true, true);
+    end;
+
+    [Test]
+    procedure GiftOnlyReturnAfterSkippingCard()
+    begin
+        // [SCENARIO] A return can be paid entirely by gift card after skipping the card.
+        // [GIVEN] The card line precedes a direct gift payment of 50.
+        // [WHEN] The card is skipped and a refund of 50 is posted.
+        // [THEN] Only the gift account is credited for 50.
+
+        VerifyCardFirstRefund("Sales Document Type"::"Return Order", true, true);
+    end;
+
+    [Test]
+    procedure SkippedCardWithoutDirectGiftKeepsStandardRefund()
+    begin
+        // [SCENARIO] A standard credit retains the existing card allocation.
+        // [GIVEN] A regular G/L payment follows a card payment.
+        // [WHEN] The card is skipped and a refund of 50 is posted.
+        // [THEN] The card account is credited for 50.
+
+        VerifyCardFirstRefund("Sales Document Type"::"Credit Memo", true, false);
+    end;
+
+    local procedure VerifyCardFirstRefund(DocumentType: Enum "Sales Document Type"; SkipCard: Boolean; DirectGift: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateMixedCredit(DocumentType, true, DirectGift, 50, CreditHeader, GiftAccount, CardAccount);
+        SetCreditQuantityToOne(CreditHeader);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", DocumentType);
+        PaymentLine.SetRange("Document No.", CreditHeader."No.");
+        PaymentLine.FindFirst();
+        PaymentLine.TestField("Account No.", CardAccount);
+        if SkipCard then begin
+            PaymentLine.Validate("Skip Posting", true);
+            PaymentLine.Modify(true);
+        end else
+            PaymentLine.Delete(true);
+
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        if DirectGift then
+            AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, 50)
+        else
+            AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, 0);
+
+        PaymentLine.Reset();
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
+        PaymentLine.SetRange("Document No.", CreditMemoNo);
+        _Assert.AreEqual(1, PaymentLine.Count(), 'Only the payment covering the refund should be copied.');
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Amount, 50);
+        if DirectGift then
+            PaymentLine.TestField("Account No.", GiftAccount)
+        else
+            PaymentLine.TestField("Account No.", CardAccount);
+    end;
+
+    local procedure CreatePartialGiftCredit(DocumentType: Enum "Sales Document Type"; var CreditHeader: Record "Sales Header"; var PaymentLine: Record "NPR Magento Payment Line"; var CardAccount: Code[20])
+    var
+        GiftAccount: Code[20];
+    begin
+        CreateMixedCredit(DocumentType, false, true, 35, CreditHeader, GiftAccount, CardAccount);
+        SetCreditQuantityToOne(CreditHeader);
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+    end;
+
+    local procedure SetCreditQuantityToOne(CreditHeader: Record "Sales Header")
+    var
+        CreditLine: Record "Sales Line";
+    begin
+        CreditLine.SetRange("Document Type", CreditHeader."Document Type");
+        CreditLine.SetRange("Document No.", CreditHeader."No.");
+        CreditLine.FindFirst();
+        CreditLine.Validate(Quantity, 1);
+        CreditLine.Modify(true);
+    end;
+
+    local procedure PostCardOnlyRefund(CreditHeader: Record "Sales Header"; GiftAccount: Code[20]; CardAccount: Code[20])
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        CreditMemoNo: Code[20];
+    begin
+        CreditHeader.Get(CreditHeader."Document Type", CreditHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, 0);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
+        PaymentLine.SetRange("Document No.", CreditMemoNo);
+        _Assert.AreEqual(1, PaymentLine.Count(), 'Only the card payment should be copied to the posted credit memo.');
+        PaymentLine.FindFirst();
+        PaymentLine.TestField("Account No.", CardAccount);
+        PaymentLine.TestField(Amount, 50);
+    end;
+
+    [Test]
+    procedure DirectImportReservesLinkedVoucherSale()
+    begin
+        // [SCENARIO] A linked gift sale keeps its retail voucher reservation.
+
+        // [GIVEN] A Shopify gift card linked to a retail voucher.
+        Initialize();
+
+        // [WHEN] The sale of 100 is imported repeatedly.
+        // [THEN] One voucher payment reserves 100.
+
+        VerifyLinkedVoucherImport('SPFYPA-NPSALE', GiftCardOnlyJson(100));
+    end;
+
+    [Test]
+    procedure DirectImportReservesLinkedVoucherCapture()
+    begin
+        // [SCENARIO] A linked gift capture keeps its retail voucher reservation.
+
+        // [GIVEN] A Shopify gift card linked to a retail voucher.
+        Initialize();
+
+        // [WHEN] The capture of 100 is imported repeatedly.
+        // [THEN] One voucher payment reserves 100.
+
+        VerifyLinkedVoucherImport('SPFYPA-NPCAPTURE', '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 0) + ',' + GiftCaptureJson(100) + ']');
+    end;
+
+    [Test]
+    procedure DirectImportSeparatesVoucherAndNativeGift()
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+    begin
+        // [SCENARIO] Linked and native gift cards keep separate payment types.
+
+        // [GIVEN] An order paid with one linked gift card and one native gift card.
+        Initialize();
+        InsertOrder('SPFYPA-NPMIXED', 100);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, 'SPFYPA-NPMIXED');
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+
+        // [WHEN] Both transactions are imported twice.
+        ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(), AccountNo);
+        ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(), AccountNo);
+
+        // [THEN] Only 35 is reserved on the voucher and 65 goes to the redemption account.
+        FindGiftPayment(SalesHeader, AccountNo, PaymentLine);
+        PaymentLine.TestField(Amount, 65);
+        _Assert.AreEqual(35, OrderVoucherReservation(SalesHeader."No."), 'Only the linked card must reserve a voucher.');
+    end;
+
+    local procedure VerifyLinkedVoucherImport(OrderNo: Code[20]; Transactions: Text)
+    var
+        SalesHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        Reservation: Record "NPR NpRv Sales Line";
+        LibraryERM: Codeunit "Library - ERM";
+        AccountNo: Code[20];
+    begin
+        InsertOrder(OrderNo, 100);
+        SalesHeader.Get(SalesHeader."Document Type"::Order, OrderNo);
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, '');
+
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", OrderNo);
+        _Assert.AreEqual(1, PaymentLine.Count(), 'Reimport must keep a single voucher payment.');
+        PaymentLine.FindFirst();
+        PaymentLine.TestField("Payment Type", PaymentLine."Payment Type"::Voucher);
+        PaymentLine.TestField("Source Table No.", Database::"NPR NpRv Voucher");
+        PaymentLine.TestField("Source No.", 'SPFYPMTGC01');
+        PaymentLine.TestField(Amount, 100);
+        Reservation.SetRange("Reservation Line Id", PaymentLine.SystemId);
+        _Assert.AreEqual(1, Reservation.Count(), 'The linked voucher must be reserved once.');
+        Reservation.FindFirst();
+        Reservation.TestField("Voucher No.", PaymentLine."Source No.");
+        Reservation.TestField(Amount, 100);
+    end;
+
+    [Test]
+    procedure DirectGiftPaymentCanBeInvoicedInParts()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+    begin
+        // [SCENARIO] A second invoice posts only the remaining redemption.
+
+        // [GIVEN] A gift card paid for two items of 50 and the first item has been invoiced.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(100), AccountNo);
+        SalesLine.Validate("Qty. to Ship", 1);
+        SalesLine.Validate("Qty. to Invoice", 1);
+        SalesLine.Modify(true);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, AccountNo, 50);
+
+        // [WHEN] The second item is shipped and invoiced.
+        SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+        SalesLine.Find();
+        SalesLine.Validate("Qty. to Ship", 1);
+        SalesLine.Validate("Qty. to Invoice", 1);
+        SalesLine.Modify(true);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+
+        // [THEN] The second invoice debits the remaining 50 to the redemption account.
+        AssertPaymentDebit(InvoiceNo, AccountNo, 50);
+    end;
+
+    [Test]
+    procedure DirectGiftAndCardPaymentsSettleInvoice()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentMethod: Record "Payment Method";
+        CustLedgerEntry: Record "Cust. Ledger Entry";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+    begin
+        // [SCENARIO] Mixed payments settle the full invoice.
+
+        // [GIVEN] A gift payment of 35 and a card payment of 65.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        ImportReceivedPayments(SalesHeader, '[' + GiftCardSaleJson(35) + ',' + CardSaleJson(65) + ']', AccountNo);
+
+        // [WHEN] The order is shipped and invoiced.
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+
+        // [THEN] Both accounts receive their respective shares and the ledger entry closes.
+        AssertPaymentDebit(InvoiceNo, AccountNo, 35);
+        PaymentMethod.Get('SPFYPMT');
+        AssertPaymentDebit(InvoiceNo, PaymentMethod."Bal. Account No.", 65);
+        CustLedgerEntry.SetRange("Customer No.", SalesLine."Sell-to Customer No.");
+        CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::Invoice);
+        CustLedgerEntry.SetRange("Document No.", InvoiceNo);
+        CustLedgerEntry.FindFirst();
+        _Assert.IsFalse(CustLedgerEntry.Open, 'Both payments must settle the invoice.');
+    end;
+
+    [Test]
+    procedure DirectGiftPaymentCanBeReversedOnCreditMemo()
+    begin
+        // [SCENARIO] An unbalanced credit reverses a gift redemption.
+        // [GIVEN] An invoice paid with a native gift card for 100.
+        // [WHEN] A credit memo is posted without a balancing account.
+        // [THEN] The redemption account is credited once for 100 and the entry closes.
+
+        VerifyGiftCreditMemo(false, true);
+    end;
+
+    [Test]
+    procedure BalancedCreditMemoDoesNotReverseGiftPaymentTwice()
+    begin
+        // [SCENARIO] Sales posting can settle a gift credit exactly once.
+        // [GIVEN] An invoice paid with a native gift card for 100.
+        // [WHEN] A credit memo is posted with a balancing account.
+        // [THEN] The redemption account is credited once for 100 and the entry closes.
+
+        VerifyGiftCreditMemo(true, true);
+    end;
+
+    [Test]
+    procedure CreditMemoLeavesUnrelatedGLPaymentAlone()
+    begin
+        // [SCENARIO] An unrelated G/L payment does not trigger a gift reversal.
+        // [GIVEN] An invoice settled with an ordinary G/L payment.
+        // [WHEN] A credit memo is posted without a balancing account.
+        // [THEN] The gift refund logic leaves the account untouched.
+
+        VerifyGiftCreditMemo(false, false);
+    end;
+
+    local procedure VerifyGiftCreditMemo(Balanced: Boolean; DirectGift: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        GLEntry: Record "G/L Entry";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(100), AccountNo);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, AccountNo, 100);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Credit Memo", Balanced, DirectGift, CreditHeader);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        GLEntry.SetRange("Document No.", CreditMemoNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        GLEntry.CalcSums(Amount);
+        if not DirectGift then begin
+            _Assert.AreEqual(0, GLEntry.Amount, 'An unrelated G/L payment must not be refunded as a gift card.');
+            exit;
+        end;
+        _Assert.AreEqual(-100, GLEntry.Amount, 'The credit memo must reverse the gift redemption once.');
+        AssertGiftRefundPosted(CreditMemoNo, AccountNo);
+    end;
+
+    [Test]
+    procedure MixedCreditMemoWithGiftPaymentFirst()
+    begin
+        // [SCENARIO] A credit memo separates payments when the gift line comes first.
+        // [GIVEN] A posted invoice paid with a gift card for 35 and a card for 65.
+        // [WHEN] The full credit memo is posted.
+        // [THEN] The redemption account is credited for 35 and the card account for 65.
+
+        VerifyMixedCredit("Sales Document Type"::"Credit Memo", false, true);
+    end;
+
+    [Test]
+    procedure MixedCreditMemoWithCardPaymentFirst()
+    begin
+        // [SCENARIO] A credit memo separates payments when the card line comes first.
+        // [GIVEN] A posted invoice paid with a gift card for 35 and a card for 65.
+        // [WHEN] The full credit memo is posted.
+        // [THEN] The redemption account is credited for 35 and the card account for 65.
+
+        VerifyMixedCredit("Sales Document Type"::"Credit Memo", true, true);
+    end;
+
+    [Test]
+    procedure MixedCreditMemoWithoutDirectGiftKeepsBalancingAccount()
+    begin
+        // [SCENARIO] A standard credit memo retains its balancing account.
+        // [GIVEN] An ordinary G/L payment and a card payment.
+        // [WHEN] The full credit memo is posted.
+        // [THEN] The original balancing account receives all 100.
+
+        VerifyMixedCredit("Sales Document Type"::"Credit Memo", false, false);
+    end;
+
+    [Test]
+    procedure MixedReturnOrderWithGiftPaymentFirst()
+    begin
+        // [SCENARIO] A return order separates payments when the gift line comes first.
+        // [GIVEN] A posted invoice paid with a gift card for 35 and a card for 65.
+        // [WHEN] The full return order is posted.
+        // [THEN] The redemption account is credited for 35 and the card account for 65.
+
+        VerifyMixedCredit("Sales Document Type"::"Return Order", false, true);
+    end;
+
+    [Test]
+    procedure MixedReturnOrderWithCardPaymentFirst()
+    begin
+        // [SCENARIO] A return order separates payments when the card line comes first.
+        // [GIVEN] A posted invoice paid with a gift card for 35 and a card for 65.
+        // [WHEN] The full return order is posted.
+        // [THEN] The redemption account is credited for 35 and the card account for 65.
+
+        VerifyMixedCredit("Sales Document Type"::"Return Order", true, true);
+    end;
+
+    [Test]
+    procedure ReturnOrderWithoutDirectGiftKeepsBalancingAccount()
+    begin
+        // [SCENARIO] A standard return order retains its balancing account.
+        // [GIVEN] An ordinary G/L payment and a card payment.
+        // [WHEN] The full return order is posted.
+        // [THEN] The original balancing account receives all 100.
+
+        VerifyMixedCredit("Sales Document Type"::"Return Order", false, false);
+    end;
+
+    [Test]
+    procedure PartialReturnExhaustsGiftBeforeCard()
+    begin
+        // [SCENARIO] The first partial return uses the entire gift card balance.
+        // [GIVEN] A gift card payment of 35 followed by a card payment of 65.
+        // [WHEN] The return is invoiced in two parts of 50.
+        // [THEN] The first credit refunds 35 to the gift card and 15 to the card, leaving 50 on the card.
+
+        VerifyPartialReturn(false, 35, 35);
+    end;
+
+    [Test]
+    procedure PartialReturnSeparatesGiftThenCard()
+    begin
+        // [SCENARIO] The gift card alone covers the first partial return.
+        // [GIVEN] A gift card payment of 50 followed by a card payment of 50.
+        // [WHEN] The return is invoiced in two parts of 50.
+        // [THEN] The first credit refunds only the gift card and the second only the ordinary card.
+
+        VerifyPartialReturn(false, 50, 50);
+    end;
+
+    [Test]
+    procedure PartialReturnSeparatesCardThenGift()
+    begin
+        // [SCENARIO] The ordinary card alone covers the first partial return.
+        // [GIVEN] A card payment of 50 followed by a gift card payment of 50.
+        // [WHEN] The return is invoiced in two parts of 50.
+        // [THEN] The first credit refunds only the ordinary card and the second only the gift card.
+
+        VerifyPartialReturn(true, 50, 0);
+    end;
+
+    [Test]
+    procedure PartialReturnExhaustsCardBeforeGift()
+    begin
+        // [SCENARIO] The first partial return uses the entire card payment.
+        // [GIVEN] A card payment of 35 followed by a gift card payment of 65.
+        // [WHEN] The return is invoiced in two parts of 50.
+        // [THEN] The first credit refunds 35 to the card and 15 to the gift card, leaving 50 on the gift card.
+
+        VerifyPartialReturn(true, 65, 15);
+    end;
+
+    local procedure VerifyPartialReturn(CardFirst: Boolean; GiftAmount: Decimal; FirstGiftAmount: Decimal)
+    var
+        ReturnHeader: Record "Sales Header";
+        ReturnLine: Record "Sales Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateMixedCredit("Sales Document Type"::"Return Order", CardFirst, true, GiftAmount, ReturnHeader, GiftAccount, CardAccount);
+        ReturnLine.SetRange("Document Type", ReturnHeader."Document Type");
+        ReturnLine.SetRange("Document No.", ReturnHeader."No.");
+        ReturnLine.FindFirst();
+        ReturnLine.Validate("Return Qty. to Receive", 1);
+        ReturnLine.Validate("Qty. to Invoice", 1);
+        ReturnLine.Modify(true);
+        CreditMemoNo := LibrarySales.PostSalesDocument(ReturnHeader, true, true);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, FirstGiftAmount);
+
+        ReturnHeader.Get(ReturnHeader."Document Type", ReturnHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(ReturnHeader, true, true);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, GiftAmount - FirstGiftAmount);
+    end;
+
+    [Test]
+    procedure SeparateCreditsRespectRedeemedGiftAmount()
+    begin
+        // [SCENARIO] Separate credits cannot reverse the same gift twice.
+        // [GIVEN] A gift payment of 30 and a card payment of 70.
+        // [WHEN] Two credits of 50 are copied separately from the same invoice.
+        // [THEN] The first credit refunds the full gift payment of 30 and the second refunds only the card.
+
+        VerifySeparateCredits(30, false);
+    end;
+
+    [Test]
+    procedure SecondCreditUsesOnlyRemainingGiftAmount()
+    begin
+        // [SCENARIO] A second credit can use the unrefunded gift balance.
+        // [GIVEN] A gift payment of 70 and a card payment of 30.
+        // [WHEN] Two credits of 50 are copied separately from the same invoice.
+        // [THEN] The second credit refunds 20 to the gift account and 30 to the card.
+
+        VerifySeparateCredits(70, false);
+    end;
+
+    [Test]
+    procedure SeparateCreditsOnSecondPartialInvoice()
+    begin
+        // [SCENARIO] Credits against a second invoice cannot draw on the first invoice.
+        // [GIVEN] A gift card paid 50 on the first invoice and 20 on the second.
+        // [WHEN] Two credits of 50 are copied separately from the second invoice.
+        // [THEN] Only the first credit can use the 20 allocated to that invoice.
+
+        VerifySeparateCredits(20, true);
+    end;
+
+    [Test]
+    procedure RepeatedCreditRejectsCardShortfall()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A second credit cannot reuse an already refunded card amount.
+        // [GIVEN] A credit of 40 has used part of a card payment of 70 alongside a gift payment of 30.
+        PrepareSecondCredit("Sales Document Type"::"Credit Memo", false, CreditHeader, GiftAccount, CardAccount);
+
+        // [WHEN] A full credit of 100 is attempted against the same invoice.
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        // [THEN] Posting fails for the missing 40 and leaves both copied amounts intact.
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 40');
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", CreditHeader."Document Type");
+        PaymentLine.SetRange("Document No.", CreditHeader."No.");
+        PaymentLine.SetRange(Posted, false);
+        PaymentLine.CalcSums(Amount);
+        _Assert.AreEqual(100, PaymentLine.Amount, 'The failed credit must not consume either payment.');
+    end;
+
+    [Test]
+    procedure DirectRefundKeepsManualBalancingAccount()
+    var
+        CreditHeader: Record "Sales Header";
+        LibraryERM: Codeunit "Library - ERM";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        ManualAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        // [SCENARIO] An explicit balancing account remains in effect for the non-gift share.
+        // [GIVEN] A mixed credit of 100 with a manually selected account unrelated to either payment.
+        CreateMixedCredit("Sales Document Type"::"Credit Memo", true, true, 30, CreditHeader, GiftAccount, CardAccount);
+        ManualAccount := LibraryERM.CreateGLAccountNoWithDirectPosting();
+        CreditHeader.Validate("Bal. Account No.", ManualAccount);
+        CreditHeader.Modify(true);
+
+        // [WHEN] The credit is posted.
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        // [THEN] Only the gift share is redirected.
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 30);
+        AssertRefundAmount(CreditMemoNo, ManualAccount, 70);
+        AssertRefundAmount(CreditMemoNo, CardAccount, 0);
+    end;
+
+    [Test]
+    procedure CardOnlyInvoiceKeepsOriginalPaymentId()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+    begin
+        // [SCENARIO] Ordinary card payments do not acquire a direct refund identifier.
+        // [GIVEN] An order paid entirely by card through the standard import.
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        LinkShopifyOrder(SalesHeader);
+        UpdatePaymentLines(true, SalesHeader.RecordId(), '[' + CardSaleJson(100) + ']');
+
+        // [WHEN] The order is invoiced.
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+
+        // [THEN] The posted payment retains its original blank payment ID.
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Invoice Header");
+        PaymentLine.SetRange("Document No.", InvoiceNo);
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Amount, 100);
+        PaymentLine.TestField("Payment ID", '');
+    end;
+
+    [Test]
+    procedure SeparateCreditsLimitCardBeforeGift()
+    begin
+        // [SCENARIO] Separate refunds respect the original card payment.
+        // [GIVEN] A card payment of 70 followed by a direct gift payment of 30.
+        // [WHEN] Two credit memos for 40 and 60 are copied separately from the same invoice.
+        // [THEN] The card covers 40 and then 30. The gift account covers the final 30.
+
+        VerifyCardFirstCredits("Sales Document Type"::"Credit Memo", false);
+    end;
+
+    [Test]
+    procedure SeparateReturnsLimitCardBeforeGift()
+    begin
+        // [SCENARIO] Separate refunds respect the original card payment.
+        // [GIVEN] A card payment of 70 followed by a direct gift payment of 30.
+        // [WHEN] Two return orders for 40 and 60 are copied separately from the same invoice.
+        // [THEN] The card covers 40 and then 30. The gift account covers the final 30.
+
+        VerifyCardFirstCredits("Sales Document Type"::"Return Order", false);
+    end;
+
+    [Test]
+    procedure SeparateCreditsLimitCardOnSecondInvoice()
+    begin
+        // [SCENARIO] Only the card share on the second invoice is refundable.
+        // [GIVEN] The first invoice used 50 of a card payment of 120. The second used 70 and a gift payment of 30.
+        // [WHEN] Two credit memos for 40 and 60 are copied separately from the second invoice.
+        // [THEN] The card covers 40 and then 30. The gift account covers the final 30.
+
+        VerifyCardFirstCredits("Sales Document Type"::"Credit Memo", true);
+    end;
+
+    [Test]
+    procedure SeparateReturnsLimitCardOnSecondInvoice()
+    begin
+        // [SCENARIO] Only the card share on the second invoice is refundable.
+        // [GIVEN] The first invoice used 50 of a card payment of 120. The second used 70 and a gift payment of 30.
+        // [WHEN] Two return orders for 40 and 60 are copied separately from the second invoice.
+        // [THEN] The card covers 40 and then 30. The gift account covers the final 30.
+
+        VerifyCardFirstCredits("Sales Document Type"::"Return Order", true);
+    end;
+
+    [Test]
+    procedure CreditAfterGiftDeletionLimitsCard()
+    begin
+        // [SCENARIO] Removing the gift payment cannot restore a previously refunded card amount.
+        // [GIVEN] An invoice was paid by card for 70 and by gift card for 30. A first credit refunded 40 to the card.
+        // [WHEN] The gift payment is deleted from a separate credit memo for 60.
+        // [THEN] Posting fails without consuming the card. A retry for the remaining 30 succeeds.
+
+        VerifyDeletedGiftCardLimit("Sales Document Type"::"Credit Memo", false);
+    end;
+
+    [Test]
+    procedure ReturnAfterGiftDeletionLimitsCard()
+    begin
+        // [SCENARIO] Removing the gift payment cannot restore a previously refunded card amount.
+        // [GIVEN] An invoice was paid by card for 70 and by gift card for 30. A first credit refunded 40 to the card.
+        // [WHEN] The gift payment is deleted from a separate return order for 60.
+        // [THEN] Posting fails without consuming the card. A retry for the remaining 30 succeeds.
+
+        VerifyDeletedGiftCardLimit("Sales Document Type"::"Return Order", false);
+    end;
+
+    [Test]
+    procedure CreditAfterGiftDeletionOnSecondInvoice()
+    begin
+        // [SCENARIO] Removing the gift payment cannot restore a previously refunded card amount.
+        // [GIVEN] The second invoice used 70 of a card payment of 120 and a gift payment of 30. A first credit refunded 40 to the card.
+        // [WHEN] The gift payment is deleted from a separate credit memo for 60.
+        // [THEN] Posting fails without consuming the card. A retry for the remaining 30 succeeds.
+
+        VerifyDeletedGiftCardLimit("Sales Document Type"::"Credit Memo", true);
+    end;
+
+    [Test]
+    procedure ReturnAfterGiftDeletionOnSecondInvoice()
+    begin
+        // [SCENARIO] Removing the gift payment cannot restore a previously refunded card amount.
+        // [GIVEN] The second invoice used 70 of a card payment of 120 and a gift payment of 30. A first credit refunded 40 to the card.
+        // [WHEN] The gift payment is deleted from a separate return order for 60.
+        // [THEN] Posting fails without consuming the card. A retry for the remaining 30 succeeds.
+
+        VerifyDeletedGiftCardLimit("Sales Document Type"::"Return Order", true);
+    end;
+
+    local procedure VerifyCardFirstCredits(DocumentType: Enum "Sales Document Type"; SecondInvoice: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        PrepareSecondCredit(DocumentType, SecondInvoice, CreditHeader, GiftAccount, CardAccount);
+        SetCreditAmount(CreditHeader, 60);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundAmount(CreditMemoNo, CardAccount, 30);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 30);
+    end;
+
+    local procedure VerifyDeletedGiftCardLimit(DocumentType: Enum "Sales Document Type"; SecondInvoice: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        PrepareSecondCredit(DocumentType, SecondInvoice, CreditHeader, GiftAccount, CardAccount);
+        SetCreditAmount(CreditHeader, 60);
+        FindGiftPayment(CreditHeader, GiftAccount, PaymentLine);
+        PaymentLine.Delete(true);
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 30');
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Posted, false);
+        PaymentLine.TestField(Amount, 70);
+
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+        SetCreditAmount(CreditHeader, 30);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundAmount(CreditMemoNo, CardAccount, 30);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+    end;
+
+    local procedure PrepareSecondCredit(DocumentType: Enum "Sales Document Type"; SecondInvoice: Boolean; var CreditHeader: Record "Sales Header"; var GiftAccount: Code[20]; var CardAccount: Code[20])
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        FirstCredit: Record "Sales Header";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        PaymentMethod.Get('SPFYPMT');
+        CardAccount := PaymentMethod."Bal. Account No.";
+        _CardSaleTxnId := TransactionId(1);
+        if SecondInvoice then begin
+            SalesLine.Validate(Quantity, 3);
+            SalesLine.Modify(true);
+            ImportReceivedPayments(SalesHeader, GiftCardAndCardSaleJson(30, 120), GiftAccount);
+            PostFirstPaymentInvoice(SalesHeader, SalesLine, CardAccount);
+        end else
+            ImportReceivedPayments(SalesHeader, GiftCardAndCardSaleJson(30, 70), GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 30);
+        AssertPaymentDebit(InvoiceNo, CardAccount, 70);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, FirstCredit);
+        SetCreditAmount(FirstCredit, 40);
+        CreditMemoNo := LibrarySales.PostSalesDocument(FirstCredit, true, true);
+        AssertRefundAmount(CreditMemoNo, CardAccount, 40);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+    end;
+
+    local procedure SetCreditAmount(CreditHeader: Record "Sales Header"; Amount: Decimal)
+    var
+        CreditLine: Record "Sales Line";
+    begin
+        CreditLine.SetRange("Document Type", CreditHeader."Document Type");
+        CreditLine.SetRange("Document No.", CreditHeader."No.");
+        CreditLine.FindFirst();
+        CreditLine.Validate(Quantity, 1);
+        CreditLine.Validate("Unit Price", Amount);
+        CreditLine.Modify(true);
+    end;
+
+    [Test]
+    procedure FullyCreditedGiftCannotBeReversedAgain()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+    begin
+        // [SCENARIO] An invoice paid entirely by gift card cannot be credited twice.
+
+        // [GIVEN] The original gift payment of 100 has been fully reversed.
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        ImportReceivedPayments(SalesHeader, GiftCardOnlyJson(100), GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Credit Memo", true, true, CreditHeader);
+        AssertGiftRefundPosted(LibrarySales.PostSalesDocument(CreditHeader, true, true), GiftAccount);
+
+        // [WHEN] A second full credit is copied from the same invoice and posted.
+        Clear(CreditHeader);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Credit Memo", true, true, CreditHeader);
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        // [THEN] Posting fails because no payment covers the second 100.
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 100');
+    end;
+
+    local procedure VerifySeparateCredits(GiftAmount: Decimal; SecondInvoice: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        GiftAccount: Code[20];
+        FirstShare: Decimal;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        if SecondInvoice then begin
+            SalesLine.Validate(Quantity, 3);
+            SalesLine.Modify(true);
+            ImportReceivedPayments(SalesHeader, GiftCardAndCardSaleJson(50 + GiftAmount, 100 - GiftAmount), GiftAccount);
+            PostFirstPaymentInvoice(SalesHeader, SalesLine, GiftAccount);
+        end else
+            ImportReceivedPayments(SalesHeader, GiftCardAndCardSaleJson(GiftAmount, 100 - GiftAmount), GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        PaymentMethod.Get('SPFYPMT');
+        FirstShare := GiftAmount;
+        if FirstShare > 50 then
+            FirstShare := 50;
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Credit Memo", true, true, CreditHeader);
+        SetCreditQuantityToOne(CreditHeader);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, PaymentMethod."Bal. Account No.", FirstShare);
+
+        Clear(CreditHeader);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, "Sales Document Type"::"Credit Memo", true, true, CreditHeader);
+        SetCreditQuantityToOne(CreditHeader);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundSplit(CreditMemoNo, GiftAccount, PaymentMethod."Bal. Account No.", GiftAmount - FirstShare);
+    end;
+
+    [Test]
+    procedure GiftRefundWithinPaymentTolerance()
+    begin
+        // [SCENARIO] Payment tolerance must not write off a small gift share.
+        // [GIVEN] A gift share of 2.50 within a tolerance of 5 with warnings disabled.
+        // [WHEN] The mixed credit memo is posted.
+        // [THEN] The gift account receives 2.50 and the card receives 97.50.
+
+        VerifyGiftRefundWithinTolerance(false);
+    end;
+
+    [Test]
+    procedure GiftRefundDoesNotPromptForTolerance()
+    begin
+        // [SCENARIO] A gift refund within tolerance requires no confirmation.
+        // [GIVEN] A gift share of 2.50 within a tolerance of 5 with warnings enabled.
+        // [WHEN] The mixed credit memo is posted.
+        // [THEN] The gift account receives 2.50 and the card receives 97.50.
+
+        VerifyGiftRefundWithinTolerance(true);
+    end;
+
+    local procedure VerifyGiftRefundWithinTolerance(Warning: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        GeneralLedgerSetup: Record "General Ledger Setup";
+        OriginalSetup: Record "General Ledger Setup";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateMixedCredit("Sales Document Type"::"Credit Memo", false, true, 2.5, CreditHeader, GiftAccount, CardAccount);
+        GeneralLedgerSetup.Get();
+        OriginalSetup := GeneralLedgerSetup;
+        GeneralLedgerSetup."Payment Tolerance %" := 5;
+        GeneralLedgerSetup."Max. Payment Tolerance Amount" := 5;
+        GeneralLedgerSetup."Payment Tolerance Warning" := Warning;
+        GeneralLedgerSetup.Modify();
+
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        GeneralLedgerSetup.Get();
+        GeneralLedgerSetup."Payment Tolerance %" := OriginalSetup."Payment Tolerance %";
+        GeneralLedgerSetup."Max. Payment Tolerance Amount" := OriginalSetup."Max. Payment Tolerance Amount";
+        GeneralLedgerSetup."Payment Tolerance Warning" := OriginalSetup."Payment Tolerance Warning";
+        GeneralLedgerSetup.Modify();
+        AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, 2.5, 100);
+    end;
+
+    [Test]
+    procedure SkippedCardReportsUncoveredRefund()
+    var
+        CreditHeader: Record "Sales Header";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        CardAccount: Code[20];
+    begin
+        // [SCENARIO] A partial refund reports the gap left by a skipped card.
+
+        // [GIVEN] A credit for 50 with a gift payment of 40 and the card excluded.
+        CreateMixedCredit("Sales Document Type"::"Credit Memo", true, true, 40, CreditHeader, GiftAccount, CardAccount);
+        SetCreditQuantityToOne(CreditHeader);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", CreditHeader."Document Type");
+        PaymentLine.SetRange("Document No.", CreditHeader."No.");
+        PaymentLine.SetRange("Account No.", CardAccount);
+        PaymentLine.FindFirst();
+        PaymentLine.Validate("Skip Posting", true);
+        PaymentLine.Modify(true);
+
+        // [WHEN] The credit memo is posted.
+        asserterror LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        // [THEN] The error identifies the uncovered 10 and the card remains unposted.
+        _Assert.ExpectedError('No active refund payment covers the remaining amount of 10');
+        PaymentLine.Find();
+        PaymentLine.TestField(Posted, false);
+    end;
+
+    [Test]
+    procedure GiftCreditPreservesPartialVoucherAccount()
+    begin
+        // [SCENARIO] A partial retail voucher keeps its own refund account.
+        // [GIVEN] A linked voucher covers 35 and a native gift card covers 65.
+        // [WHEN] A credit memo reverses the full invoice.
+        // [THEN] Only 65 goes to the gift account and 35 goes to the voucher account.
+
+        VerifyVoucherRefund(true, "Sales Document Type"::"Credit Memo", 0);
+    end;
+
+    [Test]
+    procedure GiftCreditPreservesDefaultVoucherAccount()
+    begin
+        // [SCENARIO] A default retail voucher keeps its own refund account.
+        // [GIVEN] A linked voucher covers 35 and a native gift card covers 65.
+        // [WHEN] A credit memo reverses the full invoice.
+        // [THEN] Only 65 goes to the gift account and 35 goes to the voucher account.
+
+        VerifyVoucherRefund(false, "Sales Document Type"::"Credit Memo", 0);
+    end;
+
+    [Test]
+    procedure MixedCreditKeepsVoucherAndCardSeparate()
+    begin
+        // [SCENARIO] The balancing card must not absorb the retail voucher refund.
+        // [GIVEN] An invoice paid with a retail voucher of 35, a native gift card of 45 and a card of 20.
+        // [WHEN] A full credit memo is posted.
+        // [THEN] The credit closes with 35, 45 and 20 on the original accounts.
+
+        VerifyVoucherRefund(true, "Sales Document Type"::"Credit Memo", 20);
+    end;
+
+    [Test]
+    procedure MixedReturnKeepsVoucherAndCardSeparate()
+    begin
+        // [SCENARIO] A return keeps the voucher, direct gift and card refunds separate.
+        // [GIVEN] A default retail voucher covers 35, a native gift card covers 45 and a card covers 20.
+        // [WHEN] The return order is received and invoiced.
+        // [THEN] Each account reverses its original share and the credit memo closes.
+
+        VerifyVoucherRefund(false, "Sales Document Type"::"Return Order", 20);
+    end;
+
+    [Test]
+    procedure CreditSeparatesTwoVoucherTypes()
+    begin
+        // [SCENARIO] A direct gift refund preserves both retail voucher accounts.
+        // [GIVEN] An invoice paid with a native gift card of 50 and two voucher types covering 30 and 20.
+        // [WHEN] The full credit memo is posted.
+        // [THEN] The gift account reverses 50 and the two voucher accounts reverse 30 and 20 respectively.
+
+        VerifyTwoVoucherTypes("Sales Document Type"::"Credit Memo", 'XA', 'XD');
+    end;
+
+    [Test]
+    procedure ReturnSeparatesTwoVoucherTypes()
+    begin
+        // [SCENARIO] A direct gift refund preserves both retail voucher accounts.
+        // [GIVEN] An invoice paid with a native gift card of 50 and two voucher types covering 30 and 20.
+        // [WHEN] The full return order is received and invoiced.
+        // [THEN] The gift account reverses 50 and the two voucher accounts reverse 30 and 20 respectively.
+
+        VerifyTwoVoucherTypes("Sales Document Type"::"Return Order", 'YA', 'YD');
+    end;
+
+    [Test]
+    procedure CreditUsesVoucherAfterDeletingGift()
+    begin
+        // [SCENARIO] Removing the gift payment leaves the voucher as the only refund.
+        // [GIVEN] An unapplied invoice paid with a native gift card of 35 and a retail voucher of 65.
+        // [WHEN] The gift payment is deleted and the remaining 65 is posted on the credit memo.
+        // [THEN] The voucher account receives 65 and the gift account receives nothing.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Credit Memo", 'XB', 65, false);
+    end;
+
+    [Test]
+    procedure ReturnUsesVoucherAfterDeletingGift()
+    begin
+        // [SCENARIO] Removing the gift payment leaves the voucher as the only refund.
+        // [GIVEN] An unapplied invoice paid with a native gift card of 35 and a retail voucher of 65.
+        // [WHEN] The gift payment is deleted and the remaining 65 is invoiced on the return order.
+        // [THEN] The voucher account receives 65 and the gift account receives nothing.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Return Order", 'YB', 65, false);
+    end;
+
+    [Test]
+    procedure CreditReducesVoucherAfterDeletingGift()
+    begin
+        // [SCENARIO] A partial voucher refund keeps its account after deleting the gift payment.
+        // [GIVEN] An invoice paid with a native gift card of 35 and a voucher of 65.
+        // [WHEN] The gift payment is deleted, the voucher is reduced to 50 and the credit memo is posted for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Credit Memo", 'ZJ', 50, false);
+    end;
+
+    [Test]
+    procedure ReturnReducesVoucherAfterDeletingGift()
+    begin
+        // [SCENARIO] A partial voucher refund keeps its account after deleting the gift payment.
+        // [GIVEN] An invoice paid with a native gift card of 35 and a voucher of 65.
+        // [WHEN] The gift payment is deleted, the voucher is reduced to 50 and the return order is invoiced for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Return Order", 'ZX', 50, false);
+    end;
+
+    [Test]
+    procedure CorrectiveCreditRefundsVoucherAfterGiftDeletion()
+    begin
+        // [SCENARIO] A corrective credit memo restores the original voucher after the gift is removed.
+        // [GIVEN] An invoice paid with a direct gift of 35 and a retail voucher of 65.
+        // [WHEN] The gift is deleted and the corrective credit memo is posted for 65.
+        // [THEN] The voucher regains 65 and only its account receives the reversal.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Credit Memo", 'L1', 65, true);
+    end;
+
+    [Test]
+    procedure CorrectiveCreditPartlyRefundsVoucherAfterGiftDeletion()
+    begin
+        // [SCENARIO] A corrective credit memo restores the original voucher after the gift is removed.
+        // [GIVEN] An invoice paid with a direct gift of 35 and a retail voucher of 65.
+        // [WHEN] The gift is deleted and the corrective credit memo is posted for 50.
+        // [THEN] The voucher regains 50 and only its account receives the reversal.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Credit Memo", 'L2', 50, true);
+    end;
+
+    [Test]
+    procedure CorrectiveReturnRefundsVoucherAfterGiftDeletion()
+    begin
+        // [SCENARIO] A corrective return order restores the original voucher after the gift is removed.
+        // [GIVEN] An invoice paid with a direct gift of 35 and a retail voucher of 65.
+        // [WHEN] The gift is deleted and the corrective return order is posted for 65.
+        // [THEN] The voucher regains 65 and only its account receives the reversal.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Return Order", 'M1', 65, true);
+    end;
+
+    [Test]
+    procedure CorrectiveReturnPartlyRefundsVoucherAfterGiftDeletion()
+    begin
+        // [SCENARIO] A corrective return order restores the original voucher after the gift is removed.
+        // [GIVEN] An invoice paid with a direct gift of 35 and a retail voucher of 65.
+        // [WHEN] The gift is deleted and the corrective return order is posted for 50.
+        // [THEN] The voucher regains 50 and only its account receives the reversal.
+
+        VerifyVoucherAfterDeletingGift("Sales Document Type"::"Return Order", 'M2', 50, true);
+    end;
+
+    [Test]
+    procedure CreditRefundsVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A full voucher refund uses the voucher account on the second invoice.
+        // [GIVEN] A voucher pays 50 on the first invoice and 65 on the second. A native gift card pays the remaining 35.
+        // [WHEN] The gift payment is deleted and the credit memo is posted for 65.
+        // [THEN] The voucher account receives 65 and the gift account receives nothing.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Credit Memo", 'QJ', 65, false);
+    end;
+
+    [Test]
+    procedure ReturnRefundsVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A full voucher refund uses the voucher account on the second invoice.
+        // [GIVEN] A voucher pays 50 on the first invoice and 65 on the second. A native gift card pays the remaining 35.
+        // [WHEN] The gift payment is deleted and the return order is invoiced for 65.
+        // [THEN] The voucher account receives 65 and the gift account receives nothing.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Return Order", 'QK', 65, false);
+    end;
+
+    [Test]
+    procedure CreditPartiallyRefundsVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A partial voucher refund uses the voucher account on the second invoice.
+        // [GIVEN] A voucher pays 50 on the first invoice and 65 on the second. A native gift card pays the remaining 35.
+        // [WHEN] The gift payment is deleted and the credit memo is posted for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Credit Memo", 'QL', 50, false);
+    end;
+
+    [Test]
+    procedure ReturnPartiallyRefundsVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A partial voucher refund uses the voucher account on the second invoice.
+        // [GIVEN] A voucher pays 50 on the first invoice and 65 on the second. A native gift card pays the remaining 35.
+        // [WHEN] The gift payment is deleted and the return order is invoiced for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Return Order", 'QM', 50, false);
+    end;
+
+    [Test]
+    procedure CorrectiveCreditRestoresVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A corrective credit memo uses the voucher allocation from the second invoice.
+        // [GIVEN] The first invoice consumed 50 from the voucher and the second used 65 plus a gift of 35.
+        // [WHEN] The gift is deleted and 65 is refunded against the second invoice.
+        // [THEN] Only the original voucher and its account receive 65.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Credit Memo", 'L3', 65, true);
+    end;
+
+    [Test]
+    procedure CorrectiveReturnRestoresVoucherOnSecondInvoice()
+    begin
+        // [SCENARIO] A corrective return order uses the voucher allocation from the second invoice.
+        // [GIVEN] The first invoice consumed 50 from the voucher and the second used 65 plus a gift of 35.
+        // [WHEN] The gift is deleted and 50 is refunded against the second invoice.
+        // [THEN] Only the original voucher and its account receive 50.
+
+        VerifySecondInvoiceVoucherRefund("Sales Document Type"::"Return Order", 'M3', 50, true);
+    end;
+
+    [Test]
+    procedure CreditMergesVouchersAfterDeletingGift()
+    begin
+        // [SCENARIO] Two vouchers of the same type are refunded together after deleting the gift payment.
+        // [GIVEN] An invoice paid with a native gift card of 50 and two vouchers of the same type for 30 and 20.
+        // [WHEN] The gift payment is deleted and the credit memo is posted for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifyMergedVoucherRefund("Sales Document Type"::"Credit Memo", 'WJ');
+    end;
+
+    [Test]
+    procedure ReturnMergesVouchersAfterDeletingGift()
+    begin
+        // [SCENARIO] Two vouchers of the same type are refunded together after deleting the gift payment.
+        // [GIVEN] An invoice paid with a native gift card of 50 and two vouchers of the same type for 30 and 20.
+        // [WHEN] The gift payment is deleted and the return order is invoiced for 50.
+        // [THEN] The voucher account receives 50 and the gift account receives nothing.
+
+        VerifyMergedVoucherRefund("Sales Document Type"::"Return Order", 'WX');
+    end;
+
+    local procedure VerifyVoucherRefund(PartialVoucher: Boolean; DocumentType: Enum "Sales Document Type"; CardAmount: Decimal)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        VoucherType: Record "NPR NpRv Voucher Type";
+        PaymentMethod: Record "Payment Method";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        ArchiveSeries: Code[3];
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        _GiftCardId := TransactionId(90);
+        if CardAmount > 0 then
+            if PartialVoucher then
+                ArchiveSeries := 'VP'
+            else
+                ArchiveSeries := 'VD';
+        CreateLinkedRefundVoucher(PartialVoucher, _GiftCardId, 35, ArchiveSeries, VoucherType);
+        ImportReceivedPayments(SalesHeader, TwoGiftPaymentsJson(CardAmount), GiftAccount);
+        _Assert.AreEqual(35, OrderVoucherReservation(SalesHeader."No."), 'The linked voucher must cover 35.');
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 65 - CardAmount);
+        if CardAmount > 0 then begin
+            PaymentMethod.Get('SPFYPMT');
+            AssertPaymentDebit(InvoiceNo, PaymentMethod."Bal. Account No.", CardAmount);
+        end;
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 65 - CardAmount);
+        AssertRefundAmount(CreditMemoNo, VoucherType."Account No.", 35);
+        if CardAmount > 0 then
+            AssertRefundAmount(CreditMemoNo, PaymentMethod."Bal. Account No.", CardAmount);
+        AssertGiftRefundPosted(CreditMemoNo, GiftAccount);
+    end;
+
+    local procedure VerifyTwoVoucherTypes(DocumentType: Enum "Sales Document Type"; PartialSeries: Code[3]; DefaultSeries: Code[3])
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        PartialVoucherType: Record "NPR NpRv Voucher Type";
+        DefaultVoucherType: Record "NPR NpRv Voucher Type";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        _GiftCardId := TransactionId(90);
+        CreateLinkedRefundVoucher(true, _GiftCardId, 30, PartialSeries, PartialVoucherType);
+        Transactions := '[' + GiftCardSaleJson(30);
+        _GiftCardId := TransactionId(91);
+        CreateLinkedRefundVoucher(false, _GiftCardId, 20, DefaultSeries, DefaultVoucherType);
+        _Assert.AreNotEqual(PartialVoucherType."Account No.", DefaultVoucherType."Account No.", 'The vouchers must use distinct accounts.');
+        Transactions += ',' + GiftCardSaleJson(20).Replace(_GiftCardTxnId, TransactionId(16));
+        Transactions += ',' + GiftCardSaleJson(50).Replace(_GiftCardTxnId, TransactionId(19)).Replace(_GiftCardId, '2381008') + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 50);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 50);
+        AssertRefundAmount(CreditMemoNo, PartialVoucherType."Account No.", 30);
+        AssertRefundAmount(CreditMemoNo, DefaultVoucherType."Account No.", 20);
+        AssertGiftRefundPosted(CreditMemoNo, GiftAccount);
+    end;
+
+    local procedure VerifyVoucherAfterDeletingGift(DocumentType: Enum "Sales Document Type"; ArchiveSeries: Code[3]; RefundAmount: Decimal; Correction: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        VoucherType: Record "NPR NpRv Voucher Type";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+        NativeGift: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        _GiftCardId := TransactionId(90);
+        CreateLinkedRefundVoucher(true, _GiftCardId, 65, ArchiveSeries, VoucherType);
+        NativeGift := GiftCardSaleJson(35).Replace(_GiftCardTxnId, TransactionId(19)).Replace(_GiftCardId, '2381008');
+        ImportReceivedPayments(SalesHeader, '[' + GiftCardSaleJson(65) + ',' + NativeGift + ']', GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 35);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        VerifyVoucherOnlyRefund(CreditHeader, GiftAccount, VoucherType."Account No.", RefundAmount, Correction);
+    end;
+
+    local procedure VerifySecondInvoiceVoucherRefund(DocumentType: Enum "Sales Document Type"; ArchiveSeries: Code[3]; RefundAmount: Decimal; Correction: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        VoucherType: Record "NPR NpRv Voucher Type";
+        VoucherPayment: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+        FirstInvoiceNo: Code[20];
+        NativeGift: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        SalesLine.Validate(Quantity, 3);
+        SalesLine.Modify(true);
+        _GiftCardId := TransactionId(90);
+        CreateLinkedRefundVoucher(true, _GiftCardId, 115, ArchiveSeries, VoucherType);
+        NativeGift := GiftCardSaleJson(35).Replace(_GiftCardTxnId, TransactionId(19)).Replace(_GiftCardId, '2381008');
+        ImportReceivedPayments(SalesHeader, '[' + GiftCardSaleJson(115) + ',' + NativeGift + ']', GiftAccount);
+
+        SalesLine.Validate("Qty. to Ship", 1);
+        SalesLine.Validate("Qty. to Invoice", 1);
+        SalesLine.Modify(true);
+        FirstInvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        VoucherPayment.SetRange("Document Table No.", Database::"Sales Invoice Header");
+        VoucherPayment.SetRange("Payment Type", VoucherPayment."Payment Type"::Voucher);
+        VoucherPayment.SetRange("Document No.", FirstInvoiceNo);
+        VoucherPayment.FindFirst();
+        VoucherPayment.TestField(Amount, 50);
+
+        SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+        SalesLine.Find();
+        SalesLine.Validate("Qty. to Ship", 2);
+        SalesLine.Validate("Qty. to Invoice", 2);
+        SalesLine.Modify(true);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        VoucherPayment.SetRange("Document No.", InvoiceNo);
+        VoucherPayment.FindFirst();
+        VoucherPayment.TestField(Amount, 65);
+        VoucherPayment.TestField("Last Posting No.", FirstInvoiceNo);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 35);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+        VerifyVoucherOnlyRefund(CreditHeader, GiftAccount, VoucherType."Account No.", RefundAmount, Correction);
+    end;
+
+    local procedure VerifyVoucherOnlyRefund(CreditHeader: Record "Sales Header"; GiftAccount: Code[20]; VoucherAccount: Code[20]; RefundAmount: Decimal; Correction: Boolean)
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        CreditLine: Record "Sales Line";
+        GiftPayment: Record "NPR Magento Payment Line";
+        VoucherPayment: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        CreditMemoNo: Code[20];
+    begin
+        if Correction then begin
+            CreditHeader.Validate(Correction, true);
+            CreditHeader.Modify(true);
+        end;
+        FindGiftPayment(CreditHeader, GiftAccount, GiftPayment);
+        GiftPayment.TestField(Amount, 35);
+        GiftPayment.Delete(true);
+        if RefundAmount < 65 then begin
+            VoucherPayment.SetRange("Document Table No.", Database::"Sales Header");
+            VoucherPayment.SetRange("Document Type", CreditHeader."Document Type");
+            VoucherPayment.SetRange("Document No.", CreditHeader."No.");
+            VoucherPayment.SetRange("Payment Type", VoucherPayment."Payment Type"::Voucher);
+            VoucherPayment.FindFirst();
+            VoucherPayment.TestField(Amount, 65);
+            VoucherPayment.Validate(Amount, RefundAmount);
+            VoucherPayment.Modify(true);
+        end;
+        CreditLine.SetRange("Document Type", CreditHeader."Document Type");
+        CreditLine.SetRange("Document No.", CreditHeader."No.");
+        CreditLine.FindFirst();
+        CreditLine.Validate(Quantity, 1);
+        CreditLine.Validate("Unit Price", RefundAmount);
+        CreditLine.Modify(true);
+        CreditHeader.Get(CreditHeader."Document Type", CreditHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+        AssertRefundAmount(CreditMemoNo, VoucherAccount, RefundAmount);
+        if Correction then begin
+            Voucher.Get(CopyStr(_GiftCardId, 1, MaxStrLen(Voucher."No.")));
+            Voucher.CalcFields(Amount);
+            _Assert.AreEqual(RefundAmount, Voucher.Amount, 'The original voucher must regain the refunded amount.');
+        end;
+    end;
+
+    local procedure VerifyMergedVoucherRefund(DocumentType: Enum "Sales Document Type"; ArchiveSeries: Code[3])
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        CreditHeader: Record "Sales Header";
+        VoucherType: Record "NPR NpRv Voucher Type";
+        GiftPayment: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        GiftAccount: Code[20];
+        InvoiceNo: Code[20];
+        CreditMemoNo: Code[20];
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, GiftAccount);
+        _GiftCardId := TransactionId(90);
+        CreateLinkedRefundVoucher(true, _GiftCardId, 30, ArchiveSeries, VoucherType);
+        Transactions := '[' + GiftCardSaleJson(30);
+        _GiftCardId := TransactionId(91);
+        LinkVoucherToShopify(VoucherType, _GiftCardId, 20);
+        Transactions += ',' + GiftCardSaleJson(20).Replace(_GiftCardTxnId, TransactionId(16));
+        Transactions += ',' + GiftCardSaleJson(50).Replace(_GiftCardTxnId, TransactionId(19)).Replace(_GiftCardId, '2381008') + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, GiftAccount);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        AssertPaymentDebit(InvoiceNo, GiftAccount, 50);
+
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, true, CreditHeader);
+
+        FindGiftPayment(CreditHeader, GiftAccount, GiftPayment);
+        GiftPayment.Delete(true);
+        SetCreditQuantityToOne(CreditHeader);
+        CreditHeader.Get(DocumentType, CreditHeader."No.");
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+
+        AssertRefundAmount(CreditMemoNo, GiftAccount, 0);
+        AssertRefundAmount(CreditMemoNo, VoucherType."Account No.", 50);
+    end;
+
+    local procedure CreateLinkedRefundVoucher(PartialVoucher: Boolean; ShopifyId: Text[30]; Amount: Decimal; ArchiveSeries: Code[3]; var VoucherType: Record "NPR NpRv Voucher Type")
+    var
+        ReturnVoucherType: Record "NPR NpRv Ret. Vouch. Type";
+        LibraryERM: Codeunit "Library - ERM";
+        LibraryPOSMasterData: Codeunit "NPR Library - POS Master Data";
+    begin
+        if PartialVoucher then
+            LibraryPOSMasterData.CreatePartialVoucherType(VoucherType, false)
+        else begin
+            LibraryPOSMasterData.CreateDefaultVoucherType(VoucherType, false);
+            if not ReturnVoucherType.Get(VoucherType.Code) then
+                LibraryPOSMasterData.CreateReturnVoucherType(VoucherType.Code, VoucherType.Code);
+        end;
+        if ArchiveSeries <> '' then begin
+            VoucherType."Arch. No. Series" := LibraryERM.CreateNoSeriesCode(ArchiveSeries);
+            VoucherType.Modify();
+        end;
+        LinkVoucherToShopify(VoucherType, ShopifyId, Amount);
+    end;
+
+    local procedure LinkVoucherToShopify(VoucherType: Record "NPR NpRv Voucher Type"; ShopifyId: Text[30]; Amount: Decimal)
+    var
+        Voucher: Record "NPR NpRv Voucher";
+        LibrarySpfyVoucher: Codeunit "NPR Library - Spfy Voucher";
+        AssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+    begin
+        LibrarySpfyVoucher.CreateVoucher(CopyStr(ShopifyId, 1, MaxStrLen(Voucher."No.")), VoucherType.Code, ShopifyId, Amount, Voucher);
+        Voucher."Account No." := VoucherType."Account No.";
+        Voucher.Modify();
+        AssignedIDMgt.AssignShopifyID(Voucher.RecordId(), "NPR Spfy ID Type"::"Entry ID", ShopifyId, false);
+    end;
+
+    local procedure AssertRefundSplit(CreditMemoNo: Code[20]; GiftAccount: Code[20]; CardAccount: Code[20]; GiftAmount: Decimal)
+    begin
+        AssertRefundSplit(CreditMemoNo, GiftAccount, CardAccount, GiftAmount, 50);
+    end;
+
+    local procedure AssertRefundSplit(CreditMemoNo: Code[20]; GiftAccount: Code[20]; OtherAccount: Code[20]; GiftAmount: Decimal; TotalAmount: Decimal)
+    begin
+        AssertRefundAmount(CreditMemoNo, GiftAccount, GiftAmount);
+        AssertRefundAmount(CreditMemoNo, OtherAccount, TotalAmount - GiftAmount);
+        if GiftAmount > 0 then
+            AssertGiftRefundPosted(CreditMemoNo, GiftAccount);
+    end;
+
+    local procedure AssertRefundAmount(CreditMemoNo: Code[20]; AccountNo: Code[20]; ExpectedAmount: Decimal)
+    var
+        GLEntry: Record "G/L Entry";
+        RefundAmountErr: Label 'Refund on account %1.', Comment = '%1 = G/L account number';
+    begin
+        GLEntry.SetRange("Document No.", CreditMemoNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        GLEntry.CalcSums(Amount);
+        _Assert.AreEqual(-ExpectedAmount, GLEntry.Amount, StrSubstNo(RefundAmountErr, AccountNo));
+    end;
+
+    local procedure CreateMixedCredit(DocumentType: Enum "Sales Document Type"; CardFirst: Boolean; DirectGift: Boolean; GiftAmount: Decimal; var CreditHeader: Record "Sales Header"; var AccountNo: Code[20]; var CardAccount: Code[20])
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentMethod: Record "Payment Method";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        InvoiceNo: Code[20];
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        if CardFirst then
+            _CardSaleTxnId := TransactionId(1);
+        ImportReceivedPayments(SalesHeader, '[' + GiftCardSaleJson(GiftAmount) + ',' + CardSaleJson(100 - GiftAmount) + ']', AccountNo);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        PaymentMethod.Get('SPFYPMT');
+        CardAccount := PaymentMethod."Bal. Account No.";
+        AssertPaymentDebit(InvoiceNo, AccountNo, GiftAmount);
+        AssertPaymentDebit(InvoiceNo, CardAccount, 100 - GiftAmount);
+        CreateCreditFromInvoice(SalesLine, InvoiceNo, DocumentType, true, DirectGift, CreditHeader);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", DocumentType);
+        PaymentLine.SetRange("Document No.", CreditHeader."No.");
+        PaymentLine.FindFirst();
+        if CardFirst then
+            _Assert.AreEqual(CardAccount, PaymentLine."Account No.", 'The card must be first.')
+        else
+            _Assert.AreEqual(AccountNo, PaymentLine."Account No.", 'The gift card must be first.');
+    end;
+
+    local procedure VerifyMixedCredit(DocumentType: Enum "Sales Document Type"; CardFirst: Boolean; DirectGift: Boolean)
+    var
+        CreditHeader: Record "Sales Header";
+        GLEntry: Record "G/L Entry";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        CardAccount: Code[20];
+        CreditMemoNo: Code[20];
+    begin
+        CreateMixedCredit(DocumentType, CardFirst, DirectGift, 35, CreditHeader, AccountNo, CardAccount);
+        CreditMemoNo := LibrarySales.PostSalesDocument(CreditHeader, true, true);
+        GLEntry.SetRange("Document No.", CreditMemoNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        GLEntry.CalcSums(Amount);
+        if not DirectGift then begin
+            _Assert.AreEqual(-100, GLEntry.Amount, 'Standard posting must keep the full refund on the balancing account.');
+            exit;
+        end;
+        _Assert.AreEqual(-35, GLEntry.Amount, 'Only the gift share must be reversed on the gift account.');
+        GLEntry.SetRange("G/L Account No.", CardAccount);
+        GLEntry.CalcSums(Amount);
+        _Assert.AreEqual(-65, GLEntry.Amount, 'Only the card share must be reversed on the card account.');
+        AssertGiftRefundPosted(CreditMemoNo, AccountNo);
+    end;
+
+    local procedure AssertGiftRefundPosted(CreditMemoNo: Code[20]; AccountNo: Code[20])
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        CustLedgerEntry: Record "Cust. Ledger Entry";
+    begin
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Cr.Memo Header");
+        PaymentLine.SetRange("Document No.", CreditMemoNo);
+        PaymentLine.SetRange("Account No.", AccountNo);
+        PaymentLine.FindFirst();
+        _Assert.IsTrue(PaymentLine.Posted, 'The refund must be posted.');
+        PaymentLine.TestField("Date Refunded", PaymentLine."Posting Date");
+        CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::"Credit Memo");
+        CustLedgerEntry.SetRange("Document No.", CreditMemoNo);
+        CustLedgerEntry.FindFirst();
+        _Assert.IsFalse(CustLedgerEntry.Open, 'The refunds must settle the credit memo.');
+    end;
+
+    local procedure CreateCreditFromInvoice(SalesLine: Record "Sales Line"; InvoiceNo: Code[20]; DocumentType: Enum "Sales Document Type"; Balanced: Boolean; DirectGift: Boolean; var CreditHeader: Record "Sales Header")
+    var
+        CreditLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        MagentoPmtMgt: Codeunit "NPR Magento Pmt. Mgt.";
+        LibrarySales: Codeunit "Library - Sales";
+    begin
+        LibrarySales.CreateSalesHeader(CreditHeader, DocumentType, SalesLine."Sell-to Customer No.");
+        CreditHeader.Validate("Prices Including VAT", true);
+        CreditHeader.Modify(true);
+        LibrarySales.CreateSalesLine(CreditLine, CreditHeader, CreditLine.Type::Item, SalesLine."No.", 2);
+        CreditLine.Validate("Unit Price", 50);
+        CreditLine.Modify(true);
+        if not DirectGift then begin
+            PaymentLine.SetRange("Document Table No.", Database::"Sales Invoice Header");
+            PaymentLine.SetRange("Document No.", InvoiceNo);
+            PaymentLine.ModifyAll("External Payment Type", '');
+        end;
+        MagentoPmtMgt.CopyRefundPaymentLines("Sales Document Type From"::"Posted Invoice", InvoiceNo, CreditHeader);
+        if not Balanced then begin
+            Clear(CreditHeader."Bal. Account Type");
+            Clear(CreditHeader."Bal. Account No.");
+            CreditHeader.Modify(true);
+        end;
+    end;
+
+    [Test]
+    procedure PartialGiftCaptureKeepsUnsettledAmount()
+    begin
+        // [SCENARIO] A partial gift capture preserves the unsettled authorization.
+        // [GIVEN] An open authorization of 100.
+        // [WHEN] A gift capture of 40 is imported twice.
+        // [THEN] The gift card covers 40 and the remaining 60 stays authorized.
+
+        VerifyPartialGiftCapture(false, false, 40, 60);
+    end;
+
+    [Test]
+    procedure GiftCaptureAlreadyOnInvoiceIsNotAllocatedAgain()
+    begin
+        // [SCENARIO] An invoiced capture must not consume the open balance again.
+        // [GIVEN] The invoice has captured 50 of an authorization of 100.
+        // [WHEN] A gift capture of 50 is imported twice.
+        // [THEN] Only the open 50 remains on the order.
+
+        VerifyPartialGiftCapture(true, true, 0, 50);
+    end;
+
+    [Test]
+    procedure UncapturedInvoiceDoesNotConsumeOpenGiftCapture()
+    begin
+        // [SCENARIO] An uncaptured invoice does not consume a gift capture.
+        // [GIVEN] The invoice holds 50 of an authorization of 100 without capturing it.
+        // [WHEN] A gift capture of 40 is imported twice.
+        // [THEN] The order retains the gift payment of 40 and an open authorization of 10.
+
+        VerifyPartialGiftCapture(true, false, 40, 10);
+    end;
+
+    local procedure VerifyPartialGiftCapture(InvoiceFirst: Boolean; InvoiceCaptured: Boolean; ExpectedGiftAmount: Decimal; ExpectedOpenAmount: Decimal)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        Assigned: Codeunit "NPR Spfy Assigned ID Mgt.";
+        LibrarySales: Codeunit "Library - Sales";
+        Transactions: Text;
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        Captured: Decimal;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        EnsureGiftPaymentMapping();
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 100).Replace(_GatewayLbl, 'gift_card') + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        Captured := 40;
+        if InvoiceFirst then begin
+            SalesLine.Validate("Qty. to Ship", 1);
+            SalesLine.Validate("Qty. to Invoice", 1);
+            SalesLine.Modify(true);
+            InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+            SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+            PaymentLine.SetRange("Document Table No.", Database::"Sales Invoice Header");
+            PaymentLine.SetRange("Document No.", InvoiceNo);
+            PaymentLine.FindFirst();
+            _Assert.AreEqual(50, PaymentLine.Amount, 'First invoice split');
+            _Assert.AreEqual(_CapturedAuthorizationTxnId, Assigned.GetAssignedShopifyID(PaymentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'First invoice ID');
+            PaymentLine.TestField("Date Captured", 0D);
+            if InvoiceCaptured then begin
+                Captured := PaymentLine.Amount;
+                PaymentLine."Date Captured" := WorkDate();
+                PaymentLine.Modify();
+            end;
+        end;
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 100 - Captured).Replace(_GatewayLbl, 'gift_card') + ',' + GiftCaptureJson(Captured) + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        AssertGiftAndOpenAmounts(SalesHeader, ExpectedGiftAmount, ExpectedOpenAmount);
+    end;
+
+    [Test]
+    procedure InvoiceChargeMatchesSecondGiftCapture()
+    begin
+        // [SCENARIO] Charge ID matches the second capture.
+        // [GIVEN] An invoice uses a gift of 40 and a recorded capture of 10.
+        // [WHEN] Shopify returns the capture of 10 after the capture of 40 on each import.
+        // [THEN] Only the open authorization of 50 remains on the order.
+
+        VerifyInvoiceGiftCapture(false, false, false);
+    end;
+
+    [Test]
+    procedure InvoiceChargeMatchesFirstGiftCapture()
+    begin
+        // [SCENARIO] Charge ID matches the first capture.
+        // [GIVEN] An invoice uses a gift of 40 and a recorded capture of 10.
+        // [WHEN] Shopify returns the capture of 10 before the capture of 40 on each import.
+        // [THEN] Only the open authorization of 50 remains on the order.
+
+        VerifyInvoiceGiftCapture(true, false, false);
+    end;
+
+    [Test]
+    procedure PendingInvoiceChargeMatchesGiftCapture()
+    begin
+        // [SCENARIO] A pending charge reserves its matching capture.
+        // [GIVEN] An invoice uses a gift of 40 and a pending charge of 10.
+        // [WHEN] Shopify returns the capture of 10 after the capture of 40 on each import.
+        // [THEN] Only the open authorization of 50 remains on the order.
+
+        VerifyInvoiceGiftCapture(false, true, false);
+    end;
+
+    [Test]
+    procedure InvoiceWithoutChargeSkipsPreviouslyInvoicedGift()
+    begin
+        // [SCENARIO] A missing charge ID does not duplicate the invoiced gift payment.
+        // [GIVEN] An invoice uses a gift of 40 and a capture of 10 without a charge ID.
+        // [WHEN] Shopify returns the capture of 10 after the capture of 40 on each import.
+        // [THEN] Only the open authorization of 50 remains on the order.
+
+        VerifyInvoiceGiftCapture(false, false, true);
+    end;
+
+    [Test]
+    procedure InvoiceWithoutChargeSkipsEarlierGiftInReverseOrder()
+    begin
+        // [SCENARIO] Reversing capture order does not allocate an invoiced gift twice.
+        // [GIVEN] An invoice uses a gift of 40 and a capture of 10 without a charge ID.
+        // [WHEN] Shopify returns the capture of 10 before the capture of 40 on each import.
+        // [THEN] Only the open authorization of 50 remains on the order.
+
+        VerifyInvoiceGiftCapture(true, false, true);
+    end;
+
+    local procedure VerifyInvoiceGiftCapture(InvoiceCaptureFirst: Boolean; Pending: Boolean; MissingChargeID: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        Assigned: Codeunit "NPR Spfy Assigned ID Mgt.";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        ChargeID: Text[30];
+        AdminCapture: Text;
+        InvoiceCapture: Text;
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        EnsureGiftPaymentMapping();
+        AdminCapture := GiftCaptureJson(40);
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 60).Replace(_GatewayLbl, 'gift_card') + ',' + AdminCapture + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+
+        SalesLine.Validate("Qty. to Ship", 1);
+        SalesLine.Validate("Qty. to Invoice", 1);
+        SalesLine.Modify(true);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+        AssertPaymentDebit(InvoiceNo, AccountNo, 40);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Invoice Header");
+        PaymentLine.SetRange("Document No.", InvoiceNo);
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(10, PaymentLine.Amount, 'The invoice takes 10 from the authorization.');
+        _Assert.AreEqual(_CapturedAuthorizationTxnId, Assigned.GetAssignedShopifyID(PaymentLine.RecordId(), "NPR Spfy ID Type"::"Entry ID"), 'The invoice must reference the authorization.');
+        ChargeID := TransactionId(19);
+        if MissingChargeID then
+            SetGiftCapture(PaymentLine, '', false)
+        else
+            SetGiftCapture(PaymentLine, ChargeID, Pending);
+
+        InvoiceCapture := GiftCaptureJson(10).Replace(_GiftCardTxnId, ChargeID);
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 50).Replace(_GatewayLbl, 'gift_card') + ',';
+        if InvoiceCaptureFirst then
+            Transactions += InvoiceCapture + ',' + AdminCapture + ']'
+        else
+            Transactions += AdminCapture + ',' + InvoiceCapture + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        AssertGiftAndOpenAmounts(SalesHeader, 0, 50);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        AssertGiftAndOpenAmounts(SalesHeader, 0, 50);
+    end;
+
+    [Test]
+    procedure GiftCaptureOnOrderIsNotAllocatedAgain()
+    begin
+        // [SCENARIO] An order capture must not create another gift payment.
+        // [GIVEN] A recorded gift charge of 35 and a card authorization of 65.
+        // [WHEN] The settled gift authorization is imported twice.
+        // [THEN] The recorded charge remains 35 and the card stays open for 65.
+
+        VerifyOrderGiftCapture(false, 0);
+    end;
+
+    [Test]
+    procedure PendingOrderChargeLeavesCardAmountOnInvoice()
+    begin
+        // [SCENARIO] A pending gift charge keeps the card share intact.
+        // [GIVEN] A pending gift charge of 35 and a card authorization of 65.
+        // [WHEN] The charge is confirmed and the invoice is posted.
+        // [THEN] The invoice assigns 65 to the card without a duplicate gift debit.
+
+        VerifyOrderGiftCapture(true, 0);
+    end;
+
+    [Test]
+    procedure RefundOfRecordedGiftCaptureKeepsCard()
+    begin
+        // [SCENARIO] A partial gift refund reduces the recorded capture only.
+        // [GIVEN] A recorded gift charge of 35 and a card authorization of 65.
+        // [WHEN] The order is reduced by 10 and the gift refund is imported twice.
+        // [THEN] The existing charge falls to 25 and the card stays open for 65.
+
+        VerifyOrderGiftCapture(false, 10);
+    end;
+
+    [Test]
+    procedure FullRefundOfRecordedGiftKeepsCard()
+    begin
+        // [SCENARIO] A full gift refund preserves the unrelated card authorization.
+        // [GIVEN] A recorded gift charge of 35 and a card authorization of 65.
+        // [WHEN] The order is reduced by 35 and the gift refund is imported twice.
+        // [THEN] No gift amount remains and the card stays open for 65.
+
+        VerifyOrderGiftCapture(false, 35);
+    end;
+
+    [Test]
+    procedure PendingGiftRefundPreservesCard()
+    begin
+        // [SCENARIO] A refund can reach BC before the gift capture is confirmed locally.
+        // [GIVEN] A pending gift charge of 35 and a separate card authorization of 65.
+        // [WHEN] Shopify reports a refund of 10 twice before confirmation and invoicing.
+        // [THEN] The invoice allocates 25 to the original charge and 65 to the card.
+
+        VerifyOrderGiftCapture(true, 10);
+    end;
+
+    [Test]
+    procedure FullPendingGiftRefundPreservesCard()
+    begin
+        // [SCENARIO] A fully refunded pending charge must not reduce an unrelated card payment.
+        // [GIVEN] A pending gift charge of 35 and a card authorization of 65.
+        // [WHEN] The full gift refund is imported twice before confirmation and invoicing.
+        // [THEN] Only the card contributes to the invoice and its full 65 is retained.
+
+        VerifyOrderGiftCapture(true, 35);
+    end;
+
+    [Test]
+    procedure RecordedGiftRefundKeepsOrderTotal()
+    begin
+        // [SCENARIO] A Shopify refund only reduces a recorded gift capture by the excess over the order.
+        // [GIVEN] A gift capture of 100, a refund of 30 and an order still worth 100.
+        // [WHEN] The payment import runs twice.
+        // [THEN] The invoice retains 100 on the original capture with no duplicate payment.
+
+        VerifyGiftCaptureExcess(100, false);
+    end;
+
+    [Test]
+    procedure RecordedGiftRefundCutsOnlyExcess()
+    begin
+        // [SCENARIO] A Shopify refund only reduces a recorded gift capture by the excess over the order.
+        // [GIVEN] A gift capture of 100, a refund of 30 and an order reduced to 90.
+        // [WHEN] The payment import runs twice.
+        // [THEN] The invoice retains 90 on the original capture with no duplicate payment.
+
+        VerifyGiftCaptureExcess(90, false);
+    end;
+
+    [Test]
+    procedure PendingGiftRefundKeepsOrderTotal()
+    begin
+        // [SCENARIO] A Shopify refund only reduces a pending gift capture by the excess over the order.
+        // [GIVEN] A gift capture of 100, a refund of 30 and an order still worth 100.
+        // [WHEN] The payment import runs twice and the capture is confirmed.
+        // [THEN] The invoice retains 100 on the original capture with no duplicate payment.
+
+        VerifyGiftCaptureExcess(100, true);
+    end;
+
+    [Test]
+    procedure PendingGiftRefundCutsOnlyExcess()
+    begin
+        // [SCENARIO] A Shopify refund only reduces a pending gift capture by the excess over the order.
+        // [GIVEN] A gift capture of 100, a refund of 30 and an order reduced to 90.
+        // [WHEN] The payment import runs twice and the capture is confirmed.
+        // [THEN] The invoice retains 90 on the original capture with no duplicate payment.
+
+        VerifyGiftCaptureExcess(90, true);
+    end;
+
+    local procedure VerifyGiftCaptureExcess(OrderAmount: Decimal; Pending: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        LibrarySales: Codeunit "Library - Sales";
+        AccountNo: Code[20];
+        InvoiceNo: Code[20];
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        EnsureGiftPaymentMapping();
+        ImportReceivedPayments(SalesHeader, '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 100).Replace(_GatewayLbl, 'gift_card') + ']', AccountNo);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.FindFirst();
+        PaymentLine.TestField(Amount, 100);
+        SetGiftCapture(PaymentLine, _GiftCardTxnId, Pending);
+
+        SalesLine.Validate("Unit Price", OrderAmount / SalesLine.Quantity);
+        SalesLine.Modify(true);
+        Transactions := '[' + AuthorizationJson(_CapturedAuthorizationTxnId, 100, 0).Replace(_GatewayLbl, 'gift_card') + ',' + GiftCaptureJson(100) + ',' +
+            RefundJson(_GiftCardRefundTxnId, _GiftCardTxnId, 'gift_card', 30).Replace('"kind":"SALE"', '"kind":"CAPTURE"') + ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        _Assert.AreEqual(1, PaymentLine.Count(), 'Reimport must retain a single capture.');
+        PaymentLine.FindFirst();
+        PaymentLine.TestField("Charge ID", _GiftCardTxnId);
+        PaymentLine.TestField(Amount, OrderAmount);
+        if Pending then
+            SetGiftCapture(PaymentLine, _GiftCardTxnId, false);
+        InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+        _Assert.AreEqual(OrderAmount, InvoiceLineAmountForTransaction(InvoiceNo, _CapturedAuthorizationTxnId), 'The captured line must cover the invoice.');
+    end;
+
+    local procedure VerifyOrderGiftCapture(Pending: Boolean; RefundAmount: Decimal)
+    var
+        LibrarySales: Codeunit "Library - Sales";
+        InvoiceNo: Code[20];
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        AccountNo: Code[20];
+        Transactions: Text;
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        EnsureGiftPaymentMapping();
+        ImportReceivedPayments(SalesHeader, '[' + GiftAuthorizationJson(35) + ',' + AuthorizationJson(65) + ']', AccountNo);
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange(Amount, 35);
+        PaymentLine.FindFirst();
+        SetGiftCapture(PaymentLine, _GiftCardTxnId, Pending);
+
+        Transactions := '[' + GiftAuthorizationJson(0) + ',' + GiftCaptureJson(35) + ',' + AuthorizationJson(65);
+        if RefundAmount > 0 then begin
+            SalesLine.Validate("Unit Price", (100 - RefundAmount) / SalesLine.Quantity);
+            SalesLine.Modify(true);
+            Transactions += ',' + RefundJson(_GiftCardRefundTxnId, _GiftCardTxnId, 'gift_card', RefundAmount).Replace('"kind":"SALE"', '"kind":"CAPTURE"');
+        end;
+        Transactions += ']';
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        if Pending then begin
+            ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+            PaymentLine.SetRange(Amount);
+            PaymentLine.Find();
+            PaymentLine.TestField("Capture Requested", true);
+            PaymentLine.TestField("Date Captured", 0D);
+            PaymentLine.TestField("Charge ID", _GiftCardTxnId);
+            SetGiftCapture(PaymentLine, _GiftCardTxnId, false);
+            InvoiceNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+            _Assert.AreEqual(65, InvoiceLineAmountForTransaction(InvoiceNo, _AuthorizationTxnId), 'The card must retain its full share after confirmation.');
+            _Assert.AreEqual(35 - RefundAmount, InvoiceLineAmountForTransaction(InvoiceNo, _CapturedAuthorizationTxnId), 'Only the net gift charge belongs on the invoice.');
+            AssertPaymentDebit(InvoiceNo, AccountNo, 0);
+            exit;
+        end;
+
+        AssertGiftAndOpenAmounts(SalesHeader, 0, 65);
+        ImportReceivedPayments(SalesHeader, Transactions, AccountNo);
+        AssertGiftAndOpenAmounts(SalesHeader, 0, 65);
+        PaymentLine.SetRange(Amount);
+        PaymentLine.SetRange("Charge ID", _GiftCardTxnId);
+        PaymentLine.CalcSums(Amount);
+        _Assert.AreEqual(35 - RefundAmount, PaymentLine.Amount, 'Only the net gift capture should remain on the order.');
+    end;
+
+    local procedure SetGiftCapture(var PaymentLine: Record "NPR Magento Payment Line"; ChargeID: Text[30]; Pending: Boolean)
+    begin
+        PaymentLine.TestField("Date Captured", 0D);
+        PaymentLine."Charge ID" := ChargeID;
+        if Pending then
+            PaymentLine."Capture Requested" := true
+        else
+            PaymentLine."Date Captured" := WorkDate();
+        PaymentLine.Modify();
+    end;
+
+    local procedure AssertGiftAndOpenAmounts(SalesHeader: Record "Sales Header"; ExpectedGiftAmount: Decimal; ExpectedOpenAmount: Decimal)
+    var
+        PaymentLine: Record "NPR Magento Payment Line";
+        OpenAmount: Decimal;
+        GiftAmount: Decimal;
+    begin
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange("Source Table No.", Database::"G/L Account");
+        PaymentLine.CalcSums(Amount);
+        GiftAmount := PaymentLine.Amount;
+        PaymentLine.SetRange("Source Table No.", Database::"Payment Method");
+        PaymentLine.SetRange("Date Captured", 0D);
+        PaymentLine.CalcSums(Amount);
+        OpenAmount := PaymentLine.Amount;
+        _Assert.AreEqual(ExpectedGiftAmount, GiftAmount, 'Only gift captures not already accounted for belong on the order.');
+        _Assert.AreEqual(ExpectedOpenAmount, OpenAmount, 'The open authorization must cover the remaining order balance.');
+    end;
+
+    [Test]
+    procedure DirectImportRejectsWrongStore()
+    begin
+        // [SCENARIO] A payment import cannot cross stores.
+        // [GIVEN] A sales order linked to a Shopify store.
+        // [WHEN] Another store requests the payments.
+        // [THEN] The error identifies the store mismatch.
+
+        VerifyInvalidImport('OTHER', '{"data":{"order":{"transactions":[]}}}', 'linked to Shopify store');
+    end;
+
+    [Test]
+    procedure DirectImportRejectsMissingOrder()
+    begin
+        // [SCENARIO] A missing Shopify order must stop payment import.
+        // [GIVEN] A sales order linked to a Shopify store.
+        // [WHEN] Shopify returns a null order.
+        // [THEN] The import reports missing transactions.
+
+        VerifyInvalidImport(_StoreCodeLbl, '{"data":{"order":null}}', 'did not return transactions');
+    end;
+
+    [Test]
+    procedure DirectImportRejectsNullTransactions()
+    begin
+        // [SCENARIO] A null transaction list must stop payment import.
+        // [GIVEN] A sales order linked to a Shopify store.
+        // [WHEN] Shopify returns null instead of a list of transactions.
+        // [THEN] The import reports missing transactions.
+
+        VerifyInvalidImport(_StoreCodeLbl, '{"data":{"order":{"transactions":null}}}', 'did not return transactions');
+    end;
+
+    local procedure VerifyInvalidImport(StoreCode: Code[20]; Response: Text; ExpectedError: Text)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        AccountNo: Code[20];
+        CapturePayment: Codeunit "NPR Spfy Task Capture Payment";
+        GraphQLMock: Codeunit "NPR Spfy Mock GraphQL Client";
+    begin
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        LinkShopifyOrder(SalesHeader);
+        GraphQLMock.AddResponse('OrderTransactions', Response);
+        CapturePayment.SetGraphQLClient(GraphQLMock);
+        asserterror CapturePayment.ImportOrderPayments(StoreCode, SalesHeader, AccountNo);
+        _Assert.ExpectedError(ExpectedError);
+    end;
+
+    [Test]
+    procedure DirectImportAcceptsEmptyTransactions()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        PaymentLine: Record "NPR Magento Payment Line";
+        CapturePayment: Codeunit "NPR Spfy Task Capture Payment";
+        GraphQLMock: Codeunit "NPR Spfy Mock GraphQL Client";
+        AccountNo: Code[20];
+    begin
+        // [SCENARIO] An unpaid Shopify order may have no transactions.
+
+        // [GIVEN] A store linked to an unpaid order.
+        CreateGiftOrder(SalesHeader, SalesLine, AccountNo);
+        LinkShopifyOrder(SalesHeader);
+        GraphQLMock.AddResponse('OrderTransactions', '{"data":{"order":{"transactions":[]}}}');
+        CapturePayment.SetGraphQLClient(GraphQLMock);
+
+        // [WHEN] Shopify returns an empty transaction list.
+        CapturePayment.ImportOrderPayments(_StoreCodeLbl, SalesHeader, '');
+
+        // [THEN] The import succeeds without adding payment lines.
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        _Assert.IsTrue(PaymentLine.IsEmpty(), 'An unpaid order must not create payments.');
+    end;
+
+    local procedure LinkShopifyOrder(SalesHeader: Record "Sales Header")
+    var
+        AssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
+    begin
+        AssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Store Code", _StoreCodeLbl, false);
+        AssignedIDMgt.AssignShopifyID(SalesHeader.RecordId(), "NPR Spfy ID Type"::"Entry ID", TransactionId(97), false);
+    end;
+
+    local procedure CreateGiftOrder(var SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; var AccountNo: Code[20])
+    var
+        LibrarySales: Codeunit "Library - Sales";
+        LibraryInventory: Codeunit "Library - Inventory";
+        LibraryERM: Codeunit "Library - ERM";
+    begin
+        InitializeDirectGift();
+        LibrarySales.CreateSalesHeader(SalesHeader, SalesHeader."Document Type"::Order, LibrarySales.CreateCustomerNo());
+        SalesHeader.Validate("Prices Including VAT", true);
+        SalesHeader.Modify(true);
+        LibrarySales.CreateSalesLine(SalesLine, SalesHeader, SalesLine.Type::Item, LibraryInventory.CreateItemNo(), 2);
+        SalesLine.Validate("Unit Price", 50);
+        SalesLine.Modify(true);
+        AccountNo := LibraryERM.CreateGLAccountNoWithDirectPosting();
+    end;
+
+    local procedure AssertPaymentDebit(InvoiceNo: Code[20]; AccountNo: Code[20]; ExpectedAmount: Decimal)
+    var
+        GLEntry: Record "G/L Entry";
+    begin
+        GLEntry.SetRange("Document Type", GLEntry."Document Type"::Payment);
+        GLEntry.SetRange("Document No.", InvoiceNo);
+        GLEntry.SetRange("G/L Account No.", AccountNo);
+        GLEntry.CalcSums(Amount);
+        _Assert.AreEqual(ExpectedAmount, GLEntry.Amount, 'Gift payment posted to the redemption account');
+    end;
+
+    local procedure FindGiftPayment(SalesHeader: Record "Sales Header"; AccountNo: Code[20]; var PaymentLine: Record "NPR Magento Payment Line")
+    begin
+        PaymentLine.Reset();
+        PaymentLine.SetRange("Document Table No.", Database::"Sales Header");
+        PaymentLine.SetRange("Document Type", SalesHeader."Document Type");
+        PaymentLine.SetRange("Document No.", SalesHeader."No.");
+        PaymentLine.SetRange("Source Table No.", Database::"G/L Account");
+        _Assert.AreEqual(1, PaymentLine.Count(), 'One direct gift payment expected.');
+        PaymentLine.FindFirst();
+        _Assert.AreEqual(AccountNo, PaymentLine."Account No.", 'The payment must use the configured account.');
+    end;
+
+    local procedure GiftCaptureJson(Amount: Decimal): Text
+    var
+        GiftCapture: JsonObject;
+        Parent: JsonObject;
+        CaptureText: Text;
+    begin
+        GiftCapture.ReadFrom(GiftCardSaleJson(Amount));
+        GiftCapture.Replace('kind', 'CAPTURE');
+        Parent.Add('id', 'gid://shopify/OrderTransaction/' + _CapturedAuthorizationTxnId);
+        GiftCapture.Add('parentTransaction', Parent);
+        GiftCapture.WriteTo(CaptureText);
+        exit(CaptureText);
+    end;
+
+    local procedure ImportReceivedPayments(SalesHeader: Record "Sales Header"; TransactionsJson: Text; AccountNo: Code[20])
+    var
+        CapturePayment: Codeunit "NPR Spfy Task Capture Payment";
+        GraphQLMock: Codeunit "NPR Spfy Mock GraphQL Client";
+    begin
+        LinkShopifyOrder(SalesHeader);
+        GraphQLMock.AddResponse('OrderTransactions', '{"data":{"order":{"transactions":' + TransactionsJson + '}}}');
+        CapturePayment.SetGraphQLClient(GraphQLMock);
+        CapturePayment.ImportOrderPayments(_StoreCodeLbl, SalesHeader, AccountNo);
+    end;
+
+    local procedure InitializeDirectGift()
+    begin
+        Initialize();
+        _GiftCardId := '2381007';
+    end;
+
     local procedure Initialize()
     var
         Currency: Record Currency;
-        PaymentMapping: Record "NPR Magento Payment Mapping";
-        PaymentMethod: Record "Payment Method";
         Voucher: Record "NPR NpRv Voucher";
         VoucherType: Record "NPR NpRv Voucher Type";
-        LibraryERM: Codeunit "Library - ERM";
         LibrarySpfyVoucher: Codeunit "NPR Library - Spfy Voucher";
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt.";
         LcyCode: Code[10];
         VoucherTypeTok: Label 'SPFYPMTGC', Locked = true;
         VoucherNoTok: Label 'SPFYPMTGC01', Locked = true;
         PaymentMethodTok: Label 'SPFYPMT', Locked = true;
-        MappingKeyTok: Label '%1_%2', Locked = true;
     begin
         // Every test gets its own Shopify transaction ids, since the lines earlier tests put on their invoices stay in the database
         // and a transaction's lines on other invoices count against it. The authorization sorts before the gift card, as in production.
@@ -2227,6 +5638,7 @@ codeunit 85547 "NPR Spfy Pmt Line Alloc Tests"
         LibrarySpfyVoucher.CreateVoucherType(VoucherTypeTok, _StoreCodeLbl, VoucherType);
         if not Voucher.Get(VoucherNoTok) then
             LibrarySpfyVoucher.CreateVoucher(VoucherNoTok, VoucherType.Code, 'SPFYPMTGCREF01', 300, Voucher);
+        _GiftCardId := _GiftCardIdLbl;
         SpfyAssignedIDMgt.AssignShopifyID(Voucher.RecordId(), "NPR Spfy ID Type"::"Entry ID", _GiftCardIdLbl, false);
 
         // A gift card line cut down to the invoice is rounded in the store currency, which is the local currency here.
@@ -2238,21 +5650,32 @@ codeunit 85547 "NPR Spfy Pmt Line Alloc Tests"
             Currency.Insert();
         end;
 
-        if not PaymentMethod.Get(PaymentMethodTok) then begin
+        EnsureCardMapping(PaymentMethodTok, _GatewayLbl);
+    end;
+
+    local procedure EnsureCardMapping(PaymentMethodCode: Code[10]; Gateway: Text): Code[20]
+    var
+        PaymentMapping: Record "NPR Magento Payment Mapping";
+        PaymentMethod: Record "Payment Method";
+        LibraryERM: Codeunit "Library - ERM";
+        MappingKeyTok: Label '%1_%2', Locked = true;
+    begin
+        if not PaymentMethod.Get(PaymentMethodCode) then begin
             PaymentMethod.Init();
-            PaymentMethod.Code := PaymentMethodTok;
+            PaymentMethod.Code := PaymentMethodCode;
             PaymentMethod.Description := 'Web shop card';
             PaymentMethod."Bal. Account Type" := PaymentMethod."Bal. Account Type"::"G/L Account";
             PaymentMethod."Bal. Account No." := LibraryERM.CreateGLAccountNoWithDirectPosting();
             PaymentMethod.Insert();
         end;
-        if not PaymentMapping.Get('Shopify', LowerCase(StrSubstNo(MappingKeyTok, _StoreCodeLbl, _GatewayLbl))) then begin
+        if not PaymentMapping.Get('Shopify', LowerCase(StrSubstNo(MappingKeyTok, _StoreCodeLbl, Gateway))) then begin
             PaymentMapping.Init();
             PaymentMapping."External Payment Method Code" := 'Shopify';
-            PaymentMapping."External Payment Type" := CopyStr(LowerCase(StrSubstNo(MappingKeyTok, _StoreCodeLbl, _GatewayLbl)), 1, MaxStrLen(PaymentMapping."External Payment Type"));
+            PaymentMapping."External Payment Type" := CopyStr(LowerCase(StrSubstNo(MappingKeyTok, _StoreCodeLbl, Gateway)), 1, MaxStrLen(PaymentMapping."External Payment Type"));
             PaymentMapping."Payment Method Code" := PaymentMethod.Code;
             PaymentMapping.Insert();
         end;
+        exit(PaymentMethod."Bal. Account No.");
     end;
 
     local procedure TransactionId(Offset: Integer): Text[30]
@@ -2706,14 +6129,19 @@ codeunit 85547 "NPR Spfy Pmt Line Alloc Tests"
     var
         GiftCardSaleTok: Label '{"id":"gid://shopify/OrderTransaction/%1","kind":"SALE","status":"SUCCESS","gateway":"gift_card","processedAt":"2026-10-08T13:39:19Z","amountSet":{"presentmentMoney":{"amount":"%2","currencyCode":"%3"},"shopMoney":{"amount":"%2","currencyCode":"%3"}},"receiptJson":"{\"gift_card_id\":\"gid://shopify/GiftCard/%4\"}"}', Locked = true;
     begin
-        exit(StrSubstNo(GiftCardSaleTok, _GiftCardTxnId, Format(Amount, 0, 9), _LibrarySpfyLegacyReturn.Lcy(), _GiftCardIdLbl));
+        exit(StrSubstNo(GiftCardSaleTok, _GiftCardTxnId, Format(Amount, 0, 9), _LibrarySpfyLegacyReturn.Lcy(), _GiftCardId));
     end;
 
     local procedure CardSaleJson(Amount: Decimal): Text
+    begin
+        exit(CardSaleJson(Amount, _CardSaleTxnId, _GatewayLbl));
+    end;
+
+    local procedure CardSaleJson(Amount: Decimal; TxnId: Text[30]; Gateway: Text): Text
     var
         CardSaleTok: Label '{"id":"gid://shopify/OrderTransaction/%1","kind":"SALE","status":"SUCCESS","gateway":"%2","paymentId":"pay-%1","processedAt":"2026-10-08T13:39:21Z","amountSet":{"presentmentMoney":{"amount":"%3","currencyCode":"%4"},"shopMoney":{"amount":"%3","currencyCode":"%4"}},"receiptJson":"{}"}', Locked = true;
     begin
-        exit(StrSubstNo(CardSaleTok, _CardSaleTxnId, _GatewayLbl, Format(Amount, 0, 9), _LibrarySpfyLegacyReturn.Lcy()));
+        exit(StrSubstNo(CardSaleTok, TxnId, Gateway, Format(Amount, 0, 9), _LibrarySpfyLegacyReturn.Lcy()));
     end;
 
     local procedure RefundJson(RefundTxnId: Text; ParentTxnId: Text; Gateway: Text; Amount: Decimal): Text

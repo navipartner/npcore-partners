@@ -214,7 +214,7 @@ codeunit 6151171 "NPR Spfy Refund Posting"
         exit(SpfyDocumentRate.RefundAmountLCYPerAmount(SalesCrMemoHeader."Currency Code", SalesCrMemoHeader."Posting Date", SpfyDocumentRate.IsLocked(SalesCrMemoHeader), TempCardPaymentLine));
     end;
 
-    local procedure PostRefundJournalLine(SalesCrMemoHeader: Record "Sales Cr.Memo Header"; JournalTemplateName: Code[10]; BalAccountNo: Code[20]; Amount: Decimal; AmountLCYPerAmount: Decimal; Description: Text; var GenJnlPostLine: Codeunit "Gen. Jnl.-Post Line")
+    internal procedure PostRefundJournalLine(SalesCrMemoHeader: Record "Sales Cr.Memo Header"; JournalTemplateName: Code[10]; BalAccountNo: Code[20]; Amount: Decimal; AmountLCYPerAmount: Decimal; Description: Text; var GenJnlPostLine: Codeunit "Gen. Jnl.-Post Line")
     var
         GenJnlLine: Record "Gen. Journal Line";
         GLSetup: Record "General Ledger Setup";
