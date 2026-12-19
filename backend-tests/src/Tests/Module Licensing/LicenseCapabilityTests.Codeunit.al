@@ -41,6 +41,15 @@ codeunit 85516 "NPR License Capability Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure Grants_ExternalAccountant()
+    begin
+        // [SCENARIO] External Accountant grants what Attraction without POS grants: Back Office and Ticket Management,
+        // not POS End of Sale (CORE-2722).
+        AssertGrants("NPR License Module"::ExternalAccountant, true, false, true);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure Grants_Scanner()
     begin
         // [SCENARIO] A ticket scanner seat grants none of the gated capabilities.

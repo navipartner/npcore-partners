@@ -114,6 +114,25 @@ codeunit 85301 "NPR Module Licensing Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure Parse_ExternalAccountantSlug_Mapped()
+    var
+        LicenseMgt: Codeunit "NPR License Mgt.";
+        TempPool: Record "NPR License Pool" temporary;
+        Assert: Codeunit Assert;
+        Json: Text;
+    begin
+        // [SCENARIO] The portal slug external-accountant maps to the External Accountant SKU (CORE-2722).
+        Initialize();
+        Json := WrapValue(PoolJson('11111111-1111-1111-1111-111111111111', 'external-accountant', 'months12', 3, 'active'));
+
+        Assert.IsTrue(LicenseMgt.ParsePoolsJsonToTemp(Json, TempPool), 'parse should succeed');
+        Assert.AreEqual(1, TempPool.Count(), 'one pool expected');
+        TempPool.FindFirst();
+        Assert.AreEqual(TempPool.Module::ExternalAccountant, TempPool.Module, 'external-accountant mapped');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure Persist_StalePoolDeleted()
     var
         LicenseMgt: Codeunit "NPR License Mgt.";
@@ -228,13 +247,14 @@ codeunit 85301 "NPR Module Licensing Tests"
 
         LicenseMgt.BuildUsageArray(UsageArray);
 
-        Assert.AreEqual(6, UsageArray.Count(), 'all six SKU modules reported');
+        Assert.AreEqual(7, UsageArray.Count(), 'all seven SKU modules reported');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'pos'), 'pos zero');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'kds'), 'kds zero');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'scanner'), 'scanner zero');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'retail-without-pos'), 'retail-without-pos zero');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'attraction-pos'), 'attraction-pos zero');
         Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'attraction-without-pos'), 'attraction-without-pos zero');
+        Assert.AreEqual(0, ActiveSeatsOf(UsageArray, 'external-accountant'), 'external-accountant zero');
     end;
 
     [Test]
@@ -664,6 +684,240 @@ codeunit 85301 "NPR Module Licensing Tests"
             LicenseMgt.BuildCompanyEndpoint('T1', 'My Sandbox', 'Contoso USA', '/licenses/current'), 'GetCurrentPoolsFromApi path');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_ExternalAccountantWithoutPlan_Refused()
+    var
+        LicenseUser: Record "NPR License User";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+    begin
+        // [SCENARIO] An External Accountant seat is refused for a user without Microsoft's External Accountant plan
+        // (CORE-2722), also where the pool check is skipped (this container).
+        // [GIVEN] A pending External Accountant seat for a user with no plan
+        Initialize();
+        UserId := CreateGuid();
+        SeedUserWithStatus(UserId, "NPR License Module"::ExternalAccountant, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(UserId, "NPR License Module"::ExternalAccountant);
+        // [WHEN] Activating it
+        asserterror LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] The plan error names what is missing
+        Assert.ExpectedError('only for users who have the Microsoft External Accountant license');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_ExternalAccountantWithPlanAndPaidPlan_Allowed()
+    var
+        LicenseUser: Record "NPR License User";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+    begin
+        // [SCENARIO] The External Accountant plan alone decides: a paid BC plan beside it does not stop the seat
+        // (Customer Portal QUESTIONS.md Q-131).
+        // [GIVEN] A user with the External Accountant and the Essential plan, and a pending External Accountant seat
+        Initialize();
+        UserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetExternalAccountantPlanId());
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetEssentialPlanId());
+        SeedUserWithStatus(UserId, "NPR License Module"::ExternalAccountant, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(UserId, "NPR License Module"::ExternalAccountant);
+        // [WHEN] Activating it
+        LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] It is active
+        Assert.AreEqual(LicenseUser.Status::Active, LicenseUser.Status, 'seat activated');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_ExternalAccountantPlanOnOtherUser_Refused()
+    var
+        LicenseUser: Record "NPR License User";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        PlanHolderId: Guid;
+        SeatUserId: Guid;
+    begin
+        // [SCENARIO] The plan is read for the seat's own user: another user's External Accountant plan does not count.
+        // [GIVEN] One user with the External Accountant plan, and a pending External Accountant seat for another user
+        Initialize();
+        PlanHolderId := CreateGuid();
+        SeatUserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(PlanHolderId, PlanIds.GetExternalAccountantPlanId());
+        SeedUserWithStatus(SeatUserId, "NPR License Module"::ExternalAccountant, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(SeatUserId, "NPR License Module"::ExternalAccountant);
+        // [WHEN] Activating it
+        asserterror LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] The plan error names what is missing
+        Assert.ExpectedError('only for users who have the Microsoft External Accountant license');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_OtherSkuWithoutPlan_Allowed()
+    var
+        LicenseUser: Record "NPR License User";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+    begin
+        // [SCENARIO] Only the External Accountant SKU looks at the plan.
+        // [GIVEN] A pending Attraction without POS seat for a user with no plan
+        Initialize();
+        UserId := CreateGuid();
+        SeedUserWithStatus(UserId, "NPR License Module"::AttractionWithoutPOS, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(UserId, "NPR License Module"::AttractionWithoutPOS);
+        // [WHEN] Activating it
+        LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] It is active
+        Assert.AreEqual(LicenseUser.Status::Active, LicenseUser.Status, 'seat activated');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_ExternalAccountantPlanOnly_Allowed()
+    var
+        LicenseUser: Record "NPR License User";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+    begin
+        // [SCENARIO] Microsoft's External Accountant plan alone is enough: no paid BC plan is needed beside it.
+        // [GIVEN] A user with only the External Accountant plan, and a pending External Accountant seat
+        Initialize();
+        UserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetExternalAccountantPlanId());
+        SeedUserWithStatus(UserId, "NPR License Module"::ExternalAccountant, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(UserId, "NPR License Module"::ExternalAccountant);
+        // [WHEN] Activating it
+        LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] It is active
+        Assert.AreEqual(LicenseUser.Status::Active, LicenseUser.Status, 'seat activated');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Activate_ExternalAccountantWithPaidPlanOnly_Refused()
+    var
+        LicenseUser: Record "NPR License User";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+    begin
+        // [SCENARIO] A paid BC plan does not stand in for Microsoft's External Accountant plan.
+        // [GIVEN] A user with only the Essential plan, and a pending External Accountant seat
+        Initialize();
+        UserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetEssentialPlanId());
+        SeedUserWithStatus(UserId, "NPR License Module"::ExternalAccountant, TempTermMonths12(), "NPR License User Status"::Pending, CurrentDateTime());
+        LicenseUser.Get(UserId, "NPR License Module"::ExternalAccountant);
+        // [WHEN] Activating it
+        asserterror LicenseUser.Validate(Status, LicenseUser.Status::Active);
+        // [THEN] The plan error names what is missing
+        Assert.ExpectedError('only for users who have the Microsoft External Accountant license');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure Reactivate_ExternalAccountantWithoutPlan_ComesBack()
+    var
+        LicenseMgt: Codeunit "NPR License Mgt.";
+        LicenseCapabilityMgt: Codeunit "NPR License Capability Mgt.";
+        LicenseUser: Record "NPR License User";
+        Assert: Codeunit Assert;
+        Modules: List of [Enum "NPR License Module"];
+        PlanLost: Guid;
+    begin
+        // [SCENARIO] A seat comes back after an automatic suspension like a seat of any other SKU: the plan is checked
+        // only when a seat is activated. So the user who keeps the UI of the seat also holds its place in the pool.
+        // [GIVEN] One free External Accountant seat, and an auto-suspended seat for a user without the plan
+        Initialize();
+        SeedRealPoolToday("NPR License Module"::ExternalAccountant, TempTermMonths12(), 1);
+        PlanLost := CreateGuid();
+        SeedUserWithStatus(PlanLost, "NPR License Module"::ExternalAccountant, TempTermMonths12(), LicenseUser.Status::SuspendedAutomatically, CreateDateTime(20260103D, 080000T));
+        // [WHEN] The pools are applied
+        LicenseMgt.InvalidateLicensedUsers();
+        // [THEN] The seat is active again, so it fills the pool
+        LicenseUser.Get(PlanLost, "NPR License Module"::ExternalAccountant);
+        Assert.AreEqual(LicenseUser.Status::Active, LicenseUser.Status, 'user without the plan reactivated');
+        // [THEN] The seat counts for the user's UI
+        LicenseCapabilityMgt.GetModulesCountingForUI(PlanLost, Modules);
+        Assert.IsTrue(Modules.Contains("NPR License Module"::ExternalAccountant), 'External Accountant counts for the UI');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BackOfficeNotice_PlanHolder_NamesExternalAccountant()
+    var
+        LicenseMgt: Codeunit "NPR License Mgt.";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+        NoticeText: Text;
+        AskForAccountantSeat: Text;
+    begin
+        // [SCENARIO] A user with Microsoft's External Accountant plan and no Back Office seat is told to ask for the
+        // External Accountant seat first, and for a paid SKU only as the fallback.
+        // [GIVEN] A tenant with External Accountant seats, and a user with the plan
+        Initialize();
+        SeedRealPoolToday("NPR License Module"::ExternalAccountant, TempTermMonths12(), 1);
+        UserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetExternalAccountantPlanId());
+        // [WHEN] The notice text is built
+        NoticeText := LicenseMgt.BackOfficeNotLicensedText(UserId);
+        // [THEN] It asks for the External Accountant seat, then names the paid SKUs
+        // The instruction itself, not the plan name "Microsoft External Accountant license" earlier in the text.
+        AskForAccountantSeat := 'assign you the ' + Format("NPR License Module"::ExternalAccountant) + ' license';
+        Assert.IsTrue(StrPos(NoticeText, AskForAccountantSeat) > 0, 'asks for the External Accountant seat');
+        // Every paid SKU is named, after the External Accountant instruction.
+        AssertNamesPaidSkusAfter(NoticeText, StrPos(NoticeText, AskForAccountantSeat));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BackOfficeNotice_PlanHolderWithoutSeats_NamesOnlyPaidSkus()
+    var
+        LicenseMgt: Codeunit "NPR License Mgt.";
+        LibraryPermissions: Codeunit "Library - Permissions";
+        PlanIds: Codeunit "Plan Ids";
+        Assert: Codeunit Assert;
+        UserId: Guid;
+        NoticeText: Text;
+    begin
+        // [SCENARIO] A plan holder is not sent to External Accountant when the tenant has no such seats: the admin
+        // could not assign one.
+        // [GIVEN] A tenant with seats of another SKU only, and a user with the plan
+        Initialize();
+        SeedRealPoolToday(TempModulePOS(), TempTermMonths12(), 1);
+        UserId := CreateGuid();
+        LibraryPermissions.AddUserToPlan(UserId, PlanIds.GetExternalAccountantPlanId());
+        // [WHEN] The notice text is built
+        NoticeText := LicenseMgt.BackOfficeNotLicensedText(UserId);
+        // [THEN] External Accountant is not named as a seat to ask for; the four paid SKUs are named
+        Assert.AreEqual(0, StrPos(NoticeText, Format("NPR License Module"::ExternalAccountant)), 'does not name External Accountant');
+        AssertNamesPaidSkusAfter(NoticeText, 0);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BackOfficeNotice_NoPlan_NamesOnlyPaidSkus()
+    var
+        LicenseMgt: Codeunit "NPR License Mgt.";
+        Assert: Codeunit Assert;
+        NoticeText: Text;
+    begin
+        // [SCENARIO] A user without the plan never sees External Accountant named: it would not work for them.
+        Initialize();
+        NoticeText := LicenseMgt.BackOfficeNotLicensedText(CreateGuid());
+        Assert.AreEqual(0, StrPos(NoticeText, Format("NPR License Module"::ExternalAccountant)), 'does not name External Accountant');
+        AssertNamesPaidSkusAfter(NoticeText, 0);
+    end;
+
     // ----------------------------------------------------------------- Helpers
 
     local procedure Initialize()
@@ -774,6 +1028,21 @@ codeunit 85301 "NPR Module Licensing Tests"
     local procedure TempTermMonths12(): Enum "NPR License Term"
     begin
         exit("NPR License Term"::months12);
+    end;
+
+    local procedure AssertNamesPaidSkusAfter(NoticeText: Text; After: Integer)
+    begin
+        AssertNamesSkuAfter(NoticeText, "NPR License Module"::POS, After);
+        AssertNamesSkuAfter(NoticeText, "NPR License Module"::RetailWithoutPOS, After);
+        AssertNamesSkuAfter(NoticeText, "NPR License Module"::AttractionPOS, After);
+        AssertNamesSkuAfter(NoticeText, "NPR License Module"::AttractionWithoutPOS, After);
+    end;
+
+    local procedure AssertNamesSkuAfter(NoticeText: Text; Sku: Enum "NPR License Module"; After: Integer)
+    var
+        Assert: Codeunit Assert;
+    begin
+        Assert.IsTrue(StrPos(NoticeText, Format(Sku)) > After, 'names ' + Format(Sku));
     end;
 
     local procedure ActiveSeatsOf(UsageArray: JsonArray; ModuleSlug: Text): Integer

@@ -30,6 +30,8 @@ codeunit 6248739 "NPR License Mgt."
         POSNotLicensedErr: Label 'Your user has no POS license, so the POS cannot be used. Ask your administrator to assign a %1 or %2 license on the %3 page.', Comment = '%1 = "Retail POS" SKU name, %2 = "Attraction POS" SKU name, %3 = Licensed Users page caption';
         BackOfficeNotLicensedMsg: Label 'NP Retail is hidden because your user has no NP Retail license (%1, %2, %3 or %4). Ask your administrator to assign one on the %5 page, then sign out and sign in again.', Comment = '%1..%4 = SKU names Retail POS, Retail without POS, Attraction POS, Attraction without POS, %5 = Licensed Users page caption';
         POSPageNotLicensedMsg: Label 'The POS cannot be opened because your user has no NP Retail license. Ask your administrator to assign a %1 or %2 license on the %3 page.', Comment = '%1 = "Retail POS" SKU name, %2 = "Attraction POS" SKU name, %3 = Licensed Users page caption';
+        NoExternalAccountantPlanErr: Label 'The %1 license is only for users who have the Microsoft External Accountant license. If Microsoft 365 shows that this user has it, update the users from Microsoft 365 and try again.', Comment = '%1 = "External Accountant" SKU name';
+        AccountantBackOfficeNotLicensedMsg: Label 'NP Retail is hidden because your user has no NP Retail license that opens it. Your user has the Microsoft External Accountant license, so ask your administrator to assign you the %1 license on the %6 page, or else one of the other NP Retail licenses (%2, %3, %4 or %5). Then sign out and sign in again.', Comment = '%1 = "External Accountant" SKU name, %2..%5 = SKU names Retail POS, Retail without POS, Attraction POS, Attraction without POS, %6 = Licensed Users page caption';
         ApiResponseErr: Label 'License verification service returned an error (Status: %1). Please contact your administrator.', Comment = '%1 = HTTP status';
         ApiCallFailedErr: Label 'Failed to send %1 request to API endpoint %2.', Comment = '%1 = HTTP method, %2 = endpoint';
         ApiResponseReadErr: Label 'Failed to read response content from API.';
@@ -124,6 +126,14 @@ codeunit 6248739 "NPR License Mgt."
         ErrInfo: ErrorInfo;
     begin
         LicenseUser.TestField("License Term");
+
+        // CORE-2722: the External Accountant SKU is only for a user with Microsoft's External Accountant plan,
+        // whatever other BC license they hold. Checked before the pool check, which is skipped outside a
+        // controlled environment. A plan removed later does not suspend the seat, and a seat BC brings back
+        // after an automatic suspension is not checked again.
+        if LicenseUser.Module = LicenseUser.Module::ExternalAccountant then
+            if not HasExternalAccountantPlan(LicenseUser."User Security ID") then
+                Error(NoExternalAccountantPlanErr, LicenseUser.Module);
 
         // Pool checks need the portal. Outside a controlled env (e.g. a SaaS sandbox) there is no portal to
         // verify against, so activation is left unrestricted instead of hitting the prod portal -> 422 -> a
@@ -581,6 +591,8 @@ codeunit 6248739 "NPR License Mgt."
                 exit('attraction-pos');
             Module::AttractionWithoutPOS:
                 exit('attraction-without-pos');
+            Module::ExternalAccountant:
+                exit('external-accountant');
         end;
         exit('');
     end;
@@ -929,7 +941,7 @@ codeunit 6248739 "NPR License Mgt."
             exit;
         if LicenseCapabilityMgt.AnyModuleGrants(SessionModules, Enum::"NPR License Capability"::BackOffice) then
             exit;
-        MissingLicenseNotification.Message(StrSubstNo(BackOfficeNotLicensedMsg, Enum::"NPR License Module"::POS, Enum::"NPR License Module"::RetailWithoutPOS, Enum::"NPR License Module"::AttractionPOS, Enum::"NPR License Module"::AttractionWithoutPOS, LicensedUsersPageCaption()));
+        MissingLicenseNotification.Message(BackOfficeNotLicensedText(UserSecurityId()));
         // Fixed id: both events can send it while one role center opens, and the client shows a given id once.
         MissingLicenseNotification.Id := MissingLicenseNotificationIdTok;
         MissingLicenseNotification.Scope := NotificationScope::LocalScope;
@@ -937,6 +949,33 @@ codeunit 6248739 "NPR License Mgt."
         if LicenseUser.WritePermission() then
             MissingLicenseNotification.AddAction(StrSubstNo(OpenCustomerPortalActionLbl, LicensedUsersPageCaption()), Codeunit::"NPR License Mgt.", 'OpenLicensedUsers');
         MissingLicenseNotification.Send();
+    end;
+
+    // CORE-2722: a user with Microsoft's External Accountant plan is sent first to the SKU made for them, so the admin
+    // does not assign a paid one when an External Accountant seat is free; the paid SKUs stay named as the fallback.
+    // Only when the tenant has External Accountant seats: without them the admin could not assign one.
+    // Other users never see External Accountant named: it works only for users with the plan.
+    internal procedure BackOfficeNotLicensedText(UserSecID: Guid): Text
+    begin
+        if HasExternalAccountantPlan(UserSecID) then
+            if HasExternalAccountantSeats() then
+                exit(StrSubstNo(AccountantBackOfficeNotLicensedMsg, Enum::"NPR License Module"::ExternalAccountant, Enum::"NPR License Module"::POS, Enum::"NPR License Module"::RetailWithoutPOS, Enum::"NPR License Module"::AttractionPOS, Enum::"NPR License Module"::AttractionWithoutPOS, LicensedUsersPageCaption()));
+        exit(StrSubstNo(BackOfficeNotLicensedMsg, Enum::"NPR License Module"::POS, Enum::"NPR License Module"::RetailWithoutPOS, Enum::"NPR License Module"::AttractionPOS, Enum::"NPR License Module"::AttractionWithoutPOS, LicensedUsersPageCaption()));
+    end;
+
+    // Same pools as GetAllowanceDictionary: active and in their current period. A user who cannot read the pools
+    // gets the four-SKU notice, not a permission error while the role center opens.
+    local procedure HasExternalAccountantSeats(): Boolean
+    var
+        LicensePool: Record "NPR License Pool";
+    begin
+        if not LicensePool.ReadPermission() then
+            exit(false);
+        LicensePool.SetRange(Status, LicensePool.Status::Active);
+        SetCurrentPeriodFilter(LicensePool);
+        LicensePool.SetRange(Module, LicensePool.Module::ExternalAccountant);
+        LicensePool.SetFilter("Total Licenses", '>%1', 0);
+        exit(not LicensePool.IsEmpty());
     end;
 
     local procedure LicensedUsersPageCaption(): Text
@@ -1309,6 +1348,14 @@ codeunit 6248739 "NPR License Mgt."
         EntraIDUserMgt: Codeunit "Azure AD User Management";
     begin
         exit(EntraIDUserMgt.IsUserDelegated(UserSecID));
+    end;
+
+    local procedure HasExternalAccountantPlan(UserSecID: Guid): Boolean
+    var
+        AzureADPlan: Codeunit "Azure AD Plan";
+        PlanIds: Codeunit "Plan Ids";
+    begin
+        exit(AzureADPlan.IsPlanAssignedToUser(PlanIds.GetExternalAccountantPlanId(), UserSecID));
     end;
 
     local procedure IsApplicationUser(UserSecID: Guid): Boolean

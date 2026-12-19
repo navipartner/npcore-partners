@@ -8,11 +8,11 @@ codeunit 6151299 "NPR License Capability Mgt."
     begin
         case Capability of
             Capability::BackOffice:
-                exit(Module in [Module::POS, Module::RetailWithoutPOS, Module::AttractionPOS, Module::AttractionWithoutPOS]);
+                exit(Module in [Module::POS, Module::RetailWithoutPOS, Module::AttractionPOS, Module::AttractionWithoutPOS, Module::ExternalAccountant]);
             Capability::POSEndOfSale:
                 exit(Module in [Module::POS, Module::AttractionPOS]);
             Capability::TicketManagement:
-                exit(Module in [Module::AttractionPOS, Module::AttractionWithoutPOS]);
+                exit(Module in [Module::AttractionPOS, Module::AttractionWithoutPOS, Module::ExternalAccountant]);
         end;
         exit(false);
     end;

@@ -20,7 +20,7 @@ enum 6014685 "NPR License Capability"
     {
         Caption = 'POS End of Sale';
     }
-    // The #NPRTicket* areas. Attraction POS and Attraction without POS.
+    // The #NPRTicket* areas. Attraction POS, Attraction without POS and External Accountant.
     value(3; TicketManagement)
     {
         Caption = 'Ticket Management';

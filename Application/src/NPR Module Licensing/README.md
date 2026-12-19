@@ -20,7 +20,19 @@ changes, update this file together with the code.
 | Retail without POS | X | | |
 | Attraction POS | X | X | X |
 | Attraction without POS | X | | X |
+| External Accountant | X | | X |
 | KDS, Scanner | | | |
+
+- **External Accountant** (CORE-2722) is only for a user who holds Microsoft's External Accountant plan, whatever
+  other BC license they hold. `OnActivateLicensedUser` checks the plan when the seat is activated, in every
+  environment. It reads BC's "User Plan" table, which Microsoft fills at the user's first sign-in and on
+  **Update users from Microsoft 365**, so a plan given later is seen only after that update. A plan removed later
+  does not suspend the seat; an admin deactivates it. A seat that was suspended automatically because the pool
+  shrank comes back when the pool grows again, like a seat of any other SKU (`ReactivateWithinAllowance`), with
+  no new plan check: the plan is checked only when a seat is activated. The portal sells at most 3 per tenant,
+  as Microsoft allows. The notice for a user with no Back Office seat names External Accountant only to a user
+  who has Microsoft's plan, and only when the tenant has External Accountant seats; then it comes first, with
+  the four paid SKUs as the fallback (`BackOfficeNotLicensedText`). Everyone else sees only the four paid SKUs.
 
 ## Where it is enforced
 
@@ -119,8 +131,20 @@ Current choices, may change:
 
 ## Rollout order
 
-1. The portal accepts the SKU slugs `retail-without-pos`, `attraction-pos` and `attraction-without-pos`. The usage
-   report sends every SKU, including those nobody has, so this must be live before the BC release.
+1. The portal has the SKU products `retail-without-pos`, `attraction-pos`, `attraction-without-pos` and
+   `external-accountant`. Its usage report takes any slug, so the BC release does not wait for the portal.
+   Production's seed creates the products archived (not for sale). Active puts a product on sale to every tenant of
+   that portal at once, whatever npcore version their BC runs, so staff set one to Active on the portal's Catalog >
+   Products page only once the BC release with its slug is installed in every production BC environment of every
+   tenant that can order it: npcore is installed per environment, and only production environments sync pools with
+   the portal (`IsControlledEnvironment`). For `external-accountant` staff also wait until the portal's Q-132, free
+   or paid, is decided. Prelive does not run that seed, and the portal's Create form has no status: a new product is
+   on sale at once, with scope Whole tenant, on the terms ticked in the form. So on prelive staff create a product
+   only once that BC release is installed in every BC environment connected to prelive, with Month and Year ticked.
+   For the other three they set scope Per environment in Edit at once, before anyone orders it: an order placed
+   before that is on Whole tenant scope (`external-accountant` stays Whole tenant). A BC release without the slug
+   skips and logs the portal's pools for it: nothing breaks, but a seat sold before that release cannot be assigned
+   in a BC environment until that environment is updated.
 2. Admins assign the new SKU seats while the old `pos` pools still exist. Shrinking `pos` pools first suspends
    Retail POS seats automatically, and those cashiers can no longer open the POS.
 3. NP support enables "License-Based Module Access" per company. A company created later inherits it, like

@@ -34,4 +34,10 @@ enum 6059776 "NPR License Module"
     {
         Caption = 'Attraction without POS', Locked = true;
     }
+    // Only for a user with Microsoft's External Accountant plan (checked at activation). Grants what
+    // Attraction without POS grants (CORE-2722).
+    value(7; ExternalAccountant)
+    {
+        Caption = 'External Accountant', Locked = true;
+    }
 }
