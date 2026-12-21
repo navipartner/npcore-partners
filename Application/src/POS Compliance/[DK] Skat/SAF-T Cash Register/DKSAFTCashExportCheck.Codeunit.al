@@ -18,6 +18,7 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
     end;
 
     var
+        _HasPublicCertificateByThumbprint: Dictionary of [Text, Boolean];
         FieldValueIsNotSpecifiedErr: Label '%1 is not specified';
 
     internal procedure GetSKATValidationWarnings(SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header"; var Warnings: List of [Text])
@@ -144,7 +145,9 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
     var
         POSAuditLog: Record "NPR POS Audit Log";
         NotSignedLbl: Label '%1 %2 has no digital signature.', Comment = '%1 = POS Entry table caption, %2 = fiscal number';
-        ReplacedCertificateLbl: Label '%1 %2 was signed with a certificate that is no longer in %3, so the certificate cannot be exported with it.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = DK Fiscalization Setup table caption';
+        ReplacedCertificateLbl: Label '%1 %2 was signed with the certificate with thumbprint %3, which is no longer in %4 and was not archived before it was replaced, so the certificate cannot be exported with it.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = certificate thumbprint, %4 = DK Fiscalization Setup table caption';
+        UnreadableCertificateLbl: Label '%1 %2 was signed with the certificate with thumbprint %3 in %4, but the %5 cannot be read with the %6, so the export will fail. Correct the %6 before you export.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = certificate thumbprint, %4 = DK Fiscalization Setup table caption, %5 = Signing Certificate field caption, %6 = Signing Certificate Password field caption';
+        MissingCertificateLbl: Label '%1 %2 was signed with the certificate with thumbprint %3, but %4 has no %5 and the certificate is not archived, so the certificate cannot be exported with it.', Comment = '%1 = POS Entry table caption, %2 = fiscal number, %3 = certificate thumbprint, %4 = DK Fiscalization Setup table caption, %5 = Signing Certificate field caption';
     begin
         POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
         POSAuditLog.SetFilter("Action Type", '%1|%2', POSAuditLog."Action Type"::DIRECT_SALE_END, POSAuditLog."Action Type"::CREDIT_SALE_END);
@@ -158,8 +161,30 @@ codeunit 6184671 "NPR DK SAF-T Cash Export Check"
             Warnings.Add(StrSubstNo(NotSignedLbl, POSEntry.TableCaption(), POSEntry."Fiscal No."));
             exit;
         end;
-        if POSAuditLog."Certificate Thumbprint" <> DKFiscalizationSetup."Signing Certificate Thumbprint" then
-            Warnings.Add(StrSubstNo(ReplacedCertificateLbl, POSEntry.TableCaption(), POSEntry."Fiscal No.", DKFiscalizationSetup.TableCaption()));
+        if HasPublicCertificate(POSAuditLog."Certificate Thumbprint") then
+            exit;
+        if POSAuditLog."Certificate Thumbprint" = DKFiscalizationSetup."Signing Certificate Thumbprint" then begin
+            DKFiscalizationSetup.CalcFields("Signing Certificate");
+            if DKFiscalizationSetup."Signing Certificate".HasValue() then
+                Warnings.Add(StrSubstNo(UnreadableCertificateLbl, POSEntry.TableCaption(), POSEntry."Fiscal No.", POSAuditLog."Certificate Thumbprint", DKFiscalizationSetup.TableCaption(), DKFiscalizationSetup.FieldCaption("Signing Certificate"), DKFiscalizationSetup.FieldCaption("Signing Certificate Password")))
+            else
+                Warnings.Add(StrSubstNo(MissingCertificateLbl, POSEntry.TableCaption(), POSEntry."Fiscal No.", POSAuditLog."Certificate Thumbprint", DKFiscalizationSetup.TableCaption(), DKFiscalizationSetup.FieldCaption("Signing Certificate")));
+        end else
+            Warnings.Add(StrSubstNo(ReplacedCertificateLbl, POSEntry.TableCaption(), POSEntry."Fiscal No.", POSAuditLog."Certificate Thumbprint", DKFiscalizationSetup.TableCaption()));
+    end;
+
+    local procedure HasPublicCertificate(CertificateThumbprint: Text): Boolean
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        PublicCertificate: Text;
+        HasCertificate: Boolean;
+    begin
+        if _HasPublicCertificateByThumbprint.Get(CertificateThumbprint, HasCertificate) then
+            exit(HasCertificate);
+        if DKFiscalizationSetup.Get() then
+            HasCertificate := DKFiscalizationSetup.GetPublicSigningCertificate(CertificateThumbprint, PublicCertificate);
+        _HasPublicCertificateByThumbprint.Add(CertificateThumbprint, HasCertificate);
+        exit(HasCertificate);
     end;
 
     local procedure CheckPaymentReferences(POSEntry: Record "NPR POS Entry"; var GenSAFTCashFile: Codeunit "NPR DK Gen. SAF-T Cash File"; var Warnings: List of [Text])

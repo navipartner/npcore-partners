@@ -1796,42 +1796,37 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
     local procedure GetCertificateData(CertificateThumbprint: Text): Text
     var
         DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
-        X509Certificate2: Codeunit X509Certificate2;
-        InStr: InStream;
-        Base64Cert: Text;
-        RawCertData: Text;
-        Password: SecretText;
+        PublicCertificate: Text;
+        CertificateData: Text;
         Position: Integer;
         LF: Text[1];
+        CurrentCertificateUnreadableErr: Label 'The %1 with thumbprint %2 in %3 cannot be read with the %4, so the sales signed with it cannot be exported with their certificate. Correct the %4 and export again.', Comment = '%1 = Signing Certificate field caption, %2 = certificate thumbprint, %3 = DK Fiscalization Setup table caption, %4 = Signing Certificate Password field caption';
     begin
-        if not _CertificateDataLoaded then begin
-            _CertificateDataLoaded := true;
-            DKFiscalizationSetup.SetAutoCalcFields("Signing Certificate");
-            if not DKFiscalizationSetup.Get() then
-                exit('');
-            if not DKFiscalizationSetup."Signing Certificate".HasValue() then
-                exit('');
+        if _CertificateDataByThumbprint.Get(CertificateThumbprint, CertificateData) then
+            exit(CertificateData);
 
-            DKFiscalizationSetup."Signing Certificate".CreateInStream(InStr, TextEncoding::UTF8);
-            InStr.ReadText(Base64Cert);
-            Password := DKFiscalizationSetup."Signing Certificate Password";
-            RawCertData := Base64Cert;
-            X509Certificate2.VerifyCertificate(RawCertData, Password, Enum::"X509 Content Type"::Cert);
-
+        if not DKFiscalizationSetup.Get() then
+            Clear(DKFiscalizationSetup);
+        if DKFiscalizationSetup.GetPublicSigningCertificate(CertificateThumbprint, PublicCertificate) then begin
             LF[1] := 10;
-            _CertificateData := '-----BEGIN CERTIFICATE-----' + LF;
+            CertificateData := '-----BEGIN CERTIFICATE-----' + LF;
             Position := 1;
-            while Position <= StrLen(RawCertData) do begin
-                _CertificateData += CopyStr(RawCertData, Position, 64) + LF;
+            while Position <= StrLen(PublicCertificate) do begin
+                CertificateData += CopyStr(PublicCertificate, Position, 64) + LF;
                 Position += 64;
             end;
-            _CertificateData += '-----END CERTIFICATE-----';
-            _CertificateThumbprint := DKFiscalizationSetup."Signing Certificate Thumbprint";
+            CertificateData += '-----END CERTIFICATE-----';
+        end else begin
+            if (CertificateThumbprint <> '') and (CertificateThumbprint = DKFiscalizationSetup."Signing Certificate Thumbprint") then begin
+                DKFiscalizationSetup.CalcFields("Signing Certificate");
+                if DKFiscalizationSetup."Signing Certificate".HasValue() then
+                    Error(CurrentCertificateUnreadableErr, DKFiscalizationSetup.FieldCaption("Signing Certificate"), CertificateThumbprint, DKFiscalizationSetup.TableCaption(), DKFiscalizationSetup.FieldCaption("Signing Certificate Password"));
+            end;
+            if CertificateThumbprint <> '' then
+                _MissingCertificateThumbprints.Add(CertificateThumbprint);
         end;
-
-        if CertificateThumbprint <> _CertificateThumbprint then
-            exit('');
-        exit(_CertificateData);
+        _CertificateDataByThumbprint.Add(CertificateThumbprint, CertificateData);
+        exit(CertificateData);
     end;
 
     local procedure FinalizeExport(var SAFTExportLine: Record "NPR DK SAF-T Cash Export Line"; SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header")
@@ -1854,6 +1849,8 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
         SAFTExportHeader.Get(SAFTExportHeader.ID);
         SAFTExportMgt.UpdateExportStatus(SAFTExportHeader);
         SAFTExportMgt.LogSuccess(SAFTExportLine);
+        if _MissingCertificateThumbprints.Count() > 0 then
+            SAFTExportMgt.LogMissingCertificates(SAFTExportLine, _MissingCertificateThumbprints);
     end;
 
     local procedure GetCountryISOCode(CountryCode: Code[10]): Code[2]
@@ -1926,9 +1923,8 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
         _BasicTypes: Dictionary of [Text, Text];
         _BasicPredefinedIDs: Dictionary of [Text, Text];
         _BasicDescs: Dictionary of [Text, Text];
-        _CertificateDataLoaded: Boolean;
-        _CertificateData: Text;
-        _CertificateThumbprint: Text;
+        _CertificateDataByThumbprint: Dictionary of [Text, Text];
+        _MissingCertificateThumbprints: List of [Text];
         _ActionTypeNames: Text;
         _EmployeesXMLNode: XmlElement;
         _SystemEmployeeUsed: Boolean;

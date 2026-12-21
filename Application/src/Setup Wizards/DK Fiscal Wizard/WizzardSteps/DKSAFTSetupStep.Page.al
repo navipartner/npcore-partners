@@ -38,30 +38,31 @@ page 6184829 "NPR DK SAFT Setup Step"
 
     internal procedure CopyRealToTemp()
     begin
-        if not DKFiscalizationSetup.Get() then
+        if _RealCopied then
             exit;
-        Rec.TransferFields(DKFiscalizationSetup);
+        _RealCopied := true;
+        if not _DKFiscalizationSetup.Get() then
+            exit;
+        Rec.TransferFields(_DKFiscalizationSetup);
         if not Rec.Insert() then
             Rec.Modify();
     end;
 
     internal procedure CreateSAFTData()
     begin
-        if not Rec.Get() then
+        if not Rec.FindFirst() then
             exit;
-        if not DKFiscalizationSetup.Get() then
-            DKFiscalizationSetup.Init();
-        if Rec."SAF-T Audit File Sender" <> xRec."SAF-T Audit File Sender" then
-            DKFiscalizationSetup."SAF-T Audit File Sender" := Rec."SAF-T Audit File Sender";
-        if Rec."SAF-T Contact No." <> xRec."SAF-T Contact No." then
-            DKFiscalizationSetup."SAF-T Contact No." := Rec."SAF-T Contact No.";
-        if not DKFiscalizationSetup.Insert() then
-            DKFiscalizationSetup.Modify();
+        if not _DKFiscalizationSetup.Get() then
+            _DKFiscalizationSetup.Init();
+        _DKFiscalizationSetup."SAF-T Audit File Sender" := Rec."SAF-T Audit File Sender";
+        _DKFiscalizationSetup."SAF-T Contact No." := Rec."SAF-T Contact No.";
+        if not _DKFiscalizationSetup.Insert() then
+            _DKFiscalizationSetup.Modify();
     end;
 
     local procedure CheckIsDataPopulated(): Boolean
     begin
-        if Rec.Get() then
+        if not Rec.Get() then
             exit(false);
         exit((Format(Rec."SAF-T Audit File Sender") <> '') and (Format(Rec."SAF-T Contact No.") <> ''))
     end;
@@ -72,5 +73,6 @@ page 6184829 "NPR DK SAFT Setup Step"
     end;
 
     var
-        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _RealCopied: Boolean;
 }

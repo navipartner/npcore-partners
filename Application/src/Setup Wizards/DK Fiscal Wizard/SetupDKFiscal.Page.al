@@ -88,7 +88,7 @@ page 6184800 "NPR Setup DK Fiscal"
                 group(UploadCertificateInstructions)
                 {
                     Caption = '';
-                    InstructionalText = 'Upload your Fiscal Certificate for secure signing and transmission of fiscal information to authorities.';
+                    InstructionalText = 'Upload your Fiscal Certificate for secure signing and transmission of fiscal information to authorities. The password is only saved together with an uploaded certificate, or when it opens the stored certificate.';
                 }
                 group(UploadFRCertificate)
                 {
@@ -291,7 +291,7 @@ page 6184800 "NPR Setup DK Fiscal"
     local procedure FinishAction();
     begin
         CurrPage.DKEnableFiscalPage.Page.CreateDKFiscalEnableData();
-        CurrPage.DKCertUploadPage.Page.CreateCertificateData();
+        CurrPage.DKCertUploadPage.Page.SaveCertificatePasswordCorrection();
         CurrPage.DKSAFTSetupPage.Page.CreateSAFTData();
         OnAfterFinishStep(DataPopulated);
         CurrPage.Close();

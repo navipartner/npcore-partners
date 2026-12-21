@@ -82,12 +82,22 @@ codeunit 6184672 "NPR DK SAF-T Cash Export Mgt."
 
     internal procedure RestartTaskOnExportLine(var SAFTExportLine: Record "NPR DK SAF-T Cash Export Line")
     var
+        LinePeriodSAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportCheck: Codeunit "NPR DK SAF-T Cash Export Check";
     begin
         if not CheckLineStatusForRestart(SAFTExportLine) then
             exit;
 
         if not SAFTExportLine.FindSet() then
+            exit;
+
+        LinePeriodSAFTExportHeader.Get(SAFTExportLine.ID);
+        if SAFTExportLine."Starting Date" <> 0D then
+            LinePeriodSAFTExportHeader."Starting Date" := SAFTExportLine."Starting Date";
+        if SAFTExportLine."Ending Date" <> 0D then
+            LinePeriodSAFTExportHeader."Ending Date" := SAFTExportLine."Ending Date";
+        if not ConfirmSKATValidationWarnings(LinePeriodSAFTExportHeader, SAFTExportCheck) then
             exit;
 
         repeat
@@ -176,6 +186,26 @@ codeunit 6184672 "NPR DK SAF-T Cash Export Mgt."
         ErrorMessage := GetLastErrorText();
         ActivityLog.LogActivity(SAFTExportLine.RecordId(), ActivityLog.Status::Failed, '', SAFTFileNotGeneratedTxt, ErrorMessage);
         ActivityLog.SetDetailedInfoFromText(ErrorMessage);
+    end;
+
+    internal procedure LogMissingCertificates(SAFTExportLine: Record "NPR DK SAF-T Cash Export Line"; CertificateThumbprints: List of [Text])
+    var
+        ActivityLog: Record "Activity Log";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        CertificateThumbprint: Text;
+        MissingCertificates: Text;
+        ThumbprintList: Text;
+        MissingCertificatesTxt: Label 'Sales exported without their signing certificate', MaxLength = 250;
+        MissingCertificatesMsg: Label 'The sales signed with the certificates with thumbprints %1 were exported without their certificate, because these certificates are not archived and cannot be read from the %2. SKAT cannot verify their signatures.', Comment = '%1 = list of certificate thumbprints, %2 = DK Fiscalization Setup table caption';
+    begin
+        foreach CertificateThumbprint in CertificateThumbprints do begin
+            if ThumbprintList <> '' then
+                ThumbprintList += ', ';
+            ThumbprintList += CertificateThumbprint;
+        end;
+        MissingCertificates := StrSubstNo(MissingCertificatesMsg, ThumbprintList, DKFiscalizationSetup.TableCaption());
+        ActivityLog.LogActivity(SAFTExportLine.RecordId(), ActivityLog.Status::Failed, '', MissingCertificatesTxt, CopyStr(MissingCertificates, 1, MaxStrLen(ActivityLog."Activity Message")));
+        ActivityLog.SetDetailedInfoFromText(MissingCertificates);
     end;
 
     local procedure LogState(SAFTExportLine: Record "NPR DK SAF-T Cash Export Line"; Description: Text[250])

@@ -620,6 +620,12 @@ codeunit 6184669 "NPR DK Audit Mgt."
     end;
 
     procedure ImportCertificate()
+    begin
+        _DKFiscalizationSetup.Get();
+        ImportCertificate(_DKFiscalizationSetup."Signing Certificate Password");
+    end;
+
+    internal procedure ImportCertificate(Password: Text[250]): Boolean
     var
         Base64Convert: Codeunit "Base64 Convert";
         FileMgt: Codeunit "File Management";
@@ -633,22 +639,29 @@ codeunit 6184669 "NPR DK Audit Mgt."
         _DKFiscalizationSetup.Get();
         if _DKFiscalizationSetup."Signing Certificate".HasValue() then begin
             if not Confirm(OVERWRITE_CERT_Qst) then
-                exit;
+                exit(false);
             Clear(_DKFiscalizationSetup."Signing Certificate");
         end;
         FileName := FileMgt.BLOBImportWithFilter(TempBlob, DialCaptionLbl, '', FileFilterLbl, ExtFilterLbl);
 
         if FileName = '' then
-            exit;
+            exit(false);
 
         TempBlob.CreateInStream(IStream);
-        if not SetSigningCertificate(Base64Convert.ToBase64(IStream)) then
-            exit;
+        if not SetSigningCertificate(Base64Convert.ToBase64(IStream), Password) then
+            exit(false);
 
         Message(CERT_SUCCESS_Msg, _DKFiscalizationSetup."Signing Certificate Thumbprint");
+        exit(true);
     end;
 
     internal procedure SetSigningCertificate(Base64Cert: Text): Boolean
+    begin
+        _DKFiscalizationSetup.Get();
+        exit(SetSigningCertificate(Base64Cert, _DKFiscalizationSetup."Signing Certificate Password"));
+    end;
+
+    internal procedure SetSigningCertificate(Base64Cert: Text; Password: Text[250]): Boolean
     var
         X509Certificate2: Codeunit X509Certificate2;
         OStream: OutStream;
@@ -661,7 +674,7 @@ codeunit 6184669 "NPR DK Audit Mgt."
         _DKFiscalizationSetup.Get();
         Base64Cert2 := Base64Cert;
 
-        PasswordSecretText := _DKFiscalizationSetup."Signing Certificate Password";
+        PasswordSecretText := Password;
         X509Certificate2.VerifyCertificate(Base64Cert2, PasswordSecretText, Enum::"X509 Content Type"::Cert);
         if (not X509Certificate2.HasPrivateKey(Base64Cert, PasswordSecretText)) then
             Error(MISSING_KEY_Err);
@@ -670,11 +683,14 @@ codeunit 6184669 "NPR DK Audit Mgt."
         if not ConfirmSigningKeySize(KeySize) then
             exit(false);
 
-        _DKFiscalizationSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
-        OStream.Write(Base64Cert);
-
         CertificateThumbprint := _DKFiscalizationSetup."Signing Certificate Thumbprint";
         X509Certificate2.GetCertificateThumbprint(Base64Cert, PasswordSecretText, CertificateThumbprint);
+        if CertificateThumbprint <> _DKFiscalizationSetup."Signing Certificate Thumbprint" then
+            _DKFiscalizationSetup.CheckSigningCertificateArchived(Password, false);
+
+        _DKFiscalizationSetup."Signing Certificate".CreateOutStream(OStream, TextEncoding::UTF8);
+        OStream.Write(Base64Cert);
+        _DKFiscalizationSetup."Signing Certificate Password" := Password;
 #pragma warning disable AA0139
         _DKFiscalizationSetup."Signing Certificate Thumbprint" := CertificateThumbprint;
 #pragma warning restore AA0139

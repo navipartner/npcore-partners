@@ -11,6 +11,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         _LibraryUtility: Codeunit "Library - Utility";
         _ConfirmReplies: List of [Boolean];
         _ExpectedConfirmQuestions: List of [Text];
+        _LastMessage: Text;
         _GenerateImmediatelyQstTxt: Label 'did not schedule the SAF-T file generation', Locked = true;
         _RestartCompletedExportQstTxt: Label 'restart the export to get a new SAF-T file', Locked = true;
         _SAFTNamespaceTxt: Label 'urn:StandardAuditFile-Taxation-CashRegister:DK', Locked = true;
@@ -192,6 +193,718 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [THEN] No file is available
         _Assert.ExpectedError('No SAF-T file has been generated.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SalesSignedBeforeAndAfterACertificateChangeCarryTheirOwnCertificate()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        NewPOSEntry: Record "NPR POS Entry";
+        OldPOSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] COM-2000: SKAT verifies each signature with the public key in its own certificateData (digital-signature guide v1.5.2, sections 1.5.2 and 2.4.2).
+        // A sale signed before the signing certificate was replaced was exported without certificateData.
+        Initialize();
+
+        // [GIVEN] A sale signed with the first certificate, which is archived before a new signing certificate is uploaded, and a sale signed with the new certificate
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, OldPOSEntry, 'DKCT-ROT-OLD');
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+        EnqueueConfirm('2048-bit RSA key', true);
+        DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA2048TestCert());
+        CreateSignedFiscalSale(POSUnit, NewPOSEntry, 'DKCT-ROT-NEW');
+
+        // [WHEN] The SAF-T file is exported for the period with both sales, and no warning is expected before it
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] Each sale carries the public certificate it was signed with
+        _Assert.AreEqual(
+            PEMCertificate(_LibraryDKFiscal.GetRSA3072TestCertPublicDER()), CertificateDataWithoutLineBreaks(Document, NamespaceManager, OldPOSEntry),
+            'The sale signed before the certificate change must carry the certificate it was signed with.');
+        _Assert.AreEqual(
+            PEMCertificate(_LibraryDKFiscal.GetRSA2048TestCertPublicDER()), CertificateDataWithoutLineBreaks(Document, NamespaceManager, NewPOSEntry),
+            'The sale signed after the certificate change must carry the new certificate.');
+
+        AssertAllConfirmsRaised();
+
+        // Later tests in this codeunit export sales signed with the original certificate.
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+        DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA3072TestCert());
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UploadOverACertificateThatIsNotArchivedIsRefused()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+    begin
+        // [SCENARIO] COM-2000: uploading a new certificate overwrites the old one, so the old one must be archived first or its sales are exported without certificateData.
+        Initialize();
+
+        // [GIVEN] A signing certificate that is not archived
+        CreateDKAuditSetup(POSUnit);
+
+        // [WHEN] Another certificate is uploaded
+        EnqueueConfirm('2048-bit RSA key', true);
+        asserterror DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA2048TestCert());
+
+        // [THEN] The upload is refused and the current certificate stays in the setup
+        _Assert.ExpectedError('is not archived');
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA3072TestCertThumbprint(), DKFiscalizationSetup."Signing Certificate Thumbprint", 'The current certificate must not be replaced.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PasswordOfACertificateThatIsNotArchivedCannotBeChanged()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000: the password is the only way to open the stored certificate, so it cannot change before the certificate is archived.
+        Initialize();
+
+        // [GIVEN] A signing certificate that is not archived
+        CreateDKAuditSetup(POSUnit);
+
+        // [WHEN] The password is changed
+        DKFiscalizationSetup.Get();
+        asserterror DKFiscalizationSetup.Validate("Signing Certificate Password", 'NewPassword');
+
+        // [THEN] The change is refused
+        _Assert.ExpectedError('is not archived');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PasswordOfAnArchivedCertificateCanBeChanged()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000: once the certificate is archived, the password for the next certificate can be entered.
+        Initialize();
+
+        // [GIVEN] An archived signing certificate
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+
+        // [WHEN] The password is changed
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.Validate("Signing Certificate Password", 'NewPassword');
+        DKFiscalizationSetup.Modify();
+
+        // [THEN] The new password is kept
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual('NewPassword', DKFiscalizationSetup."Signing Certificate Password", 'The password must change once the certificate is archived.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardFinishIsEnabledWhenEveryStepIsFilledIn()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: the DK wizard can be finished once fiscalization is enabled, a signing certificate is uploaded and the SAF-T sender and contact are set.
+        Initialize();
+
+        // [GIVEN] Fiscalization enabled with a signing certificate, and the SAF-T sender and contact set
+        CreateDKAuditSetup(POSUnit);
+        SetSAFTSenderAndContact();
+
+        // [WHEN] The wizard is advanced to its last step, the saved setup is changed behind it, and the wizard is finished
+        Wizard.OpenEdit();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        _Assert.IsTrue(Wizard.ActionFinish.Enabled(), 'Finish must be enabled when every step is filled in.');
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Enable DK Fiscal" := false;
+        DKFiscalizationSetup."SAF-T Audit File Sender" := 'CHANGEDSENDER';
+        DKFiscalizationSetup."SAF-T Contact No." := 'CHANGEDCONTACT';
+        DKFiscalizationSetup.Modify();
+        Wizard.ActionFinish.Invoke();
+
+        // [THEN] Finishing saves the values held by the wizard's steps, and keeps the certificate
+        DKFiscalizationSetup.Get();
+        _Assert.IsTrue(DKFiscalizationSetup."Enable DK Fiscal", 'Finishing the wizard must save Enable DK Fiscal from its step.');
+        _Assert.AreEqual('DKSAFTSENDER', DKFiscalizationSetup."SAF-T Audit File Sender", 'Finishing the wizard must save the SAF-T sender from its step.');
+        _Assert.AreEqual('DKSAFTCONTACT', DKFiscalizationSetup."SAF-T Contact No.", 'Finishing the wizard must save the SAF-T contact from its step.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA3072TestCertThumbprint(), DKFiscalizationSetup."Signing Certificate Thumbprint", 'Finishing the wizard must keep the signing certificate.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetTestCertPassword(), DKFiscalizationSetup."Signing Certificate Password", 'Finishing the wizard must keep the certificate password.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardFinishThatEnablesDKFiscalTurnsOnTheDKApplicationArea()
+    var
+        ApplicationAreaSetup: Record "Application Area Setup";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: finishing the DK wizard with fiscalization enabled shows the DK pages, as closing DK Fiscalization Setup does.
+        Initialize();
+
+        // [GIVEN] Every wizard step filled in, and the DK application area turned off for the company
+        CreateDKAuditSetup(POSUnit);
+        SetSAFTSenderAndContact();
+        ApplicationAreaSetup.Init();
+        ApplicationAreaSetup."Company Name" := CopyStr(CompanyName(), 1, MaxStrLen(ApplicationAreaSetup."Company Name"));
+        ApplicationAreaSetup."NPR DK Fiscal" := false;
+        if not ApplicationAreaSetup.Insert() then
+            ApplicationAreaSetup.Modify();
+
+        // [WHEN] The wizard reaches its last step, fiscalization is disabled behind it, and the wizard is finished with fiscalization enabled on its step
+        Wizard.OpenEdit();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Enable DK Fiscal" := false;
+        DKFiscalizationSetup.Modify();
+        Wizard.ActionFinish.Invoke();
+
+        // [THEN] The DK application area is turned on
+        ApplicationAreaSetup.Get(CompanyName(), '', '');
+        _Assert.IsTrue(ApplicationAreaSetup."NPR DK Fiscal", 'Finishing the wizard with fiscalization enabled must turn on the DK application area.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PasswordThatOpensTheStoredCertificateIsSavedAsACorrection()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000 review: a corrected password that opens the stored certificate is saved, so signing works again without uploading the certificate again.
+        Initialize();
+
+        // [GIVEN] A signing certificate stored with a password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The correct password is saved as a correction
+        DKFiscalizationSetup.Get();
+        _Assert.IsTrue(DKFiscalizationSetup.SaveSigningCertificatePasswordCorrection(_LibraryDKFiscal.GetTestCertPassword()), 'A password that opens the stored certificate must be saved.');
+
+        // [THEN] The stored password is the one that opens the certificate
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(_LibraryDKFiscal.GetTestCertPassword(), DKFiscalizationSetup."Signing Certificate Password", 'The corrected password must be stored.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardFinishIsEnabledAfterTheFirstCertificateIsUploadedOnItsStep()
+    var
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: a certificate uploaded on the wizard's certificate step counts for the last step, without going back to the certificate step.
+        Initialize();
+
+        // [GIVEN] Fiscalization enabled with the certificate password saved but no certificate, the SAF-T setup filled in, and the wizard on its certificate step
+        CreatePOSStoreAndUnit(POSStore, POSUnit);
+        _LibraryDKFiscal.EnableDKAuditWithoutCertificate(POSUnit);
+        SetSAFTSenderAndContact();
+        OpenDKWizardOnCertificateStep(Wizard);
+
+        // [WHEN] The first certificate is uploaded and the wizard is advanced to its last step
+        // al-runner cannot show the file dialog of the Upload Certificate action, so the certificate is stored the way the action stores it once a file is chosen.
+        DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA3072TestCert(), _LibraryDKFiscal.GetTestCertPassword());
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+
+        // [THEN] Finish is enabled
+        _Assert.IsTrue(Wizard.ActionFinish.Enabled(), 'Finish must be enabled after the certificate is uploaded on the certificate step.');
+        Wizard.Close();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PasswordCanBeChangedAfterConfirmingThatAnUnreadableCertificateIsNotArchived()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000: a stored certificate that the stored password cannot open cannot be archived, so the user is not locked out of the setup after confirming.
+        Initialize();
+
+        // [GIVEN] A signing certificate stored with a password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] Another password that does not open the certificate either is entered, and the user confirms that the certificate cannot be archived
+        DKFiscalizationSetup.Get();
+        EnqueueConfirm('cannot be archived', true);
+        DKFiscalizationSetup.Validate("Signing Certificate Password", 'AnotherWrongPassword');
+        DKFiscalizationSetup.Modify();
+
+        // [THEN] The password is changed
+        AssertAllConfirmsRaised();
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual('AnotherWrongPassword', DKFiscalizationSetup."Signing Certificate Password", 'The password must change after the user confirms.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ArchivedSigningCertificateIsKeptWithoutItsPrivateKey()
+    var
+        DKArchivedSigningCert: Record "NPR DK Archived Signing Cert.";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        PublicCertificate: Text;
+    begin
+        // [SCENARIO] COM-2000: only the public part of a signing certificate is archived, so a replaced certificate's private key does not stay in the database.
+        Initialize();
+
+        // [GIVEN] An uploaded signing certificate
+        CreateDKAuditSetup(POSUnit);
+
+        // [WHEN] The certificate is archived
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+
+        // [THEN] The archived certificate is the public X.509 certificate, found by its thumbprint
+        DKFiscalizationSetup.Get();
+        _Assert.IsTrue(DKFiscalizationSetup.IsSigningCertificateArchived(_LibraryDKFiscal.GetRSA3072TestCertThumbprint()), 'The certificate must be archived.');
+        _Assert.IsTrue(DKFiscalizationSetup.GetPublicSigningCertificate(_LibraryDKFiscal.GetRSA3072TestCertThumbprint(), PublicCertificate), 'The archived certificate must be readable.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA3072TestCertPublicDER(), PublicCertificate, 'Only the public certificate must be archived.');
+        _Assert.IsTrue(DKArchivedSigningCert.Get(_LibraryDKFiscal.GetRSA3072TestCertThumbprint()), 'The certificate must be archived in its own record, keyed by its thumbprint.');
+        _Assert.AreEqual(1, DKArchivedSigningCert.Count(), 'Only the archived certificate must be kept.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CertificateUploadedWithItsOwnPasswordIsStoredWithThatPassword()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+    begin
+        // [SCENARIO] COM-2000 review: a certificate uploaded with its own password, as the DK wizard does with the password typed on its certificate step, is stored with that password and not opened with the password still stored in the setup.
+        Initialize();
+
+        // [GIVEN] An archived signing certificate, and a stored password that does not open the next certificate
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.Validate("Signing Certificate Password", 'StoredPassword');
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The next certificate is uploaded with its own password
+        EnqueueConfirm('2048-bit RSA key', true);
+        DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA2048TestCert(), _LibraryDKFiscal.GetTestCertPassword());
+
+        // [THEN] The certificate is stored together with the password that opens it
+        AssertAllConfirmsRaised();
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA2048TestCertThumbprint(), DKFiscalizationSetup."Signing Certificate Thumbprint", 'The uploaded certificate must be stored.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetTestCertPassword(), DKFiscalizationSetup."Signing Certificate Password", 'The password the certificate was uploaded with must be stored.');
+
+        // Later tests in this codeunit sign with the original certificate.
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PasswordThatOpensTheStoredCertificateCanBeEnteredWithoutArchiving()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000 review: correcting a wrong stored password keeps the certificate readable, so it is not refused and the user is not told the certificate will be lost.
+        Initialize();
+
+        // [GIVEN] A signing certificate that is not archived, stored with a password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The password that opens the certificate is entered
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.Validate("Signing Certificate Password", _LibraryDKFiscal.GetTestCertPassword());
+        DKFiscalizationSetup.Modify();
+
+        // [THEN] The password is changed without any question
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(_LibraryDKFiscal.GetTestCertPassword(), DKFiscalizationSetup."Signing Certificate Password", 'The correct password must be accepted.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler,MessageHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ExportOfASaleWithoutItsCertificateIsLoggedOnTheExportLine()
+    var
+        ActivityLog: Record "Activity Log";
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+        SAFTExportMgt: Codeunit "NPR DK SAF-T Cash Export Mgt.";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] COM-2000 review: a restarted export line skips the check before the export, so a sale exported without certificateData must still leave a trace on the export line.
+        Initialize();
+
+        // [GIVEN] A sale signed with a certificate that was replaced without being archived
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-LOGCERT');
+        _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
+
+        // [WHEN] The user continues past the warning and the SAF-T file is exported
+        EnqueueConfirm('DKCT-LOGCERT was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), true);
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] The export line logs the certificate that could not be exported
+        SAFTExportLine.FindLast();
+        ActivityLog.SetRange("Record ID", SAFTExportLine.RecordId());
+        ActivityLog.SetRange(Status, ActivityLog.Status::Failed);
+        _Assert.RecordIsNotEmpty(ActivityLog);
+        AssertAllConfirmsRaised();
+
+        // [THEN] Show Error on the completed export line shows the certificate that could not be exported
+        _LastMessage := '';
+        SAFTExportMgt.ShowErrorOnExportLine(SAFTExportLine);
+        _Assert.IsTrue(StrPos(_LastMessage, _LibraryDKFiscal.GetRSA3072TestCertThumbprint()) > 0, StrSubstNo('Show Error must name the certificate that could not be exported, but showed ''%1''.', _LastMessage));
+
+        // Later tests in this codeunit sign with the original certificate.
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ExportFailsWhenTheStoredPasswordCannotOpenTheCurrentCertificate()
+    var
+        ActivityLog: Record "Activity Log";
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+    begin
+        // [SCENARIO] COM-2000 review: a current certificate the stored password cannot open can be fixed by correcting the password, so the export fails as before instead of leaving out certificateData.
+        Initialize();
+
+        // [GIVEN] A sale signed with the current certificate, and a stored password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-BADPWD');
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The user continues past the warning and the SAF-T file is generated
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
+        EnqueueConfirm('DKCT-BADPWD was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint() + ' in', true);
+        EnqueueConfirm(_GenerateImmediatelyQstTxt, true);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The export line fails and its error names the certificate
+        AssertAllConfirmsRaised();
+        SAFTExportLine.SetRange(ID, SAFTExportHeader.ID);
+        SAFTExportLine.FindFirst();
+        _Assert.AreEqual(SAFTExportLine.Status::Failed, SAFTExportLine.Status, 'The export line must fail when the current certificate cannot be read.');
+        ActivityLog.SetRange("Record ID", SAFTExportLine.RecordId());
+        ActivityLog.SetRange(Status, ActivityLog.Status::Failed);
+        ActivityLog.SetFilter("Activity Message", '*' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint() + '*');
+        _Assert.RecordIsNotEmpty(ActivityLog);
+
+        // Later tests in this codeunit sign with the original certificate.
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardRefusesANewPasswordWhileTheCertificateIsNotArchived()
+    var
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: the password typed on the wizard's certificate step is checked against the stored certificate, as on the setup page.
+        Initialize();
+
+        // [GIVEN] A signing certificate that is not archived
+        CreateDKAuditSetup(POSUnit);
+
+        // [WHEN] Another password is typed on the wizard's certificate step
+        OpenDKWizardOnCertificateStep(Wizard);
+        asserterror Wizard.DKCertUploadPage."Signing Certificate Password".SetValue('NextCertificatePassword');
+
+        // [THEN] The password is refused until the certificate is archived
+        _Assert.ExpectedError('is not archived');
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardArchiveActionAllowsANewPassword()
+    var
+        DKArchivedSigningCert: Record "NPR DK Archived Signing Cert.";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: the wizard's Archive Signing Certificate action archives the current certificate, after which the next certificate's password can be typed.
+        Initialize();
+
+        // [GIVEN] A signing certificate that is not archived, and the wizard open on its certificate step
+        CreateDKAuditSetup(POSUnit);
+        OpenDKWizardOnCertificateStep(Wizard);
+
+        // [WHEN] The certificate is archived from the wizard and the next certificate's password is typed
+        Wizard.DKCertUploadPage.ArchiveSigningCertificate.Invoke();
+        Wizard.DKCertUploadPage."Signing Certificate Password".SetValue('NextCertificatePassword');
+
+        // [THEN] The current certificate is archived
+        _Assert.IsTrue(DKArchivedSigningCert.Get(_LibraryDKFiscal.GetRSA3072TestCertThumbprint()), 'The wizard must archive the current certificate.');
+        Wizard.Close();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RestartedExportLineShowsTheCertificateWarningFirst()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+        SAFTExportMgt: Codeunit "NPR DK SAF-T Cash Export Mgt.";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+        CreatedAt: DateTime;
+    begin
+        // [SCENARIO] COM-2000 review: restarting an export line regenerates the file, so the user must be warned about sales that will be exported without their certificate, as when the export is started.
+        Initialize();
+
+        // [GIVEN] A completed export with a sale signed with a certificate that was replaced without being archived
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-RESTART');
+        _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
+        EnqueueConfirm('DKCT-RESTART was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), true);
+        RunExport(Document, NamespaceManager);
+        SAFTExportLine.FindLast();
+        CreatedAt := SAFTExportLine."Created Date/Time";
+
+        // [WHEN] The export line is restarted and the user declines the certificate warning
+        EnqueueConfirm('Do you want to restart the export for this line?', true);
+        EnqueueConfirm('DKCT-RESTART was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), false);
+        SAFTExportLine.SetRecFilter();
+        SAFTExportMgt.RestartTaskOnExportLine(SAFTExportLine);
+
+        // [THEN] The warning was shown and the file is not regenerated
+        AssertAllConfirmsRaised();
+        SAFTExportLine.Get(SAFTExportLine.ID, SAFTExportLine."Line No.");
+        _Assert.AreEqual(CreatedAt, SAFTExportLine."Created Date/Time", 'The export line must not be regenerated when the user declines the warning.');
+
+        // Later tests in this codeunit sign with the original certificate.
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RestartWarnsAboutTheLinePeriodAfterTheHeaderDatesChanged()
+    var
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+        SAFTExportMgt: Codeunit "NPR DK SAF-T Cash Export Mgt.";
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        // [SCENARIO] COM-2000 review: a restarted line is generated for its own saved period, so the certificate warning must check that period and not dates changed on the header since.
+        Initialize();
+
+        // [GIVEN] A completed export with a sale signed with a certificate that was replaced without being archived
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-RESTPER');
+        _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
+        EnqueueConfirm('DKCT-RESTPER was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), true);
+        RunExport(Document, NamespaceManager);
+        SAFTExportLine.FindLast();
+
+        // [GIVEN] The header's dates are moved to a day without that sale
+        SAFTExportHeader.Get(SAFTExportLine.ID);
+        SAFTExportHeader."Starting Date" := CalcDate('<-1D>', _TestDate);
+        SAFTExportHeader."Ending Date" := CalcDate('<-1D>', _TestDate);
+        SAFTExportHeader.Modify();
+
+        // [WHEN] The export line is restarted
+        EnqueueConfirm('Do you want to restart the export for this line?', true);
+        EnqueueConfirm('DKCT-RESTPER was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), false);
+        SAFTExportLine.SetRecFilter();
+        SAFTExportMgt.RestartTaskOnExportLine(SAFTExportLine);
+
+        // [THEN] The warning for the sale in the line's period was shown
+        AssertAllConfirmsRaised();
+
+        // Later tests in this codeunit sign with the original certificate.
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardArchivesWithThePasswordTypedOnItsStep()
+    var
+        DKArchivedSigningCert: Record "NPR DK Archived Signing Cert.";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: the wizard keeps the typed password until Finish, so its Archive action must also try that password when the stored one cannot open the certificate.
+        Initialize();
+
+        // [GIVEN] A certificate that is not archived, stored with a password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The correct password is typed on the wizard's certificate step and the certificate is archived
+        OpenDKWizardOnCertificateStep(Wizard);
+        Wizard.DKCertUploadPage."Signing Certificate Password".SetValue(_LibraryDKFiscal.GetTestCertPassword());
+        Wizard.DKCertUploadPage.ArchiveSigningCertificate.Invoke();
+
+        // [THEN] The certificate is archived
+        _Assert.IsTrue(DKArchivedSigningCert.Get(_LibraryDKFiscal.GetRSA3072TestCertThumbprint()), 'The wizard must archive the certificate with the typed password.');
+        Wizard.Close();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UploadWithAPasswordThatOpensTheUnarchivedCertificateAsksToArchiveIt()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
+    begin
+        // [SCENARIO] COM-2000 review: when the password given with the upload opens the current certificate, the certificate can be archived, so the user is told to archive it instead of being offered to lose it.
+        Initialize();
+
+        // [GIVEN] A certificate that is not archived, stored with a password that does not open it
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] Another certificate is uploaded with a password that also opens the current certificate
+        EnqueueConfirm('2048-bit RSA key', true);
+        asserterror DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA2048TestCert(), _LibraryDKFiscal.GetTestCertPassword());
+
+        // [THEN] The upload is refused until the current certificate is archived
+        _Assert.ExpectedError('is not archived');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ArchivingAgainAfterThePasswordChangedKeepsTheArchivedCertificate()
+    var
+        DKArchivedSigningCert: Record "NPR DK Archived Signing Cert.";
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+    begin
+        // [SCENARIO] COM-2000: after archiving and entering the next certificate's password, archiving again must not fail on the certificate that is already archived.
+        Initialize();
+
+        // [GIVEN] An archived signing certificate, and the password of the next certificate entered
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.Validate("Signing Certificate Password", 'NextCertificatePassword');
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The certificate is archived again
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+
+        // [THEN] The archived certificate is kept once
+        _Assert.AreEqual(1, DKArchivedSigningCert.Count(), 'The certificate must stay archived once.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ArchivedSigningCertificatesAreShownReadOnly()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        ArchivedSigningCerts: TestPage "NPR DK Archived Signing Certs.";
+    begin
+        // [SCENARIO] COM-2000: the archived certificates can be looked at but not changed, so a sale can never be exported with an edited certificate.
+        Initialize();
+
+        // [GIVEN] An archived signing certificate
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+
+        // [WHEN] The archived certificates are opened for editing
+        ArchivedSigningCerts.OpenEdit();
+
+        // [THEN] The certificate is listed and the page cannot change it
+        _Assert.IsTrue(ArchivedSigningCerts.First(), 'The archived certificate must be listed.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA3072TestCertThumbprint(), ArchivedSigningCerts.Thumbprint.Value(), 'The archived certificate must be listed by its thumbprint.');
+        _Assert.IsFalse(ArchivedSigningCerts.Editable(), 'The archived certificates must be read-only.');
+        _Assert.IsFalse(ArchivedSigningCerts.Thumbprint.Editable(), 'The thumbprint of an archived certificate must not be editable.');
+        ArchivedSigningCerts.Close();
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CurrentCertificateThatCannotBeReadIsReportedBeforeTheExport()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+    begin
+        // [SCENARIO] COM-2000 review: the check must agree with the export. A current certificate the export cannot read leaves certificateData out, so the check must warn.
+        Initialize();
+
+        // [GIVEN] A sale signed with the current certificate, which is not archived and can no longer be read from the setup
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-UNREADCERT');
+        DKFiscalizationSetup.Get();
+        Clear(DKFiscalizationSetup."Signing Certificate");
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The export is started and the user declines
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
+        EnqueueConfirm('DKCT-UNREADCERT was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint() + ', but', false);
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        // [THEN] The user was warned that the certificate cannot be exported
+        AssertAllConfirmsRaised();
     end;
 
     [Test]
@@ -1427,27 +2140,26 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSEntry: Record "NPR POS Entry";
         POSUnit: Record "NPR POS Unit";
         SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
-        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
     begin
-        // [SCENARIO] PR review: certificateData is mandatory in the XSD, and only the current certificate is stored.
+        // [SCENARIO] PR review: certificateData is mandatory in the XSD. COM-2000: a certificate replaced without being archived cannot be exported.
         // A sale signed before the certificate was replaced was exported without certificateData and nothing told the user.
         Initialize();
 
-        // [GIVEN] A sale signed on a DK fiscal POS unit, after which the signing certificate is replaced, on a day no other test uses
+        // [GIVEN] A sale signed on a DK fiscal POS unit, after which the signing certificate is replaced without being archived, on a day no other test uses
         CreateDKAuditSetup(POSUnit);
         CreateSignedFiscalSale(POSUnit, POSEntry, 'DKCT-OLDCERT');
         _LibraryDKFiscal.StoreExistingRSA2048SigningCertificate();
 
         // [WHEN] The export is started for that day and the user declines
         CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, false);
-        EnqueueConfirm('DKCT-OLDCERT was signed with a certificate', false);
+        EnqueueConfirm('DKCT-OLDCERT was signed with the certificate with thumbprint ' + _LibraryDKFiscal.GetRSA3072TestCertThumbprint(), false);
         Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
 
         // [THEN] The user was warned about the sale whose certificate cannot be exported
         AssertAllConfirmsRaised();
 
         // Later tests in this codeunit export sales signed with the original certificate.
-        DKAuditMgt.SetSigningCertificate(_LibraryDKFiscal.GetRSA3072TestCert());
+        _LibraryDKFiscal.EnableDKAudit(POSUnit);
     end;
 
     [Test]
@@ -2834,6 +3546,115 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         AssertAllConfirmsRaised();
     end;
 
+    // al-runner does not save values typed on a page part before the main page's actions run, so these three tests are accepted failures there and run last, after every other test of this codeunit.
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardFinishSavesACorrectedCertificatePassword()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: a corrected certificate password typed in the DK wizard is saved on Finish when it opens the stored certificate.
+        Initialize();
+
+        // [GIVEN] An archived signing certificate stored with a password that does not open it, and the SAF-T setup filled in
+        CreateDKAuditSetup(POSUnit);
+        SetSAFTSenderAndContact();
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup.ArchiveSigningCertificate();
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Signing Certificate Password" := 'WrongPassword';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The correct password is typed on the certificate step and the wizard is finished without uploading the certificate again
+        OpenDKWizardOnCertificateStep(Wizard);
+        Wizard.DKCertUploadPage."Signing Certificate Password".SetValue(_LibraryDKFiscal.GetTestCertPassword());
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionFinish.Invoke();
+
+        // [THEN] The corrected password is saved
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(_LibraryDKFiscal.GetTestCertPassword(), DKFiscalizationSetup."Signing Certificate Password", 'Finishing the wizard must save the corrected password.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardFinishSavesTheValuesTypedInTheWizard()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: finishing the DK wizard saves what was typed on its steps.
+        Initialize();
+
+        // [GIVEN] A signing certificate, with fiscalization disabled and no SAF-T sender or contact saved
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."Enable DK Fiscal" := false;
+        DKFiscalizationSetup."SAF-T Audit File Sender" := '';
+        DKFiscalizationSetup."SAF-T Contact No." := '';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] Fiscalization is enabled and the SAF-T sender and contact are typed in the wizard, and the wizard is finished
+        Wizard.OpenEdit();
+        Wizard.ActionNext.Invoke();
+        Wizard.DKEnableFiscalPage."Enable DK Fiscal".SetValue(true);
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.DKSAFTSetupPage."SAF-T Audit File Sender".SetValue(CreateWizardVendorNo());
+        Wizard.DKSAFTSetupPage."SAF-T Contact No.".SetValue(CreateWizardEmployeeNo());
+        Wizard.ActionNext.Invoke();
+        _Assert.IsTrue(Wizard.ActionFinish.Enabled(), 'Finish must be enabled when every step is filled in.');
+        Wizard.ActionFinish.Invoke();
+
+        // [THEN] The typed values are saved, and the certificate is kept
+        DKFiscalizationSetup.Get();
+        _Assert.IsTrue(DKFiscalizationSetup."Enable DK Fiscal", 'Finishing the wizard must save Enable DK Fiscal.');
+        _Assert.AreEqual(CreateWizardVendorNo(), DKFiscalizationSetup."SAF-T Audit File Sender", 'Finishing the wizard must save the SAF-T sender.');
+        _Assert.AreEqual(CreateWizardEmployeeNo(), DKFiscalizationSetup."SAF-T Contact No.", 'Finishing the wizard must save the SAF-T contact.');
+        _Assert.AreEqual(_LibraryDKFiscal.GetRSA3072TestCertThumbprint(), DKFiscalizationSetup."Signing Certificate Thumbprint", 'Finishing the wizard must keep the signing certificate.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure WizardKeepsTheTypedSAFTValuesAfterGoingBack()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        POSUnit: Record "NPR POS Unit";
+        Wizard: TestPage "NPR Setup DK Fiscal";
+    begin
+        // [SCENARIO] COM-2000 review: going back in the DK wizard does not reset the values typed on its steps to the saved setup.
+        Initialize();
+
+        // [GIVEN] Fiscalization enabled with a signing certificate, and no SAF-T sender or contact saved
+        CreateDKAuditSetup(POSUnit);
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."SAF-T Audit File Sender" := '';
+        DKFiscalizationSetup."SAF-T Contact No." := '';
+        DKFiscalizationSetup.Modify();
+
+        // [WHEN] The SAF-T sender and contact are typed, the user goes back to the certificate step and forward to the last step, and finishes
+        Wizard.OpenEdit();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.DKSAFTSetupPage."SAF-T Audit File Sender".SetValue(CreateWizardVendorNo());
+        Wizard.DKSAFTSetupPage."SAF-T Contact No.".SetValue(CreateWizardEmployeeNo());
+        Wizard.ActionBack.Invoke();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+        _Assert.IsTrue(Wizard.ActionFinish.Enabled(), 'Finish must be enabled when every step is filled in.');
+        Wizard.ActionFinish.Invoke();
+
+        // [THEN] The typed values are saved
+        DKFiscalizationSetup.Get();
+        _Assert.AreEqual(CreateWizardVendorNo(), DKFiscalizationSetup."SAF-T Audit File Sender", 'The typed SAF-T sender must survive going back.');
+        _Assert.AreEqual(CreateWizardEmployeeNo(), DKFiscalizationSetup."SAF-T Contact No.", 'The typed SAF-T contact must survive going back.');
+    end;
+
     local procedure FormatValidatorTotal(Document: XmlDocument; NamespaceManager: XmlNamespaceManager; POSUnitNo: Code[10]; ReportXPath: Text): Text
     var
         Nodes: XmlNodeList;
@@ -3245,6 +4066,58 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         exit(StrSubstNo('//s:cashtransaction[s:transID=''%1'']', POSEntry."Fiscal No."));
     end;
 
+    local procedure OpenDKWizardOnCertificateStep(var Wizard: TestPage "NPR Setup DK Fiscal")
+    begin
+        Wizard.OpenEdit();
+        Wizard.ActionNext.Invoke();
+        Wizard.ActionNext.Invoke();
+    end;
+
+    local procedure CreateWizardVendorNo(): Code[20]
+    var
+        Vendor: Record Vendor;
+    begin
+        Vendor."No." := 'DKWIZVENDOR';
+        if not Vendor.Find() then
+            Vendor.Insert();
+        exit(Vendor."No.");
+    end;
+
+    local procedure CreateWizardEmployeeNo(): Code[20]
+    var
+        Employee: Record Employee;
+    begin
+        Employee."No." := 'DKWIZEMPLOYEE';
+        if not Employee.Find() then
+            Employee.Insert();
+        exit(Employee."No.");
+    end;
+
+    local procedure SetSAFTSenderAndContact()
+    var
+        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+    begin
+        DKFiscalizationSetup.Get();
+        DKFiscalizationSetup."SAF-T Audit File Sender" := 'DKSAFTSENDER';
+        DKFiscalizationSetup."SAF-T Contact No." := 'DKSAFTCONTACT';
+        DKFiscalizationSetup.Modify();
+    end;
+
+    local procedure PEMCertificate(PublicDER: Text): Text
+    begin
+        exit('-----BEGIN CERTIFICATE-----' + PublicDER + '-----END CERTIFICATE-----');
+    end;
+
+    local procedure CertificateDataWithoutLineBreaks(Document: XmlDocument; NamespaceManager: XmlNamespaceManager; POSEntry: Record "NPR POS Entry"): Text
+    var
+        CR: Char;
+        LF: Char;
+    begin
+        CR := 13;
+        LF := 10;
+        exit(DelChr(SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:certificateData'), '=', Format(CR) + Format(LF)));
+    end;
+
     local procedure SelectText(Document: XmlDocument; NamespaceManager: XmlNamespaceManager; XPath: Text): Text
     var
         Node: XmlNode;
@@ -3467,5 +4340,11 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         Reply := _ConfirmReplies.Get(1);
         _ExpectedConfirmQuestions.RemoveAt(1);
         _ConfirmReplies.RemoveAt(1);
+    end;
+
+    [MessageHandler]
+    procedure MessageHandler(Message: Text[1024])
+    begin
+        _LastMessage := Message;
     end;
 }

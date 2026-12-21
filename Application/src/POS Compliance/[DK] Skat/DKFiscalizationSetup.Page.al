@@ -81,9 +81,36 @@ page 6151325 "NPR DK Fiscalization Setup"
                     DKAuditMgt.ImportCertificate();
                 end;
             }
+            action(ArchiveSigningCertificate)
+            {
+                ApplicationArea = NPRRetail;
+                Caption = 'Archive Signing Certificate';
+                Image = Archive;
+                Promoted = true;
+                PromotedCategory = Process;
+                PromotedOnly = true;
+                ToolTip = 'Archives the public part of the current signing certificate, so that the sales signed with it are still exported with their certificate after it is replaced. Archive the certificate before you change the password or upload a new certificate.';
+
+                trigger OnAction()
+                var
+                    ArchivedMsg: Label 'The signing certificate with thumbprint %1 is archived.', Comment = '%1 = certificate thumbprint';
+                begin
+                    Rec.ArchiveSigningCertificate();
+                    CurrPage.Update(false);
+                    Message(ArchivedMsg, Rec."Signing Certificate Thumbprint");
+                end;
+            }
         }
         area(Navigation)
         {
+            action(ArchivedSigningCertificates)
+            {
+                ApplicationArea = NPRRetail;
+                Caption = 'Archived Signing Certificates';
+                Image = Archive;
+                RunObject = page "NPR DK Archived Signing Certs.";
+                ToolTip = 'View the archived signing certificates. Sales signed with an archived certificate are exported with its public certificate after it has been replaced.';
+            }
             action(POSPaymentMethodMapping)
             {
                 ApplicationArea = NPRRetail;

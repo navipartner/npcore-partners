@@ -43,7 +43,26 @@ page 6184830 "NPR DK Cert Upload Step"
                 var
                     DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
                 begin
-                    DKAuditMgt.ImportCertificate();
+                    if not DKAuditMgt.ImportCertificate(Rec."Signing Certificate Password") then
+                        exit;
+                    RefreshSigningCertificateThumbprint();
+                    CurrPage.Update(false);
+                end;
+            }
+            action(ArchiveSigningCertificate)
+            {
+                ApplicationArea = NPRRetail;
+                Caption = 'Archive Signing Certificate';
+                Image = Archive;
+                ToolTip = 'Archives the public part of the current signing certificate, so that the sales signed with it are still exported with their certificate after it is replaced. Archive the certificate before you change the password or upload a new certificate.';
+
+                trigger OnAction()
+                var
+                    ArchivedMsg: Label 'The signing certificate with thumbprint %1 is archived.', Comment = '%1 = certificate thumbprint';
+                begin
+                    _DKFiscalizationSetup.Get();
+                    _DKFiscalizationSetup.ArchiveSigningCertificate(Rec."Signing Certificate Password");
+                    Message(ArchivedMsg, _DKFiscalizationSetup."Signing Certificate Thumbprint");
                 end;
             }
         }
@@ -59,32 +78,40 @@ page 6184830 "NPR DK Cert Upload Step"
 
     internal procedure CopyRealToTemp()
     begin
-        if not DKFiscalizationSetup.Get() then
+        if _RealCopied then
             exit;
-        Rec.TransferFields(DKFiscalizationSetup);
+        _RealCopied := true;
+        if not _DKFiscalizationSetup.Get() then
+            exit;
+        Rec.TransferFields(_DKFiscalizationSetup);
         if not Rec.Insert() then
             Rec.Modify();
     end;
 
-    internal procedure CreateCertificateData()
+    internal procedure SaveCertificatePasswordCorrection()
     begin
-        if not Rec.Get() then
+        if not Rec.FindFirst() then
             exit;
-        if not DKFiscalizationSetup.Get() then
-            DKFiscalizationSetup.Init();
-        if Rec."Signing Certificate Password" <> xRec."Signing Certificate Password" then
-            DKFiscalizationSetup."Signing Certificate Password" := Rec."Signing Certificate Password";
-        if Rec."Signing Certificate Thumbprint" <> xRec."Signing Certificate Thumbprint" then
-            DKFiscalizationSetup."Signing Certificate Thumbprint" := Rec."Signing Certificate Thumbprint";
-        if not DKFiscalizationSetup.Insert() then
-            DKFiscalizationSetup.Modify();
+        if not _DKFiscalizationSetup.Get() then
+            exit;
+        _DKFiscalizationSetup.SaveSigningCertificatePasswordCorrection(Rec."Signing Certificate Password");
+    end;
+
+    local procedure RefreshSigningCertificateThumbprint()
+    begin
+        if not _DKFiscalizationSetup.Get() then
+            exit;
+        Rec."Signing Certificate Thumbprint" := _DKFiscalizationSetup."Signing Certificate Thumbprint";
+        if not Rec.Modify() then
+            Rec.Insert();
     end;
 
     local procedure CheckIsDataPopulated(): Boolean
     begin
-        if not Rec.Get() then
+        if not _DKFiscalizationSetup.Get() then
             exit(false);
-        exit((Rec."Signing Certificate Password" <> '') and ((Rec."Signing Certificate Thumbprint") <> ''));
+        _DKFiscalizationSetup.CalcFields("Signing Certificate");
+        exit((_DKFiscalizationSetup."Signing Certificate Password" <> '') and (_DKFiscalizationSetup."Signing Certificate Thumbprint" <> '') and _DKFiscalizationSetup."Signing Certificate".HasValue());
     end;
 
     internal procedure IsDataPopulated(): Boolean
@@ -93,5 +120,6 @@ page 6184830 "NPR DK Cert Upload Step"
     end;
 
     var
-        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _RealCopied: Boolean;
 }

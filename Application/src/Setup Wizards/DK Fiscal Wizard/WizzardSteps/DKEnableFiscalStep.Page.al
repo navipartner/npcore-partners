@@ -33,23 +33,31 @@ page 6184801 "NPR DK Enable Fiscal Step"
 
     internal procedure CopyRealToTemp()
     begin
-        if not DKFiscalizationSetup.Get() then
+        if _RealCopied then
             exit;
-        Rec.TransferFields(DKFiscalizationSetup);
+        _RealCopied := true;
+        if not _DKFiscalizationSetup.Get() then
+            exit;
+        Rec.TransferFields(_DKFiscalizationSetup);
         if not Rec.Insert() then
             Rec.Modify();
     end;
 
     internal procedure CreateDKFiscalEnableData()
+    var
+        ApplicationAreaMgmtFacade: Codeunit "Application Area Mgmt. Facade";
+        WasEnabled: Boolean;
     begin
-        if not Rec.Get() then
+        if not Rec.FindFirst() then
             exit;
-        if not DKFiscalizationSetup.Get() then
-            DKFiscalizationSetup.Init();
-        if Rec."Enable DK Fiscal" <> xRec."Enable DK Fiscal" then
-            DKFiscalizationSetup."Enable DK Fiscal" := Rec."Enable DK Fiscal";
-        if not DKFiscalizationSetup.Insert() then
-            DKFiscalizationSetup.Modify();
+        if not _DKFiscalizationSetup.Get() then
+            _DKFiscalizationSetup.Init();
+        WasEnabled := _DKFiscalizationSetup."Enable DK Fiscal";
+        _DKFiscalizationSetup."Enable DK Fiscal" := Rec."Enable DK Fiscal";
+        if not _DKFiscalizationSetup.Insert() then
+            _DKFiscalizationSetup.Modify();
+        if WasEnabled <> Rec."Enable DK Fiscal" then
+            ApplicationAreaMgmtFacade.RefreshExperienceTierCurrentCompany();
     end;
 
     local procedure CheckIsDataPopulated(): Boolean
@@ -65,5 +73,6 @@ page 6184801 "NPR DK Enable Fiscal Step"
     end;
 
     var
-        DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
+        _RealCopied: Boolean;
 }
