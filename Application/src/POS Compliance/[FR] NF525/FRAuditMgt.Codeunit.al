@@ -1537,6 +1537,17 @@ codeunit 6184850 "NPR FR Audit Mgt."
     end;
     #endregion
 
+    internal procedure TestAuditLogEnabled(POSAuditProfile: Record "NPR POS Audit Profile")
+    var
+        AuditLogDisabledErr: Label '%1 must be turned on in %2 %3 because its %4 is %5. French law requires every POS transaction to be recorded in a signed audit log.', Comment = '%1 = Audit Log Enabled field caption, %2 = POS Audit Profile table caption, %3 = POS Audit Profile code, %4 = Audit Handler field caption, %5 = FR audit handler code';
+    begin
+        if POSAuditProfile."Audit Handler" <> HandlerCode() then
+            exit;
+        if POSAuditProfile."Audit Log Enabled" then
+            exit;
+        Error(AuditLogDisabledErr, POSAuditProfile.FieldCaption("Audit Log Enabled"), POSAuditProfile.TableCaption(), POSAuditProfile.Code, POSAuditProfile.FieldCaption("Audit Handler"), HandlerCode());
+    end;
+
     procedure Destruct()
     begin
 #if not (BC17 or BC1800 or BC1801 or BC1802 or BC1803 or BC1804)

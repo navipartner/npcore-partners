@@ -39,6 +39,9 @@ codeunit 6184889 "NPR FR Setup Check"
         if not FRAuditMgt.IsEnabled(POSUnit."POS Audit Profile") then
             exit;
 
+        POSAuditProfile.Get(POSUnit."POS Audit Profile");
+        FRAuditMgt.TestAuditLogEnabled(POSAuditProfile);
+
         if not FRAuditMgt.GetJETInitRecord(POSAuditLog, POSUnit."No.", false) then
             Error(ERROR_JET_INIT, POSUnit.TableCaption, POSUnit."No.");
 
@@ -163,8 +166,6 @@ codeunit 6184889 "NPR FR Setup Check"
         if not FRAuditNoSeries2.IsEmpty then
             FRAuditNoSeries.FieldError("Yearly Period No. Series");
         FRAuditNoSeries2.SetRange("Yearly Period No. Series");
-
-        POSAuditProfile.Get(POSUnit."POS Audit Profile");
 
         POSAuditProfile.TestField("Sale Fiscal No. Series");
         NoSeries.Get(POSAuditProfile."Sale Fiscal No. Series");

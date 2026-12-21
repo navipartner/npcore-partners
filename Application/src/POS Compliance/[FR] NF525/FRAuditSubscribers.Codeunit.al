@@ -124,6 +124,8 @@ codeunit 6184890 "NPR FR Audit Subscribers"
         if not FRAuditMgt.IsEnabled(POSUnit."POS Audit Profile") then
             exit;
 
+        TestPOSUnitAuditLogEnabled(POSUnit."No.");
+
         POSEntry.Get(POSWorkshiftCheckpoint."POS Entry No.");
         FRAuditSetup.Get();
 
@@ -263,6 +265,51 @@ codeunit 6184890 "NPR FR Audit Subscribers"
             ProcessingValue := Format(POSEntryOutputLog2.Count())
         else
             ProcessingValue := Format(POSEntryOutputLog2.Count() - 1);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale", 'OnAttemptEndSale', '', false, false)]
+    local procedure CheckAuditLogEnabledBeforeEndSale(SalePOS: Record "NPR POS Sale")
+    begin
+        TestPOSUnitAuditLogEnabled(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POSAction: Cancel Sale B", 'OnBeforeCancelSale', '', false, false)]
+    local procedure CheckAuditLogEnabledBeforeCancelSale(SalePOS: Record "NPR POS Sale")
+    begin
+        TestPOSUnitAuditLogEnabled(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR Sales Doc. Exp. Mgt Public", 'CreateSalesHeaderOnBeforeSalesHeaderModify', '', false, false)]
+    local procedure CheckAuditLogEnabledBeforeSalesDocExport(var SalesHeader: Record "Sales Header"; var SalePOS: Record "NPR POS Sale")
+    begin
+        TestPOSUnitAuditLogEnabled(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Create Entry", 'OnBeforeCreatePOSEntry', '', false, false)]
+    local procedure CheckAuditLogEnabledBeforePOSEntry(var SalePOS: Record "NPR POS Sale")
+    begin
+        TestPOSUnitAuditLogEnabled(SalePOS."Register No.");
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Create Entry", 'OnBeforeCreatePOSEntryFromExternalPOSSale', '', false, false)]
+    local procedure CheckAuditLogEnabledBeforeExternalSale(var ExtSalePOS: Record "NPR External POS Sale")
+    begin
+        TestPOSUnitAuditLogEnabled(ExtSalePOS."Register No.");
+    end;
+
+    local procedure TestPOSUnitAuditLogEnabled(POSUnitNo: Code[10])
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSUnit: Record "NPR POS Unit";
+        FRAuditMgt: Codeunit "NPR FR Audit Mgt.";
+    begin
+        POSUnit.SetLoadFields("POS Audit Profile");
+        if not POSUnit.Get(POSUnitNo) then
+            exit;
+        POSAuditProfile.SetLoadFields("Audit Handler", "Audit Log Enabled");
+        if not POSAuditProfile.Get(POSUnit."POS Audit Profile") then
+            exit;
+        FRAuditMgt.TestAuditLogEnabled(POSAuditProfile);
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale", 'OnAfterValidateSaleBeforeEnd', '', false, false)]

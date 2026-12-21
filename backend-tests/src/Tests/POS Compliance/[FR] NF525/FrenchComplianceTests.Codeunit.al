@@ -151,6 +151,370 @@ codeunit 85039 "NPR French Compliance Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure LoginSetupCheckFailsWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        FRSetupCheck: Codeunit "NPR FR Setup Check";
+    begin
+        // [Scenario] The FR login setup check refuses a POS unit whose audit log was switched off without validation
+
+        // [Given] A FR POS session whose setup check passes
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSession(_POSSession, _POSUnit, _Salesperson);
+        FRSetupCheck.RunCheck();
+
+        // [When] The audit log is switched off directly in the database and the login setup check runs
+        SetAuditLogEnabled(false);
+        asserterror FRSetupCheck.RunCheck();
+
+        // [Then] It fails on the audit log setting
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleCannotStartWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+    begin
+        // [Scenario] A FR POS unit that is already logged in cannot start a new sale once the audit log is switched off
+
+        // [Given] A logged in FR POS session
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSession(_POSSession, _POSUnit, _Salesperson);
+
+        // [When] The audit log is switched off directly in the database and a new sale is started
+        SetAuditLogEnabled(false);
+        asserterror _POSSession.StartTransaction();
+
+        // [Then] The sale is refused
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleCannotBeResumedWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        // [Scenario] An unfinished sale on a FR POS unit cannot be resumed once the audit log is switched off
+
+        // [Given] A FR POS session with an unfinished sale
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        Commit();
+
+        // [When] The audit log is switched off directly in the database and the sale is resumed
+        SetAuditLogEnabled(false);
+        NPRLibraryPOSMock.InitializePOSSession(_POSSession, _POSUnit, _Salesperson);
+        asserterror _POSSession.ResumeTransaction(SalePOS);
+
+        // [Then] Resuming the sale is refused
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OpenSaleCannotEndWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        // [Scenario] A sale that was already open on a FR POS unit cannot be ended once the audit log is switched off
+
+        // [Given] A FR POS session with an open sale that has an item line
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        NPRLibraryPOSMock.CreateItemLine(_POSSession, _Item."No.", 1);
+
+        // [When] The audit log is switched off directly in the database and the sale is paid
+        SetAuditLogEnabled(false);
+        asserterror NPRLibraryPOSMock.PayAndTryEndSaleAndStartNew(_POSSession, _POSPaymentMethod.Code, _Item."Unit Price", '');
+
+        // [Then] The sale is refused and no POS entry is created for it
+        // RecordIsEmpty is the real check: without the end-of-sale and POS entry checks the sale is committed first,
+        // and starting the next sale then raises the same error, so ExpectedError alone would still pass.
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        POSEntry.SetRange("Document No.", SalePOS."Sales Ticket No.");
+        Assert.RecordIsEmpty(POSEntry);
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSaleAttemptIsRefusedWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        // [Scenario] An attempt to end an unpaid FR sale is refused once the audit log is switched off
+        // The sale is unpaid, so the attempt never reaches POS entry creation and only the end-sale check can raise the error
+
+        // [Given] A FR POS session with an open, unpaid sale that has an item line
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        NPRLibraryPOSMock.CreateItemLine(_POSSession, _Item."No.", 1);
+
+        // [When] The audit log is switched off directly in the database and the sale is asked to end
+        SetAuditLogEnabled(false);
+        asserterror POSSaleWrapper.TryEndSale(_POSSession);
+
+        // [Then] The attempt is refused
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('PageHandler_POSPaymentBinCheckpoint_LookupOK')]
+    procedure ZReportIsRefusedWhenAuditLogIsDisabled()
+    var
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        POSWorkshiftCheckpoint: Codeunit "NPR POS Workshift Checkpoint";
+        BalancingEntryCount: Integer;
+    begin
+        // [Scenario] A Z-report on a FR POS unit is refused once the audit log is switched off, so no balancing entry is written without a signed grand total
+
+        // [Given] A FR POS unit that has sold at least one receipt
+        InitializeData();
+        DoItemSale();
+        POSEntry.SetRange("POS Unit No.", _POSUnit."No.");
+        POSEntry.SetRange("Entry Type", POSEntry."Entry Type"::Balancing);
+        BalancingEntryCount := POSEntry.Count();
+
+        // [When] The audit log is switched off directly in the database and the Z-report is run
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        SetAuditLogEnabled(false);
+        asserterror POSWorkshiftCheckpoint.EndWorkshift(1, _POSUnit."No.", 0);
+
+        // [Then] The Z-report is refused and no balancing entry is created
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        Assert.AreEqual(BalancingEntryCount, POSEntry.Count(), 'No balancing entry may be created while the audit log is off');
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ExternalSaleIsNotConvertedWhenAuditLogIsDisabled()
+    var
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        ExternalPOSSale: Record "NPR External POS Sale";
+        ExternalPOSSaleLine: Record "NPR External POS Sale Line";
+        ExtPOSSaleConverter: Codeunit "NPR Ext. POS Sale Converter";
+    begin
+        // [Scenario] An external POS sale for a FR POS unit is not converted to a POS entry once the audit log is switched off
+
+        // [Given] A balanced external POS sale for the FR POS unit
+        InitializeData();
+        ExternalPOSSale.Init();
+        ExternalPOSSale."Register No." := _POSUnit."No.";
+        ExternalPOSSale."POS Store Code" := _POSUnit."POS Store Code";
+        ExternalPOSSale."Sales Ticket No." := 'FRAUDITEXT1';
+        ExternalPOSSale."Salesperson Code" := _Salesperson.Code;
+        ExternalPOSSale.Date := Today();
+        ExternalPOSSale."Start Time" := Time();
+        ExternalPOSSale.Insert();
+
+        ExternalPOSSaleLine.Init();
+        ExternalPOSSaleLine."External POS Sale Entry No." := ExternalPOSSale."Entry No.";
+        ExternalPOSSaleLine."Register No." := ExternalPOSSale."Register No.";
+        ExternalPOSSaleLine."Sales Ticket No." := ExternalPOSSale."Sales Ticket No.";
+        ExternalPOSSaleLine."Line No." := 10000;
+        ExternalPOSSaleLine."Line Type" := ExternalPOSSaleLine."Line Type"::Item;
+        ExternalPOSSaleLine."No." := _Item."No.";
+        ExternalPOSSaleLine.Description := _Item.Description;
+        ExternalPOSSaleLine.Quantity := 1;
+        ExternalPOSSaleLine."Unit Price" := _Item."Unit Price";
+        ExternalPOSSaleLine."Amount Including VAT" := _Item."Unit Price";
+        ExternalPOSSaleLine.Insert();
+
+        ExternalPOSSaleLine."Line No." := 20000;
+        ExternalPOSSaleLine."Line Type" := ExternalPOSSaleLine."Line Type"::"POS Payment";
+        ExternalPOSSaleLine."Payment Type" := ExternalPOSSaleLine."Payment Type"::Cash;
+        ExternalPOSSaleLine."No." := _POSPaymentMethod.Code;
+        ExternalPOSSaleLine.Description := _POSPaymentMethod.Description;
+        ExternalPOSSaleLine.Quantity := 0;
+        ExternalPOSSaleLine."Unit Price" := 0;
+        ExternalPOSSaleLine."Amount Including VAT" := _Item."Unit Price";
+        ExternalPOSSaleLine.Insert();
+
+        // [When] The audit log is switched off directly in the database and the external sale is converted
+        SetAuditLogEnabled(false);
+
+        // [Then] The conversion is refused on the audit log setting and no POS entry is created
+        Assert.IsFalse(ExtPOSSaleConverter.Run(ExternalPOSSale), 'External POS sale must not be converted while the audit log is off');
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        POSEntry.SetRange("Document No.", ExternalPOSSale."Sales Ticket No.");
+        Assert.RecordIsEmpty(POSEntry);
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RestaurantSaleCancelKeepsWaiterPadLinesWhenAuditLogIsDisabled()
+    var
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        ActionCancelSale: Codeunit "NPR POSAction: Cancel Sale B";
+    begin
+        // [Scenario] Cancelling a FR restaurant sale is refused before the saved waiter pad lines are touched once the audit log is switched off
+
+        // [Given] A FR POS sale pre-set to a waiter pad with an unsent, unbilled line owned by the sale
+        InitializeData();
+        StartSaleOnWaiterPad(SalePOS, WaiterPadLine);
+
+        // [When] The audit log is switched off directly in the database and the sale is cancelled
+        SetAuditLogEnabled(false);
+        asserterror ActionCancelSale.CancelSale();
+
+        // [Then] The cancellation is refused and the waiter pad line is still there
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        Assert.IsTrue(WaiterPadLine.Get(WaiterPadLine."Waiter Pad No.", WaiterPadLine."Line No."), 'The waiter pad line must not be deleted when the cancellation is refused');
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure RestaurantSaleCancelOnLogoutKeepsWaiterPadLinkWhenAuditLogIsDisabled()
+    var
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSResumeSaleMgt: Codeunit "NPR POS Resume Sale Mgt.";
+        WaiterPadNo: Code[20];
+    begin
+        // [Scenario] Cancelling an open FR restaurant sale on logout is refused before the sale is detached from its waiter pad once the audit log is switched off
+
+        // [Given] A FR POS sale pre-set to a waiter pad with an unsent, unbilled line owned by the sale
+        InitializeData();
+        StartSaleOnWaiterPad(SalePOS, WaiterPadLine);
+        WaiterPadNo := SalePOS."NPRE Pre-Set Waiter Pad No.";
+
+        // [When] The audit log is switched off directly in the database and the sale is cancelled the way logout does it
+        SetAuditLogEnabled(false);
+        asserterror POSResumeSaleMgt.DoCancelSale(SalePOS, _POSSession);
+
+        // [Then] The cancellation is refused and the sale is still linked to its waiter pad
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        SalePOS.Find();
+        Assert.AreEqual(WaiterPadNo, SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale must stay linked to its waiter pad when the cancellation is refused');
+        WaiterPadLine.Find();
+        Assert.AreEqual(SalePOS.SystemId, WaiterPadLine."Sale Retail ID", 'The waiter pad line must stay linked to the sale when the cancellation is refused');
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SalesDocExportIsRefusedBeforeTheSalesDocumentIsCreatedWhenAuditLogIsDisabled()
+    var
+        Assert: Codeunit "Assert";
+        Customer: Record Customer;
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        POSPostingProfile: Record "NPR POS Posting Profile";
+        SalePOS: Record "NPR POS Sale";
+        SalesHeader: Record "Sales Header";
+        LibrarySales: Codeunit "Library - Sales";
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        SelectCustomerAction: Codeunit "NPR POS Action: Cust. Select-B";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        SalesDocExpMgt: Codeunit "NPR Sales Doc. Exp. Mgt.";
+    begin
+        // [Scenario] An open FR sale cannot be exported to a sales document once the audit log is switched off, and nothing is committed first
+
+        // [Given] A FR POS sale with a customer and an item line
+        InitializeData();
+        _POSStore.GetProfile(POSPostingProfile);
+        LibrarySales.CreateCustomer(Customer);
+        Customer."VAT Bus. Posting Group" := POSPostingProfile."VAT Bus. Posting Group";
+        Customer.Modify();
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        NPRLibraryPOSMock.CreateItemLine(_POSSession, _Item."No.", 1);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        SelectCustomerAction.AttachCustomer(SalePOS, '', 0, Customer."No.", false);
+        POSSaleWrapper.RefreshCurrent();
+        Commit();
+
+        // [When] The audit log is switched off directly in the database and the sale is exported to a sales order
+        SetAuditLogEnabled(false);
+        SalesDocExpMgt.SetAsk(false);
+        SalesDocExpMgt.SetPrint(false);
+        SalesDocExpMgt.SetDocumentTypeOrder();
+        asserterror SalesDocExpMgt.ProcessPOSSale(POSSaleWrapper);
+
+        // [Then] The export is refused, no sales document or POS entry is created and the POS sale stays open
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        SalesHeader.SetRange("Sell-to Customer No.", Customer."No.");
+        Assert.RecordIsEmpty(SalesHeader);
+        POSEntry.SetRange("Document No.", SalePOS."Sales Ticket No.");
+        Assert.RecordIsEmpty(POSEntry);
+        Assert.IsTrue(SalePOS.Find(), 'The POS sale must stay open when the export is refused');
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CreditSaleEntryIsNotCreatedWhenAuditLogIsDisabled()
+    var
+        Assert: Codeunit "Assert";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        SalesHeader: Record "Sales Header";
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        POSCreateEntry: Codeunit "NPR POS Create Entry";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        // [Scenario] A credit sale POS entry, as written when a payment reservation is finalized against a sales document, is not created for a FR POS unit once the audit log is switched off
+
+        // [Given] An open FR POS sale with an item line
+        InitializeData();
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        NPRLibraryPOSMock.CreateItemLine(_POSSession, _Item."No.", 1);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        Commit();
+
+        // [When] The audit log is switched off directly in the database and a credit sale POS entry is created for the sale
+        SetAuditLogEnabled(false);
+        asserterror POSCreateEntry.CreatePOSEntryForCreatedSalesDocument(SalePOS, SalesHeader, false, false, false, false, false);
+
+        // [Then] It is refused and no POS entry is created
+        Assert.ExpectedError(POSAuditProfile.FieldCaption("Audit Log Enabled"));
+        POSEntry.SetRange("Document No.", SalePOS."Sales Ticket No.");
+        Assert.RecordIsEmpty(POSEntry);
+        _FRAuditMgt.Destruct();
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure ReprintSignature()
     var
         NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
@@ -968,8 +1332,52 @@ codeunit 85039 "NPR French Compliance Tests"
             _Initialized := true;
         end;
 
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        if not POSAuditProfile."Audit Log Enabled" then begin
+            POSAuditProfile."Audit Log Enabled" := true;
+            POSAuditProfile.Modify();
+        end;
         POSAuditLog.DeleteAll(true); //Clean in between tests        
         POSAuditLogMgt.InitializeLog(_POSUnit."No.");
+        Commit();
+    end;
+
+    local procedure StartSaleOnWaiterPad(var SalePOS: Record "NPR POS Sale"; var WaiterPadLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        Restaurant: Record "NPR NPRE Restaurant";
+        Seating: Record "NPR NPRE Seating";
+        SeatingLocation: Record "NPR NPRE Seating Location";
+        ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        LibraryRestaurant: Codeunit "NPR Library - Restaurant";
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+    begin
+        LibraryRestaurant.CreateServiceFlowProfile(ServiceFlowProfile);
+        LibraryRestaurant.CreateRestaurant(Restaurant, ServiceFlowProfile.Code);
+        LibraryRestaurant.CreateSeatingLocation(SeatingLocation, Restaurant.Code);
+        LibraryRestaurant.CreateSeating(Seating, SeatingLocation.Code);
+        LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, WaiterPad);
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        SalePOS."NPRE Pre-Set Waiter Pad No." := WaiterPad."No.";
+        SalePOS."NPRE Pre-Set Seating Code" := Seating.Code;
+        POSSaleWrapper.Refresh(SalePOS);
+        POSSaleWrapper.Modify(true, false);
+        POSSaleWrapper.GetCurrentSale(SalePOS);
+        LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", _Item."No.", 1, 0, WaiterPadLine);
+        WaiterPadLine."Sale Retail ID" := SalePOS.SystemId;
+        WaiterPadLine.Modify();
+        Commit();
+    end;
+
+    local procedure SetAuditLogEnabled(Enabled: Boolean)
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+    begin
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Log Enabled" := Enabled;
+        POSAuditProfile.Modify();
         Commit();
     end;
 

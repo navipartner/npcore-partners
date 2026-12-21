@@ -21,6 +21,7 @@ codeunit 6059872 "NPR POSAction: Cancel Sale B"
     begin
         POSSession.GetSale(POSSale);
         POSSale.GetCurrentSale(SalePOS);
+        CheckSaleCanBeCancelled(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." <> '' then begin
             WaiterPad.Get(SalePOS."NPRE Pre-Set Waiter Pad No.");
             WaiterPadPOSMgt.CleanupWaiterPadOnSaleCancel(SalePOS, WaiterPad);  //Includes commit
@@ -48,6 +49,11 @@ codeunit 6059872 "NPR POSAction: Cancel Sale B"
         POSSale.Refresh(SalePOS);
         POSSale.Modify(false, false);
         exit(POSSale.TryEndSale(POSSession, false));
+    end;
+
+    internal procedure CheckSaleCanBeCancelled(SalePOS: Record "NPR POS Sale")
+    begin
+        OnBeforeCancelSale(SalePOS);
     end;
 
     procedure CheckSaleBeforeCancel(Sale: Codeunit "NPR POS Sale")
@@ -99,6 +105,11 @@ codeunit 6059872 "NPR POSAction: Cancel Sale B"
                     until SalesLine.Next() = 0;
             end;
         until SaleLinePOS.Next() = 0;
+    end;
+
+    [InternalEvent(false)]
+    local procedure OnBeforeCancelSale(SalePOS: Record "NPR POS Sale")
+    begin
     end;
 
     [IntegrationEvent(false, false)]

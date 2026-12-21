@@ -185,10 +185,12 @@
 
     local procedure TryCancelSale(SalePOS: Record "NPR POS Sale"; POSSession: Codeunit "NPR POS Session") Success: Boolean
     var
+        POSActionCancelSaleB: Codeunit "NPR POSAction: Cancel Sale B";
         POSTryCancelSale: Codeunit "NPR POS Try Resume&CancelSale";
         WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
         Position: Integer;
     begin
+        POSActionCancelSaleB.CheckSaleCanBeCancelled(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." <> '' then begin
             WaiterPadPOSMgt.ClearSaleHdrNPREPresetFields(SalePOS, true);
             Commit();
