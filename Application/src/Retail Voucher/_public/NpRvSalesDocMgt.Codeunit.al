@@ -570,13 +570,7 @@
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnBeforePostLines', '', true, false)]
     local procedure OnBeforePostCommitSalesDoc(SalesHeader: Record "Sales Header")
     var
-        NoSeriesLine: Record "No. Series Line";
         NpRvSalesLine: Record "NPR NpRv Sales Line";
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        NoSeriesMgt: Codeunit "No. Series";
-#ELSE
-        NoSeriesMgt: Codeunit NoSeriesManagement;
-#ENDIF
         PostingNo: Code[20];
     begin
         if not SalesHeader.Invoice then
@@ -594,16 +588,10 @@
         if NpRvSalesLine.IsEmpty then
             exit;
 
+        // Sales-Post leaves "Posting No." blank only when the document is posted under its own number.
         PostingNo := SalesHeader."Posting No.";
-        if PostingNo = '' then begin
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-            NoSeriesMgt.GetNoSeriesLine(NoSeriesLine, SalesHeader."Posting No. Series", 0D, false);
-#ELSE
-            NoSeriesMgt.SetNoSeriesLineFilter(NoSeriesLine, SalesHeader."Posting No. Series", 0D);
-            NoSeriesLine.FindLast();
-#ENDIF
-            PostingNo := NoSeriesLine."Last No. Used";
-        end;
+        if PostingNo = '' then
+            PostingNo := SalesHeader."No.";
         NpRvSalesLine.ModifyAll("Posting No.", PostingNo);
         NpRvSalesLine.ModifyAll("Sale Date", SalesHeader."Posting Date");
     end;

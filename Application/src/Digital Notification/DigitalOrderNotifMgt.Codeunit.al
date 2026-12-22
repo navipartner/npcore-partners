@@ -311,6 +311,7 @@ codeunit 6150961 "NPR Digital Order Notif. Mgt."
     var
         NPDesignerManifestFacade: Codeunit "NPR NPDesignerManifestFacade";
         Context: Codeunit "NPR DigNotif Manifest Context";
+        VoucherProcessor: Codeunit "NPR DigNotif Voucher Impl";
         ManifestId, NullGuid : Guid;
     begin
         if TempHeaderBuffer."Recipient E-mail" = '' then
@@ -329,7 +330,10 @@ codeunit 6150961 "NPR Digital Order Notif. Mgt."
             NPDesignerManifestFacade.SetPreferredRenderingLanguage(ManifestId, TempHeaderBuffer."Language Code");
 
         Context.Initialize(ManifestId, _DigitalNotifSetup);
-        ProcessSalesDocumentLines(TempHeaderBuffer, TempLineBuffer, Context);
+        // The lines of a credit memo are what the customer gave back. Only the voucher the refund created is worth sending.
+        if TempHeaderBuffer."Document Type" <> TempHeaderBuffer."Document Type"::"Credit Memo" then
+            ProcessSalesDocumentLines(TempHeaderBuffer, TempLineBuffer, Context);
+        VoucherProcessor.ProcessVouchersIssuedByPayment(TempHeaderBuffer, Context);
 
         case Context.AssetsAdded() of
             0:
@@ -448,19 +452,18 @@ codeunit 6150961 "NPR Digital Order Notif. Mgt."
         if TempHeaderBuffer."Document Type" = TempHeaderBuffer."Document Type"::"Ecom Sales Document" then
             exit(IdentifyEcomLineAssetType(TempLineBuffer."Is Wallet", TempLineBuffer."Ecom Line Subtype"));
 
-        // Magento / Shopify (Invoice / Credit Memo): identify voucher via voucher entries, member card / ticket via item setup.
+        // What a credit memo takes back is no longer a digital asset of the customer.
+        if TempHeaderBuffer."Document Type" = TempHeaderBuffer."Document Type"::"Credit Memo" then
+            exit(AssetType::None);
+
+        // Magento / Shopify invoice: identify voucher via voucher entries, member card / ticket via item setup.
         NpRvVoucherEntry.SetCurrentKey("Entry Type", "Document Type", "Document No.");
         NpRvVoucherEntry.SetFilter("Entry Type", '%1|%2',
             NpRvVoucherEntry."Entry Type"::"Issue Voucher",
             NpRvVoucherEntry."Entry Type"::"Top-up");
 
-        case TempHeaderBuffer."Document Type" of
-            TempHeaderBuffer."Document Type"::Invoice:
-                NpRvVoucherEntry.SetRange("Document Type", NpRvVoucherEntry."Document Type"::Invoice);
-            TempHeaderBuffer."Document Type"::"Credit Memo":
-                NpRvVoucherEntry.SetRange("Document Type", NpRvVoucherEntry."Document Type"::"Credit Memo");
-        end;
-
+        if TempHeaderBuffer."Document Type" = TempHeaderBuffer."Document Type"::Invoice then
+            NpRvVoucherEntry.SetRange("Document Type", NpRvVoucherEntry."Document Type"::Invoice);
         NpRvVoucherEntry.SetRange("Document No.", TempHeaderBuffer."Posted Document No.");
         NpRvVoucherEntry.SetRange("Document Line No.", TempLineBuffer."Line No.");
         if not NpRvVoucherEntry.IsEmpty() then

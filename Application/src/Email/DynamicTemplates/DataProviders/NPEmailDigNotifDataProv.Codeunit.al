@@ -142,6 +142,10 @@ codeunit 6248185 "NPR NPEmailDigNotifDataProv" implements "NPR IDynamicTemplateD
         if StrLen(OrderID) > MaxStrLen(TicketReservationRequest."External Order No.") then
             OrderID := '';
 
+        // The tickets of the order are what a credit memo refunds.
+        if NotifEntry."Document Type" = NotifEntry."Document Type"::"Credit Memo" then
+            OrderID := '';
+
         if OrderID <> '' then begin
             TicketReservationRequest.SetRange("External Order No.", OrderID);
             TicketReservationRequest.SetRange("Request Status", TicketReservationRequest."Request Status"::CONFIRMED);

@@ -493,27 +493,21 @@
 
     #region Sales Doc posting
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnAfterPostSalesLines', '', true, false)]
-    local procedure InsertRefundPaymentLinesSalesCrMemo(var SalesHeader: Record "Sales Header")
+    local procedure InsertRefundPaymentLinesSalesCrMemo(var SalesHeader: Record "Sales Header"; var SalesCrMemoHeader: Record "Sales Cr.Memo Header")
     begin
         if not SalesHeader.IsCreditDocType() then
             exit;
         if (not SalesHeader.Invoice) and (SalesHeader."Document Type" = SalesHeader."Document Type"::"Return Order") then
             exit;
 
-        InsertRefundPaymentLines(SalesHeader);
+        InsertRefundPaymentLines(SalesHeader, SalesCrMemoHeader."No.");
     end;
 
-    local procedure InsertRefundPaymentLines(var SalesHeader: Record "Sales Header")
+    local procedure InsertRefundPaymentLines(var SalesHeader: Record "Sales Header"; DocNo: Code[20])
     var
         PaymentLine: Record "NPR Magento Payment Line";
         PaymentLine2: Record "NPR Magento Payment Line";
         DirectGiftCards: Codeunit "NPR Spfy Direct Gift Card Mgt.";
-        NoSeriesLine: Record "No. Series Line";
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        NoSeriesMgt: Codeunit "No. Series";
-#ELSE
-        NoSeriesMgt: Codeunit NoSeriesManagement;
-#ENDIF
 #IF NOT BC17
         SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
 #ENDIF
@@ -522,7 +516,6 @@
         PointsPaymentAmount: Decimal;
         TotalAmountInclVAT: Decimal;
         HasPoints: Boolean;
-        DocNo: Code[20];
     begin
         if not HasMagentoPayment(Database::"Sales Header", SalesHeader."Document Type", SalesHeader."No.", PaymentLine) then
             exit;
@@ -535,16 +528,6 @@
 
         if HasPoints then
             TotalAmountInclVAT += PointsPaymentAmount;
-        DocNo := SalesHeader."Posting No.";
-        if DocNo = '' then begin
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-            NoSeriesMgt.GetNoSeriesLine(NoSeriesLine, SalesHeader."Posting No. Series", 0D, false);
-#ELSE
-            NoSeriesMgt.SetNoSeriesLineFilter(NoSeriesLine, SalesHeader."Posting No. Series", 0D);
-            NoSeriesLine.FindLast();
-#ENDIF
-            DocNo := NoSeriesLine."Last No. Used";
-        end;
 
         RefundAmt := 0;
         PaymentLine.SetRange(Posted, false);
@@ -592,31 +575,24 @@
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnAfterPostSalesLines', '', true, false)]
-    local procedure InsertPaymentLinesSalesInvoice(var SalesHeader: Record "Sales Header")
+    local procedure InsertPaymentLinesSalesInvoice(var SalesHeader: Record "Sales Header"; var SalesInvoiceHeader: Record "Sales Invoice Header")
     begin
         if not (SalesHeader."Document Type" in [SalesHeader."Document Type"::Order, SalesHeader."Document Type"::Invoice]) then
             exit;
         if (not SalesHeader.Invoice) and (SalesHeader."Document Type" = SalesHeader."Document Type"::Order) then
             exit;
         AdjustPaymentAmount(SalesHeader);
-        InsertPaymentLines(SalesHeader);
+        InsertPaymentLines(SalesHeader, SalesInvoiceHeader."No.");
     end;
 
-    local procedure InsertPaymentLines(var SalesHeader: Record "Sales Header")
+    local procedure InsertPaymentLines(var SalesHeader: Record "Sales Header"; DocNo: Code[20])
     var
         PaymentLine: Record "NPR Magento Payment Line";
-        NoSeriesLine: Record "No. Series Line";
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-        NoSeriesMgt: Codeunit "No. Series";
-#ELSE
-        NoSeriesMgt: Codeunit NoSeriesManagement;
-#ENDIF
         NpRvSalesDocMgt: Codeunit "NPR NpRv Sales Doc. Mgt.";
         PaymentAmt: Decimal;
         PointsPaymentAmount: Decimal;
         TotalAmountInclVAT: Decimal;
         RefundPaymentsAmount: Decimal;
-        DocNo: Code[20];
         HasVouchers: Boolean;
         HasPoints: Boolean;
         HasPaymentsAndRefunds: Boolean;
@@ -640,17 +616,6 @@
 
         if HasPaymentsAndRefunds then
             RefundPaymentsAmount := GetRefundPaymentsAmount(Database::"Sales Header", SalesHeader."Document Type", SalesHeader."No.");
-
-        DocNo := SalesHeader."Posting No.";
-        if DocNo = '' then begin
-#IF NOT (BC17 OR BC18 OR BC19 OR BC20 OR BC21 OR BC22 OR BC23)
-            NoSeriesMgt.GetNoSeriesLine(NoSeriesLine, SalesHeader."Posting No. Series", 0D, false);
-#ELSE
-            NoSeriesMgt.SetNoSeriesLineFilter(NoSeriesLine, SalesHeader."Posting No. Series", 0D);
-            NoSeriesLine.FindLast();
-#ENDIF
-            DocNo := NoSeriesLine."Last No. Used";
-        end;
 
         // Vouchers that cannot keep a remainder are moved whole, so the document must be posted in full (see CheckIfTotalPaymentWhenVoucherInUse).
         if HasVouchers then
