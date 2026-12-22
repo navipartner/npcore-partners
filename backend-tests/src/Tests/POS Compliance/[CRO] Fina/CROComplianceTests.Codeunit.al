@@ -17,6 +17,55 @@ codeunit 85163 "NPR CRO Compliance Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesLegacyFunctionAppWhenFlexFlagIsMissing()
+    var
+        FeatureFlag: Record "NPR Feature Flag";
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+    begin
+        // [Scenario] A tenant that never received the ConfigCat flag keeps calling the legacy CRO fiscalization gateway
+        // [Given] No row for the flex gateway feature flag
+        if FeatureFlag.Get('useFlexFiscalGateways') then
+            FeatureFlag.Delete();
+
+        // [Then] The legacy base URL is used
+        _Assert.AreEqual('https://cro-fiscalization-gateway.azurewebsites.net/api/', CROAuditMgt.GetFiscalGatewayBaseUrl(), 'A missing flag must keep the legacy CRO gateway URL.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesLegacyFunctionAppWhenFlexFlagIsOff()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+        LibraryFeatureFlags: Codeunit "NPR Library - Feature Flags";
+    begin
+        // [Scenario] The flex gateway flag is off, so the legacy CRO fiscalization gateway is used
+        // [Given] The flex gateway feature flag is false
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', false);
+
+        // [Then] The legacy base URL is used
+        _Assert.AreEqual('https://cro-fiscalization-gateway.azurewebsites.net/api/', CROAuditMgt.GetFiscalGatewayBaseUrl(), 'Flag off must keep the legacy CRO gateway URL.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesFlexFunctionAppWhenFlexFlagIsOn()
+    var
+        CROAuditMgt: Codeunit "NPR CRO Audit Mgt.";
+        LibraryFeatureFlags: Codeunit "NPR Library - Feature Flags";
+    begin
+        // [Scenario] The flex gateway flag is on, so calls go to the Flex Consumption function app
+        // [Given] The flex gateway feature flag is true
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', true);
+
+        // [Then] The flex base URL is used
+        _Assert.AreEqual('https://cro-fiscal-gateway-flex-grh9e5cmh3edbngv.westeurope-01.azurewebsites.net/api/', CROAuditMgt.GetFiscalGatewayBaseUrl(), 'Flag on must use the flex CRO gateway URL.');
+
+        // [Cleanup] Leave the flag off for the rest of the codeunit
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', false);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure NormalPOSSaleFiscalization()
     var
         CROPOSAuditLogAuxInfo: Record "NPR CRO POS Aud. Log Aux. Info";

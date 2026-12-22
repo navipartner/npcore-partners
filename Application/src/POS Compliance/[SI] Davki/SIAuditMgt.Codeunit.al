@@ -891,7 +891,6 @@ codeunit 6151546 "NPR SI Audit Mgt."
         RequestMessage: HttpRequestMessage;
         InStr: InStream;
         RequestMessageLbl: Label '{"certificateBase64": "%1","certificatePass": "%2","methodType": "%3", "URLToSend": "%4", "contentToSign": "%5"}', Locked = true;
-        SignAndSendXMLAzureFunctionURLLbl: Label 'https://slo-fiscal-gateway.azurewebsites.net/api/SignAndSend?code=', Locked = true;
         CertBase64: Text;
         Url: Text;
         XMLDocText: Text;
@@ -908,7 +907,7 @@ codeunit 6151546 "NPR SI Audit Mgt."
         Content.WriteFrom(XMLDocText);
         Content.GetHeaders(Headers);
         SetHeader(Headers, 'Content-Type', 'application/json');
-        Url := SignAndSendXMLAzureFunctionURLLbl + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceSISignAndSend');
+        Url := GetFiscalGatewayBaseUrl() + 'SignAndSend?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceSISignAndSend');
 
         RequestMessage.SetRequestUri(Url);
         RequestMessage.Method('POST');
@@ -926,7 +925,6 @@ codeunit 6151546 "NPR SI Audit Mgt."
         RequestMessage: HttpRequestMessage;
         InStr: InStream;
         RequestMessageLbl: Label '{"certificateBase64": "%1","certificatePass": "%2","baseValue": "%3"}', Locked = true;
-        SignZOIAzureFunctionURLLbl: Label 'https://slo-fiscal-gateway.azurewebsites.net/api/GenerateZOI?code=', Locked = true;
         CertBase64: Text;
         Url: Text;
         XMLDocText: Text;
@@ -949,13 +947,29 @@ codeunit 6151546 "NPR SI Audit Mgt."
         if IsHandled then
             exit(true);
 
-        Url := SignZOIAzureFunctionURLLbl + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceSIGenerateZOI');
+        Url := GetFiscalGatewayBaseUrl() + 'GenerateZOI?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceSIGenerateZOI');
         RequestMessage.SetRequestUri(Url);
         RequestMessage.Method('POST');
         RequestMessage.Content(Content);
         RequestMessage.GetHeaders(Headers);
 
         exit(SendHttpRequest(RequestMessage, ResponseText, false));
+    end;
+
+    internal procedure FlexFiscalGatewayFeatureFlag(): Text[50]
+    begin
+        exit('useFlexFiscalGateways');
+    end;
+
+    internal procedure GetFiscalGatewayBaseUrl(): Text
+    var
+        FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
+        FlexGatewayBaseUrlLbl: Label 'https://slo-fiscal-gateway-flex-huafayhfejevdpbb.westeurope-01.azurewebsites.net/api/', Locked = true;
+        LegacyGatewayBaseUrlLbl: Label 'https://slo-fiscal-gateway.azurewebsites.net/api/', Locked = true;
+    begin
+        if FeatureFlagsManagement.IsEnabled(FlexFiscalGatewayFeatureFlag()) then
+            exit(FlexGatewayBaseUrlLbl);
+        exit(LegacyGatewayBaseUrlLbl);
     end;
 
     internal procedure SetHeader(var Headers: HttpHeaders; HeaderName: Text; HeaderValue: Text)

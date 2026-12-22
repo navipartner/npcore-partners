@@ -142,6 +142,7 @@ codeunit 87010 "NPR Prop Feature Initializer"
         EnsureDiscoveredFlag('uiBalancingWindowClose');
         EnsureDiscoveredFlag('uniqueDocumentNoCheck');
         EnsureDiscoveredFlag('useExternalNoInEcommerceFlow');
+        EnsureDiscoveredFlag('useFlexFiscalGateways');
         EnsureDiscoveredFlag('useLanguageAgnosticDataKeys');
         EnsureDiscoveredFlag('usePOSDataRowIds');
         EnsureDiscoveredFlag('useTaxCalculationTypeValueNamesForPosVatAssignment');

@@ -16,6 +16,55 @@ codeunit 85091 "NPR SI Compliance Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesLegacyFunctionAppWhenFlexFlagIsMissing()
+    var
+        FeatureFlag: Record "NPR Feature Flag";
+        SIAuditMgt: Codeunit "NPR SI Audit Mgt.";
+    begin
+        // [Scenario] A tenant that never received the ConfigCat flag keeps calling the legacy SLO fiscal gateway
+        // [Given] No row for the flex gateway feature flag
+        if FeatureFlag.Get('useFlexFiscalGateways') then
+            FeatureFlag.Delete();
+
+        // [Then] The legacy base URL is used
+        _Assert.AreEqual('https://slo-fiscal-gateway.azurewebsites.net/api/', SIAuditMgt.GetFiscalGatewayBaseUrl(), 'A missing flag must keep the legacy SLO gateway URL.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesLegacyFunctionAppWhenFlexFlagIsOff()
+    var
+        SIAuditMgt: Codeunit "NPR SI Audit Mgt.";
+        LibraryFeatureFlags: Codeunit "NPR Library - Feature Flags";
+    begin
+        // [Scenario] The flex gateway flag is off, so the legacy SLO fiscal gateway is used
+        // [Given] The flex gateway feature flag is false
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', false);
+
+        // [Then] The legacy base URL is used
+        _Assert.AreEqual('https://slo-fiscal-gateway.azurewebsites.net/api/', SIAuditMgt.GetFiscalGatewayBaseUrl(), 'Flag off must keep the legacy SLO gateway URL.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure FiscalGatewayUsesFlexFunctionAppWhenFlexFlagIsOn()
+    var
+        SIAuditMgt: Codeunit "NPR SI Audit Mgt.";
+        LibraryFeatureFlags: Codeunit "NPR Library - Feature Flags";
+    begin
+        // [Scenario] The flex gateway flag is on, so calls go to the Flex Consumption function app
+        // [Given] The flex gateway feature flag is true
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', true);
+
+        // [Then] The flex base URL is used
+        _Assert.AreEqual('https://slo-fiscal-gateway-flex-huafayhfejevdpbb.westeurope-01.azurewebsites.net/api/', SIAuditMgt.GetFiscalGatewayBaseUrl(), 'Flag on must use the flex SLO gateway URL.');
+
+        // [Cleanup] Leave the flag off for the rest of the codeunit
+        LibraryFeatureFlags.SetFeatureFlag('useFlexFiscalGateways', false);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure NormalPOSSaleFiscalization()
     var
         SIPOSAuditLogAuxInfo: Record "NPR SI POS Audit Log Aux. Info";

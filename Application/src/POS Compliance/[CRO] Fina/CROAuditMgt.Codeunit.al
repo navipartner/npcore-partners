@@ -1110,7 +1110,7 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         if IsHandled then
             exit(true);
 
-        Url := 'https://cro-fiscalization-gateway.azurewebsites.net/api/SignReceipt?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceCROSignReceipt');
+        Url := GetFiscalGatewayBaseUrl() + 'SignReceipt?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceCROSignReceipt');
         RequestMessage.SetRequestUri(Url);
         RequestMessage.Method('POST');
         RequestMessage.Content(Content);
@@ -1161,12 +1161,28 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         if IsHandled then
             exit(true);
 
-        Url := 'https://cro-fiscalization-gateway.azurewebsites.net/api/GenerateZKI?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceCROGenerateZKI');
+        Url := GetFiscalGatewayBaseUrl() + 'GenerateZKI?code=' + KeyVaultMgt.GetAzureKeyVaultSecret('CompilanceCROGenerateZKI');
         RequestMessage.SetRequestUri(Url);
         RequestMessage.Method('POST');
         RequestMessage.Content(Content);
         RequestMessage.GetHeaders(Headers);
         exit(SendHttpRequest(RequestMessage, ResponseText, true, false));
+    end;
+
+    internal procedure FlexFiscalGatewayFeatureFlag(): Text[50]
+    begin
+        exit('useFlexFiscalGateways');
+    end;
+
+    internal procedure GetFiscalGatewayBaseUrl(): Text
+    var
+        FeatureFlagsManagement: Codeunit "NPR Feature Flags Management";
+        FlexGatewayBaseUrlLbl: Label 'https://cro-fiscal-gateway-flex-grh9e5cmh3edbngv.westeurope-01.azurewebsites.net/api/', Locked = true;
+        LegacyGatewayBaseUrlLbl: Label 'https://cro-fiscalization-gateway.azurewebsites.net/api/', Locked = true;
+    begin
+        if FeatureFlagsManagement.IsEnabled(FlexFiscalGatewayFeatureFlag()) then
+            exit(FlexGatewayBaseUrlLbl);
+        exit(LegacyGatewayBaseUrlLbl);
     end;
 
     internal procedure SetHeader(var Headers: HttpHeaders; HeaderName: Text; HeaderValue: Text)
