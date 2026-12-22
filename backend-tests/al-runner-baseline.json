@@ -596,6 +596,10 @@
           "85020.ItemSaleCashPayment_Z": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85020.ItemSaleForeignCurrencyPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
           "85020.ItemSaleVoucherPayment_Z": "NotRun: out-of-scope: a test of this codeunit, ItemSaleEftPayment_Z, failed after number sequence '<GUID>' was inserted and a test of the codeunit ran a Commit() since its tests began: what the rollback of the failed test leaves of it under TestIsolation = Cod",
+          "85039.MonthlyPeriodArchiveSignature": [
+            "NotRun: out-of-scope: format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`: this `<Comma` element is not pinned for DateTime",
+            "NotRun: out-of-scope: InStream.Length of a stream that holds a call stack text (the length of its untracked frames is not known)"
+          ],
           "85081.SelectContact": "NotRun: out-of-scope: GoToKey on a list that serves its rows from OnFindRecord, with a full window of rows (the rows the client asks for are not implemented)",
           "85100.MergeSimilarLines_LineCarriesAnAttachedComment_ThatLineIsNotMerged": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
           "85109.ApplyPOSInfoActionOnSaleLines": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)",
@@ -614,7 +618,11 @@
           "85376.EndSale_ManyWaiterPadLines_BillsEachOfThemExactlyOnce": "NotRun: out-of-scope: AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)"
         },
         "acceptedFailures": {
-          "85020.ItemSaleEftPayment_Z": "Assert.AreEqual failed. Expected:<18.09> (Decimal). Actual:<72.36> (Decimal). Value of \"Direct Item Net Sales (LCY)\" is not correct.. ran after refused test ItemSaleCashPayment_Z (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)),"
+          "85020.ItemSaleEftPayment_Z": "Assert.AreEqual failed. Expected:<18.09> (Decimal). Actual:<72.36> (Decimal). Value of \"Direct Item Net Sales (LCY)\" is not correct.. ran after refused test ItemSaleCashPayment_Z (AreFieldsLoaded after Clear of a fetched record and a write to it (not pinned)),",
+          "85039.BrokenTicketSignatureChain": [
+            "Assert.IsTrue failed. Validation must happen with error after data tamper ran after refused test MonthlyPeriodArchiveSignature (format string `<Year4>-<Month,2>-<Day,2>T<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2><Second dec.><Comma,.>Z`), refused t",
+            "Assert.IsTrue failed. Validation must happen with error after data tamper ran after refused test MonthlyPeriodArchiveSignature (InStream.Length of a stream that holds a call stack text (the length of its untracked frames is not known)), refused test MonthlyPer"
+          ]
         }
       }
     }
