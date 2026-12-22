@@ -6,7 +6,7 @@
         Text000: Label 'Create Sales in CleanCash';
 
     // Append to Print Receipt
-    local procedure PrintCleanCash(var LinePrintMgt: Codeunit "NPR RP Line Print Mgt."; var PosEntry: Record "NPR POS Entry")
+    internal procedure PrintCleanCash(var LinePrintMgt: Codeunit "NPR RP Line Print Mgt."; var PosEntry: Record "NPR POS Entry")
     var
         CleanCashTransaction: Record "NPR CleanCash Trans. Request";
     begin
@@ -15,12 +15,16 @@
         CleanCashTransaction.SetFilter("Request Send Status", '=%1', CleanCashTransaction."Request Send Status"::COMPLETE);
 
         CleanCashTransaction.SetFilter("Request Type", '=%1', CleanCashTransaction."Request Type"::RegisterSalesReceipt);
-        if (CleanCashTransaction.FindLast()) then
-            PrintCleanCashTransaction(LinePrintMgt, CleanCashTransaction."Entry No.");
+        if (CleanCashTransaction.FindSet()) then
+            repeat
+                PrintCleanCashTransaction(LinePrintMgt, CleanCashTransaction."Entry No.");
+            until (CleanCashTransaction.Next() = 0);
 
         CleanCashTransaction.SetFilter("Request Type", '=%1', CleanCashTransaction."Request Type"::RegisterReturnReceipt);
-        if (CleanCashTransaction.FindLast()) then
-            PrintCleanCashTransaction(LinePrintMgt, CleanCashTransaction."Entry No.");
+        if (CleanCashTransaction.FindSet()) then
+            repeat
+                PrintCleanCashTransaction(LinePrintMgt, CleanCashTransaction."Entry No.");
+            until (CleanCashTransaction.Next() = 0);
     end;
 
     // Append to Print Receipt
@@ -186,6 +190,79 @@
         //The X and Z report grand totals are kept per POS unit, so every unit must close its own day
         if POSUnit.GetProfile(POSEndOfDayProfile) then
             POSEndOfDayProfile.TestField("End of Day Type", POSEndOfDayProfile."End of Day Type"::INDIVIDUAL);
+
+        CheckCleanCashSetupOnLogin(POSUnit);
+    end;
+
+    internal procedure CheckCleanCashSetupOnLogin(POSUnit: Record "NPR POS Unit")
+    var
+        CleanCashSetup: Record "NPR CleanCash Setup";
+    begin
+        if not CleanCashSetup.Get(POSUnit."No.") then
+            exit;
+
+        CleanCashSetup.CheckNoSeriesFitsReceiptId(false);
+    end;
+
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Sale", 'OnBeforeEndSale', '', false, false)]
+    local procedure OnBeforeEndSale(var Sender: Codeunit "NPR POS Sale"; SaleHeader: Record "NPR POS Sale")
+    begin
+        if not IsCleanCashXCCSPComplianceEnabled(SaleHeader."Register No.") then
+            exit;
+
+        CheckReceiptIdsBeforeEndSale(SaleHeader);
+    end;
+
+    internal procedure CheckReceiptIdsBeforeEndSale(SaleHeader: Record "NPR POS Sale")
+    var
+        CleanCashSetup: Record "NPR CleanCash Setup";
+        PositiveGroupTotal: Decimal;
+        NegativeGroupTotal: Decimal;
+        NumbersNeeded: Integer;
+    begin
+        if not CleanCashSetup.Get(SaleHeader."Register No.") then
+            exit;
+
+        CalcReceiptGroupTotals(SaleHeader, PositiveGroupTotal, NegativeGroupTotal);
+        if PositiveGroupTotal <> 0 then
+            NumbersNeeded += 1;
+        if NegativeGroupTotal <> 0 then
+            NumbersNeeded += 1;
+
+        if NumbersNeeded = 0 then
+            exit;
+
+        CleanCashSetup.CheckNextReceiptIdsFit(NumbersNeeded);
+    end;
+
+    local procedure CalcReceiptGroupTotals(SaleHeader: Record "NPR POS Sale"; var PositiveGroupTotal: Decimal; var NegativeGroupTotal: Decimal)
+    var
+        SaleLine: Record "NPR POS Sale Line";
+        EntryQuantity: Decimal;
+        EntryAmount: Decimal;
+    begin
+        SaleLine.SetRange("Register No.", SaleHeader."Register No.");
+        SaleLine.SetRange("Sales Ticket No.", SaleHeader."Sales Ticket No.");
+        SaleLine.SetFilter("Line Type", '%1|%2|%3|%4', SaleLine."Line Type"::Item, SaleLine."Line Type"::"Issue Voucher", SaleLine."Line Type"::Rounding, SaleLine."Line Type"::"GL Payment");
+        SaleLine.SetLoadFields("Line Type", "Gen. Posting Type", Quantity, "Amount Including VAT");
+        if not SaleLine.FindSet() then
+            exit;
+
+        repeat
+            if not ((SaleLine."Line Type" = SaleLine."Line Type"::"GL Payment") and (SaleLine."Gen. Posting Type" = SaleLine."Gen. Posting Type"::Purchase)) then begin
+                EntryQuantity := SaleLine.Quantity;
+                EntryAmount := SaleLine."Amount Including VAT";
+                if SaleLine."Line Type" = SaleLine."Line Type"::Rounding then begin
+                    EntryQuantity := -EntryQuantity;
+                    EntryAmount := -EntryAmount;
+                end;
+
+                if EntryQuantity > 0 then
+                    PositiveGroupTotal += EntryAmount;
+                if EntryQuantity < 0 then
+                    NegativeGroupTotal += EntryAmount;
+            end;
+        until SaleLine.Next() = 0;
     end;
 
     [EventSubscriber(ObjectType::Page, Page::"NPR POS Audit Profiles", 'OnHandlePOSAuditProfileAdditionalSetup', '', true, true)]

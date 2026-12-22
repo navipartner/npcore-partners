@@ -15,20 +15,34 @@
     // This method creates the CleanCash request based on the POS Entry
     procedure StoreReceipt(PosEntry: Record "NPR POS Entry")
     var
-        RequestType: Enum "NPR CleanCash Request Type";
-        RequestEntryNo: Integer;
+        SalesRequestEntryNo: Integer;
+        ReturnRequestEntryNo: Integer;
         ResponseEntryNo: Integer;
-        XccspInterface: Interface "NPR CleanCash XCCSP Interface";
     begin
 
+        CreateReceiptRequests(PosEntry, SalesRequestEntryNo, ReturnRequestEntryNo);
+
+        if (SalesRequestEntryNo <> 0) then
+            HandleRequest(SalesRequestEntryNo, ResponseEntryNo, true);
+
+        if (ReturnRequestEntryNo <> 0) then
+            HandleRequest(ReturnRequestEntryNo, ResponseEntryNo, true);
+    end;
+
+    // Both requests are created before either is sent
+    internal procedure CreateReceiptRequests(PosEntry: Record "NPR POS Entry"; var SalesRequestEntryNo: Integer; var ReturnRequestEntryNo: Integer)
+    var
+        RequestType: Enum "NPR CleanCash Request Type";
+        XccspInterface: Interface "NPR CleanCash XCCSP Interface";
+    begin
         // Negatives and postives need to be on separate transactions
         XccspInterface := RequestType::RegisterSalesReceipt;
-        if (XccspInterface.CreateRequest(PosEntry, RequestType::RegisterSalesReceipt, RequestEntryNo)) then
-            HandleRequest(RequestEntryNo, ResponseEntryNo, true);
+        if (not XccspInterface.CreateRequest(PosEntry, RequestType::RegisterSalesReceipt, SalesRequestEntryNo)) then
+            SalesRequestEntryNo := 0;
 
         XccspInterface := RequestType::RegisterReturnReceipt;
-        if (XccspInterface.CreateRequest(PosEntry, RequestType::RegisterReturnReceipt, RequestEntryNo)) then
-            HandleRequest(RequestEntryNo, ResponseEntryNo, true);
+        if (not XccspInterface.CreateRequest(PosEntry, RequestType::RegisterReturnReceipt, ReturnRequestEntryNo)) then
+            ReturnRequestEntryNo := 0;
     end;
 
     // This method, products the request XML, sends the request and stores the response XML
