@@ -269,6 +269,7 @@
         key(Key1; "Admission Code")
         {
         }
+        key(RowVersion; SystemRowVersion) { }
     }
 
     fieldgroups
