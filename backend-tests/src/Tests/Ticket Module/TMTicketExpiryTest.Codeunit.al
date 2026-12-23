@@ -793,6 +793,108 @@ codeunit 85392 "NPR TM TicketExpiryTest"
     end;
 #endif
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ManualDelete_RegisteredRequestWithTickets_IsRefused()
+    var
+        Assert: Codeunit Assert;
+        Ticket: Record "NPR TM Ticket";
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        Token: Text[100];
+        RegisteredWithTicketsErr: Label 'You cannot delete %1 %2 because its %3 is %4 and tickets were issued from it. To release their capacity, use the Revoke Ticket Request action on the Ticket Request page and then delete the request, or wait until the request expires and is removed automatically.', Locked = true;
+    begin
+        // [SCENARIO] A registered request with issued tickets cannot be deleted by hand: the expire job and the cancel flows find the tickets only through this row, so their capacity would never be released.
+        Initialize();
+
+        // [GIVEN] A registered reservation with issued tickets
+        Token := CreateRegisteredToken();
+        TicketReservationRequest.Get(GetPrimaryEntryNo(Token));
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', TicketReservationRequest."Entry No.");
+        Assert.IsFalse(Ticket.IsEmpty(), 'Setup: the registered token must have issued tickets.');
+
+        // [WHEN] A user deletes the request on the Ticket Request page
+        asserterror TicketReservationRequest.Delete(true);
+
+        // [THEN] The delete is refused with the reason
+        Assert.ExpectedErrorCode('Dialog');
+        Assert.ExpectedError(StrSubstNo(RegisteredWithTicketsErr, TicketReservationRequest.TableCaption(), TicketReservationRequest."Entry No.", TicketReservationRequest.FieldCaption("Request Status"), TicketReservationRequest."Request Status"));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ManualDelete_RowsOutsideTheRule_AreAllowed()
+    var
+        Assert: Codeunit Assert;
+        TempTicket: Record "NPR TM Ticket" temporary;
+        Ticket: Record "NPR TM Ticket";
+        ConfirmedRequest: Record "NPR TM Ticket Reservation Req.";
+        RevokeRequest: Record "NPR TM Ticket Reservation Req.";
+        TicketApiLibrary: Codeunit "NPR Library - Ticket XML API";
+        Token: Text[100];
+        RevokeToken: Text[100];
+        ResponseMessage: Text;
+        ConfirmedEntryNo: Integer;
+        RevokeEntryNo: Integer;
+    begin
+        // [SCENARIO] Only registered requests with tickets are protected. A registered revoke request holds no tickets, and staff delete lingering ones because they block POS refunds. A confirmed request keeps the master behavior.
+        Initialize();
+
+        // [GIVEN] A confirmed reservation and a registered revoke request for its ticket
+        Token := CreateRegisteredToken();
+        Assert.IsTrue(TicketApiLibrary.ConfirmTicketReservation(Token, '', 'CORE1332-T1', '', TempTicket, ResponseMessage), ResponseMessage);
+        Assert.IsTrue(TempTicket.FindFirst(), 'Setup: the confirmed reservation must hold a ticket.');
+        ConfirmedEntryNo := TempTicket."Ticket Reservation Entry No.";
+        ConfirmedRequest.Get(ConfirmedEntryNo);
+        Assert.IsTrue(TicketApiLibrary.RevokeTicketReservation(TempTicket."External Ticket No.", ConfirmedRequest."Authorization Code", RevokeToken, ResponseMessage), ResponseMessage);
+
+        ConfirmedRequest.Get(ConfirmedEntryNo);
+        Assert.AreEqual(ConfirmedRequest."Request Status"::CONFIRMED, ConfirmedRequest."Request Status", 'Setup: the original request must stay confirmed.');
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', ConfirmedEntryNo);
+        Assert.IsFalse(Ticket.IsEmpty(), 'Setup: the confirmed request must have tickets.');
+
+        RevokeRequest.SetFilter("Session Token ID", '=%1', RevokeToken);
+        RevokeRequest.FindFirst();
+        RevokeEntryNo := RevokeRequest."Entry No.";
+        Assert.AreEqual(RevokeRequest."Request Status"::REGISTERED, RevokeRequest."Request Status", 'Setup: the revoke request must be registered.');
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', RevokeEntryNo);
+        Assert.IsTrue(Ticket.IsEmpty(), 'Setup: no ticket may point at the revoke request.');
+
+        // [WHEN] A user deletes the revoke request and the confirmed request
+        RevokeRequest.Delete(true);
+        ConfirmedRequest.Delete(true);
+
+        // [THEN] Both deletes go through as on master
+        Assert.IsFalse(RevokeRequest.Get(RevokeEntryNo), 'A registered revoke request has no tickets and must stay deletable.');
+        Assert.IsFalse(ConfirmedRequest.Get(ConfirmedEntryNo), 'A confirmed request is outside this rule and must stay deletable.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ManualDelete_TemporaryRequestRow_IsAllowed()
+    var
+        Assert: Codeunit Assert;
+        Ticket: Record "NPR TM Ticket";
+        TempTicketReservationRequest: Record "NPR TM Ticket Reservation Req." temporary;
+        Token: Text[100];
+    begin
+        // [SCENARIO] Temporary request rows (the member guest dialog, the Ticket Request page opened on a buffer) stay deletable, also when their Entry No. matches a registered request with tickets.
+        Initialize();
+
+        // [GIVEN] A temporary registered row with the Entry No. of a real registered request that has tickets
+        Token := CreateRegisteredToken();
+        TempTicketReservationRequest."Entry No." := GetPrimaryEntryNo(Token);
+        TempTicketReservationRequest."Request Status" := TempTicketReservationRequest."Request Status"::REGISTERED;
+        TempTicketReservationRequest.Insert();
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', TempTicketReservationRequest."Entry No.");
+        Assert.IsFalse(Ticket.IsEmpty(), 'Setup: the real request with the same Entry No. must have tickets.');
+
+        // [WHEN] The row is deleted on a page that shows the temporary buffer
+        TempTicketReservationRequest.Delete(true);
+
+        // [THEN] The delete goes through
+        Assert.IsTrue(TempTicketReservationRequest.IsEmpty(), 'Deleting a temporary request row must not be blocked.');
+    end;
+
     local procedure Initialize()
     var
         LibraryTicketModule: Codeunit "NPR Library - Ticket Module";

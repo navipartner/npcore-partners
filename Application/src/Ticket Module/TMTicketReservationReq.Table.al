@@ -366,6 +366,23 @@
     {
     }
 
+    trigger OnDelete()
+    var
+        Ticket: Record "NPR TM Ticket";
+        RegisteredWithTicketsErr: Label 'You cannot delete %1 %2 because its %3 is %4 and tickets were issued from it. To release their capacity, use the Revoke Ticket Request action on the Ticket Request page and then delete the request, or wait until the request expires and is removed automatically.', Comment = '%1 = Ticket Reservation Request table caption, %2 = Entry No., %3 = Request Status field caption, %4 = Request Status value';
+    begin
+        if (Rec.IsTemporary()) then
+            exit;
+
+        if (Rec."Request Status" <> Rec."Request Status"::REGISTERED) then
+            exit;
+
+        Ticket.SetCurrentKey("Ticket Reservation Entry No.");
+        Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', Rec."Entry No.");
+        if (not Ticket.IsEmpty()) then
+            Error(RegisteredWithTicketsErr, Rec.TableCaption(), Rec."Entry No.", Rec.FieldCaption("Request Status"), Rec."Request Status");
+    end;
+
     procedure NormalizeNotificationAddress(Value: Text): Text[100]
     begin
         if StrPos(Value, '@') > 0 then
