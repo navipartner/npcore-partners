@@ -117,8 +117,14 @@ codeunit 6184647 "NPR IT Audit Mgt."
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Action: Rev. Dir. Sale", 'OnBeforeHendleReverse', '', false, false)]
     local procedure OnBeforeHandleReverse(var SalesTicketNo: Code[20]; Setup: Codeunit "NPR POS Setup")
+    var
+        POSUnit: Record "NPR POS Unit";
     begin
         if not IsITFiscalEnabled() then
+            exit;
+
+        Setup.GetPOSUnit(POSUnit);
+        if not IsITAuditEnabled(POSUnit."POS Audit Profile") then
             exit;
 
         SalesTicketNo := GetSourceDocumentNoFromAuditLog(Setup, SalesTicketNo);
