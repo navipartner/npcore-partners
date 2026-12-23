@@ -155,8 +155,6 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
     begin
         // [SCENARIO] Removing a dish the kitchen already started must reach the kitchen, not vanish silently
         // [GIVEN] A pad with a sent dish and a second line, recalled into a sale where the sent dish is then deleted
-        //         A second line has to remain: the save-back skips its removed-line cleanup entirely when no
-        //         supported sale lines are left, so deleting every line would be a no-op.
         Initialize();
         CreateRoutedItem(Item);
         CreateItem(OtherItem);
@@ -401,6 +399,38 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         SaleLinePOS.SetRange("Sales Ticket No.", SalePOS."Sales Ticket No.");
         SaleLinePOS.SetRange("Line Type", SaleLinePOS."Line Type"::Item);
         _Assert.IsTrue(SaleLinePOS.IsEmpty(), 'Declining the warning should leave the sale untouched.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('ConfirmHandler')]
+    procedure PadWithOnlyDishClaimedByAnotherSale_RecalledAndSaved_DishNotSentToKitchen()
+    var
+        Item: Record Item;
+        OtherSalePOS: Record "NPR POS Sale";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A waiter who opens a bill another sale holds, and leaves again, does not send that sale's dish
+        // [GIVEN] Auto-Send Kitchen Order = Yes, and a pad whose only dish is not sent yet and bound to a different sale
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        StartEmptySale(POSSession, OtherSalePOS);
+        WaiterPadLine."Sale Retail ID" := OtherSalePOS.SystemId;
+        WaiterPadLine.Modify();
+
+        // [WHEN] The pad is recalled, the waiter accepts the warning, and the sale is saved
+        _ConfirmReply := true;
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        SaveSaleToPad(SalePOS, WaiterPad);
+
+        // [THEN] The dish is not sent
+        WaiterPadLine.CalcFields("Kitchen Order Sent");
+        _Assert.IsFalse(WaiterPadLine."Kitchen Order Sent", 'Leaving the pad should not send a dish another sale holds.');
     end;
 
     [Test]
@@ -1284,6 +1314,341 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishSentAndDeletedInPOS_SaleSaved_KitchenRequestCancelledAndPadOpen()
+    var
+        Item: Record Item;
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        RequestNo: BigInteger;
+    begin
+        // [SCENARIO] Deleting the only dish of a table takes it off the bill and out of the kitchen
+        // [GIVEN] A pad with one sent dish, recalled into a sale where that dish is then deleted
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        RequestNo := GetOnlyKitchenRequestNo(WaiterPad."No.");
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+
+        // [WHEN] The sale, now without lines, is saved back onto the pad
+        SaveSaleToPad(SalePOS, WaiterPad);
+
+        // [THEN] The dish is reduced to 0 and its kitchen request is cancelled
+        WaiterPadLine.Find();
+        _Assert.AreEqual(0, WaiterPadLine.Quantity, 'Deleting the only dish should reduce it to 0 on the pad.');
+        KitchenRequest.Get(RequestNo);
+        _Assert.AreEqual(KitchenRequest."Line Status"::Cancelled, KitchenRequest."Line Status", 'Deleting the only dish should cancel its kitchen request.');
+
+        // [THEN] The pad stays open for the next order
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'Deleting the only dish should leave the pad open.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishNotSentDeletedInPOS_SaleSavedAndPadRecalled_SaleEmpty()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] The only dish of a bill, deleted before it was sent, does not come back when the bill is opened again
+        // [GIVEN] A pad with one dish that was not sent, recalled into a sale where that dish is deleted and the sale saved back
+        Initialize();
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        SaveSaleToPad(SalePOS, WaiterPad);
+
+        // [WHEN] The pad is recalled again
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [THEN] The sale is on the pad and has no lines
+        _Assert.AreEqual(WaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The recall should have pre-set the sale to the pad.');
+        SaleLinePOS.SetRange("Register No.", SalePOS."Register No.");
+        SaleLinePOS.SetRange("Sales Ticket No.", SalePOS."Sales Ticket No.");
+        _Assert.IsTrue(SaleLinePOS.IsEmpty(), 'The deleted dish should not come back on the sale.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedInPOSAfterThePadClosed_SaleSaved_SaleLeavesThePad()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        WPadAction: Option "Print Pre-Receipt","Send Kitchen Order","Request Next Serving","Request Specific Serving","Merge Waiter Pad","Close w/out Saving";
+    begin
+        // [SCENARIO] A waiter who deletes the only dish after the pre-receipt closed the bill can still go back to the tables
+        // [GIVEN] Close Waiter Pad On = Pre-Receipt, and a pad with one sent dish, closed by a pre-receipt printed from the sale
+        Initialize();
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::"Pre-Receipt", false);
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        _LibraryRestaurant.RunWaiterPadAction(POSSession, WPadAction::"Print Pre-Receipt", false);
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad.Closed, 'The pre-receipt should have closed the pad.');
+
+        // [WHEN] The dish is deleted in the sale and the sale is saved
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        SaveSaleToPad(SalePOS, WaiterPad);
+
+        // [THEN] The sale is off the pad, and the closed pad keeps its dish
+        _Assert.AreEqual('', SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale should have left the closed pad.');
+        WaiterPadLine.Find();
+        _Assert.AreEqual(1, WaiterPadLine.Quantity, 'A closed pad should keep the dish it was closed with.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedInPOS_PreReceiptPrinted_PadStaysOpen()
+    var
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+    begin
+        // [SCENARIO] Printing a pre-receipt right after the only dish was deleted does not close the pad under the open sale
+        // [GIVEN] Close Waiter Pad On = Payment, only when fully paid. A pad without anything left to pay counts as fully paid
+        Initialize();
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::Payment, true);
+
+        // [WHEN] The only dish is deleted in the sale and the pre-receipt is printed from that sale
+        PrintPreReceiptAfterDeletingOnlyDish(0, WaiterPad);
+
+        // [THEN] The pad is still open for the next dish
+        _Assert.IsFalse(WaiterPad.Closed, 'The pre-receipt should not close an emptied pad while a sale is still on it.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure UnpaidRestOfOnlyDishDeletedInPOS_PreReceiptPrinted_PadStaysOpen()
+    var
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+    begin
+        // [SCENARIO] Printing a pre-receipt after the unpaid rest of a bill was deleted does not close the pad under the open sale
+        // [GIVEN] Close Waiter Pad On = Payment, only when fully paid
+        Initialize();
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::Payment, true);
+
+        // [WHEN] The unpaid rest of the only dish is deleted in the sale and the pre-receipt is printed from that sale
+        PrintPreReceiptAfterDeletingOnlyDish(1, WaiterPad);
+
+        // [THEN] The pad is still open for the next dish
+        _Assert.IsFalse(WaiterPad.Closed, 'The pre-receipt should not close a paid pad while a sale is still on it.');
+
+        // [THEN] The same goes for Close Waiter Pad On = Payment if Served
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::"Payment if Served", true);
+        PrintPreReceiptAfterDeletingOnlyDish(1, WaiterPad);
+        _Assert.IsFalse(WaiterPad.Closed, 'The pre-receipt should not close a paid and served pad while a sale is still on it.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedAndSaleLeftThePad_PreReceiptPrinted_PadCloses()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        RestaurantPrint: Codeunit "NPR NPRE Restaurant Print";
+    begin
+        // [SCENARIO] An emptied pad that no sale is on closes on the pre-receipt, also when the POS has another sale open
+        // [GIVEN] A pad whose only dish was deleted in a sale that has since left the pad
+        Initialize();
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        SaveSaleToPad(SalePOS, WaiterPad);
+
+        // [WHEN] The pre-receipt is printed
+        RestaurantPrint.PrintWaiterPadPreReceiptPressed(WaiterPad);
+
+        // [THEN] The pad is closed
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad.Closed, 'The pre-receipt should close an emptied pad that no sale is on.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedInSaleThenParked_PreReceiptPrinted_PadStaysOpen()
+    var
+        Item: Record Item;
+        POSSavedSaleEntry: Record "NPR POS Saved Sale Entry";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        SavePOSSale: Codeunit "NPR POS Action: SavePOSSvSl B";
+        POSSession: Codeunit "NPR POS Session";
+        RestaurantPrint: Codeunit "NPR NPRE Restaurant Print";
+        WPadAction: Option "Print Pre-Receipt","Send Kitchen Order","Request Next Serving","Request Specific Serving","Merge Waiter Pad","Close w/out Saving";
+    begin
+        // [SCENARIO] A parked sale still holds its emptied pad, so a pre-receipt does not close that pad
+        // [GIVEN] A pad whose only dish was deleted in the sale and in the kitchen, and that sale is then parked
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        _LibraryRestaurant.RunWaiterPadAction(POSSession, WPadAction::"Send Kitchen Order", false);
+        SavePOSSale.SaveSale(POSSavedSaleEntry);
+
+        // [WHEN] The pre-receipt is printed
+        WaiterPad.Find();
+        RestaurantPrint.PrintWaiterPadPreReceiptPressed(WaiterPad);
+
+        // [THEN] The pad is still open for the parked sale
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'The pre-receipt should not close an emptied pad that a parked sale still holds.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedInPOS_PreReceiptPrintedUnderPreReceiptProfile_PadCloses()
+    var
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+    begin
+        // [SCENARIO] A restaurant that closes its pads on the pre-receipt keeps doing so for an emptied pad
+        // [GIVEN] Close Waiter Pad On = Pre-Receipt
+        Initialize();
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::"Pre-Receipt", false);
+
+        // [WHEN] The only dish is deleted in the sale and the pre-receipt is printed from that sale
+        PrintPreReceiptAfterDeletingOnlyDish(0, WaiterPad);
+
+        // [THEN] The pad is closed, as the profile asks for
+        _Assert.IsTrue(WaiterPad.Closed, 'The pre-receipt should close the pad when the profile closes pads on the pre-receipt.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OnlyDishDeletedInPOSAndSaleLeftThePad_KitchenServesIt_PadStaysOpen()
+    var
+        Item: Record Item;
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        KitchenOrderMgt: Codeunit "NPR NPRE Kitchen Order Mgt.";
+        POSSession: Codeunit "NPR POS Session";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+    begin
+        // [SCENARIO] The kitchen serves a dish it was not told is deleted, and the emptied pad stays open for the next dish
+        // [GIVEN] A pad with one sent dish, deleted in a sale that has left the pad without telling the kitchen
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        WaiterPadPOSMgt.MoveSaleFromPOSToWaiterPad(SalePOS, WaiterPad, true, true);
+
+        // [WHEN] The kitchen marks the dish as served
+        KitchenRequest.Get(GetOnlyKitchenRequestNo(WaiterPad."No."));
+        KitchenOrderMgt.SetRequestLineAsServed(KitchenRequest);
+
+        // [THEN] The pad is still open for the next dish
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'Serving a deleted dish should not close the pad it was deleted from.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PaidPadOpenedInPOS_KitchenServesAndRevokesTheLastDish_PadClosesAndReopens()
+    var
+        Item: Record Item;
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        KitchenOrderMgt: Codeunit "NPR NPRE Kitchen Order Mgt.";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A paid pad closes when its last dish is served, also while a waiter has it open on the POS, and reopens when that is revoked
+        // [GIVEN] Close Waiter Pad On = Payment if Served, and a paid pad with one dish the kitchen has not served, opened in a sale
+        Initialize();
+        ConfigurePadClosing("NPR NPRE Serv.Flow Close W/Pad"::"Payment if Served", true);
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        WaiterPadLine.Find();
+        _LibraryRestaurant.SetWaiterPadLineBilledQuantity(WaiterPadLine, 1);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [WHEN] The kitchen marks the dish as served
+        KitchenRequest.Get(GetOnlyKitchenRequestNo(WaiterPad."No."));
+        KitchenOrderMgt.SetRequestLineAsServed(KitchenRequest);
+
+        // [THEN] The pad is closed, since no later step would close it
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad.Closed, 'Serving the last dish should close a paid pad.');
+
+        // [WHEN] The kitchen revokes the serving
+        KitchenOrderMgt.RevokeServingForRequestLine(KitchenRequest, true);
+
+        // [THEN] The pad is open again, since its dish still has to be served
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'Revoking the serving should reopen a pad that still has dishes.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ServedDishCancelledWithItsSale_KitchenRevokesAndServesAgain_PadStaysClosed()
+    var
+        Item: Record Item;
+        KitchenRequest: Record "NPR NPRE Kitchen Request";
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        KitchenOrderMgt: Codeunit "NPR NPRE Kitchen Order Mgt.";
+        POSSession: Codeunit "NPR POS Session";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+    begin
+        // [SCENARIO] The kitchen corrects "served" on a dish of a cancelled pad, and the table does not stay occupied
+        // [GIVEN] A pad whose only dish was served, closed by cancelling its sale
+        Initialize();
+        CreateRoutedItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        SendPadToKitchen(WaiterPad);
+        KitchenRequest.Get(GetOnlyKitchenRequestNo(WaiterPad."No."));
+        KitchenOrderMgt.SetRequestLineAsServed(KitchenRequest);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        WaiterPadPOSMgt.CleanupWaiterPadOnSaleCancel(SalePOS, WaiterPad);
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad.Closed, 'Cancelling the sale should have closed the emptied pad.');
+
+        // [WHEN] The kitchen revokes the serving and marks the dish as served again
+        KitchenRequest.Find();
+        KitchenOrderMgt.RevokeServingForRequestLine(KitchenRequest, true);
+        KitchenOrderMgt.SetRequestLineAsServed(KitchenRequest);
+
+        // [THEN] The pad is closed
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad.Closed, 'A cancelled pad should not be left open by the kitchen.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure RemovedAndPaidDishes_PadRecalledAndSaved_PreReceiptTotalOnlyOpenDish()
     var
         OpenItem: Record Item;
@@ -2001,6 +2366,7 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
             KitchenStationSelection."Kitchen Station" := KitchenStation.Code;
             KitchenStationSelection."Production Step" := 1;
             KitchenStationSelection.Insert(true);
+            CreatePreReceiptTemplates();
 
             _POSUnit."POS Restaurant Profile" := POSRestProfile.Code;
             _POSUnit.Modify();
@@ -2181,6 +2547,53 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         _Assert.AreEqual(1, KitchenReqSourceLink.Count(), 'The pad should have produced exactly one kitchen request.');
         KitchenReqSourceLink.FindFirst();
         exit(KitchenReqSourceLink."Request No.");
+    end;
+
+    local procedure ConfigurePadClosing(CloseWaiterPadOn: Enum "NPR NPRE Serv.Flow Close W/Pad"; OnlyIfFullyPaid: Boolean)
+    begin
+        _LibraryRestaurant.ConfigureServiceFlowProfile(
+            _ServFlowProfile, CloseWaiterPadOn, "NPR NPRE Serv.Flow Clear Seat."::"Waiter Pad Close",
+            "NPR NPRE W/Pad Status Pmt. On"::Manual, OnlyIfFullyPaid);
+    end;
+
+    local procedure CreatePreReceiptTemplates()
+    var
+        CodeunitTemplate: Record "NPR NPRE Print Template";
+        RetailPrintTemplate: Record "NPR NPRE Print Templ.";
+        RPTemplateHeader: Record "NPR RP Template Header";
+    begin
+        CodeunitTemplate."Print Type" := CodeunitTemplate."Print Type"::"Pre Receipt";
+        CodeunitTemplate."Restaurant Code" := _Restaurant.Code;
+        CodeunitTemplate."Seating Location" := _SeatingLocation.Code;
+        CodeunitTemplate."Codeunit ID" := Codeunit::"NPR NPRE Static Pre Receipt";
+        CodeunitTemplate.Insert(true);
+
+        RPTemplateHeader.Code := 'PRERECEIPT';
+        RPTemplateHeader.Insert();
+        RetailPrintTemplate."Print Type" := RetailPrintTemplate."Print Type"::"Pre Receipt";
+        RetailPrintTemplate."Restaurant Code" := _Restaurant.Code;
+        RetailPrintTemplate."Seating Location" := _SeatingLocation.Code;
+        RetailPrintTemplate."Template Code" := RPTemplateHeader.Code;
+        RetailPrintTemplate.Insert(true);
+    end;
+
+    local procedure PrintPreReceiptAfterDeletingOnlyDish(PaidQuantity: Decimal; var WaiterPad: Record "NPR NPRE Waiter Pad")
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        WPadAction: Option "Print Pre-Receipt","Send Kitchen Order","Request Next Serving","Request Specific Serving","Merge Waiter Pad","Close w/out Saving";
+    begin
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", PaidQuantity + 1, WaiterPadLine);
+        _LibraryRestaurant.SetWaiterPadLineBilledQuantity(WaiterPadLine, PaidQuantity);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        DeleteSaleLineForItem(SalePOS, Item."No.");
+        _LibraryRestaurant.RunWaiterPadAction(POSSession, WPadAction::"Print Pre-Receipt", false);
+        WaiterPad.Find();
+        _Assert.IsTrue(WaiterPad."Pre-receipt Printed", 'The pre-receipt should have gone through the print route.');
     end;
 
     local procedure FindPadLineForItem(WaiterPadNo: Code[20]; ItemNo: Code[20]; var WaiterPadLine: Record "NPR NPRE Waiter Pad Line")

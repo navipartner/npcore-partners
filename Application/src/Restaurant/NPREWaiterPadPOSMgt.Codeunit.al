@@ -212,7 +212,7 @@
 
         FilterSupportedSaleLines(SalePOS, SaleLinePOS);
         GetHiddenLineNos(SalePOS, WaiterPad, HiddenLineNos);
-        SaleLinesExist := not SaleLinePOS.IsEmpty() or (HiddenLineNos.Count() <> 0);
+        SaleLinesExist := not SaleLinePOS.IsEmpty() or WaiterPadHoldsLinesOfSale(SalePOS, WaiterPad);
 
         if SaleLinesExist then begin
             TempTouchedWaiterPadLine.DeleteAll();
@@ -943,6 +943,17 @@
                 if HideOnPOSSale(WaiterPadLine) then
                     HiddenLineNos.Add(WaiterPadLine."Line No.");
             until WaiterPadLine.Next() = 0;
+    end;
+
+    local procedure WaiterPadHoldsLinesOfSale(SalePOS: Record "NPR POS Sale"; WaiterPad: Record "NPR NPRE Waiter Pad"): Boolean
+    var
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        if WaiterPad.Closed or IsNullGuid(SalePOS.SystemId) then
+            exit(false);
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
+        WaiterPadLine.SetRange("Sale Retail ID", SalePOS.SystemId);
+        exit(not WaiterPadLine.IsEmpty());
     end;
 
     local procedure WaiterPadExistsForSeating(SeatingCode: Code[20]; OpenOnly: Boolean; ExcludeWaiterPadNo: Code[20]): Boolean

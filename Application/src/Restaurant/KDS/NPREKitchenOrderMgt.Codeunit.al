@@ -1489,7 +1489,8 @@
             case KitchReqSrcbyDoc.Source_Document_Type of
                 KitchReqSrcbyDoc.Source_Document_Type::"Waiter Pad":
                     if WaiterPad.Get(KitchReqSrcbyDoc.Source_Document_No_) then
-                        WaiterPadMgt.TryCloseWaiterPad(WaiterPad, false, "NPR NPRE W/Pad Closing Reason"::"Finished Sale");
+                        if WaiterPadHasItems(WaiterPad."No.") then
+                            WaiterPadMgt.TryCloseWaiterPad(WaiterPad, false, "NPR NPRE W/Pad Closing Reason"::"Finished Sale");
             end;
         KitchReqSrcbyDoc.Close();
         Span.Finish();
@@ -1513,10 +1514,20 @@
             case KitchReqSrcbyDoc.Source_Document_Type of
                 KitchReqSrcbyDoc.Source_Document_Type::"Waiter Pad":
                     if WaiterPad.Get(KitchReqSrcbyDoc.Source_Document_No_) then
-                        WaiterPadMgt.ReopenWaiterPad(WaiterPad);
+                        if WaiterPadHasItems(WaiterPad."No.") then
+                            WaiterPadMgt.ReopenWaiterPad(WaiterPad);
             end;
         KitchReqSrcbyDoc.Close();
         Span.Finish();
+    end;
+
+    local procedure WaiterPadHasItems(WaiterPadNo: Code[20]): Boolean
+    var
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPadNo);
+        WaiterPadLine.SetFilter("Quantity (Base)", '<>%1', 0);
+        exit(not WaiterPadLine.IsEmpty());
     end;
 
     procedure UpdateKitchenReqSourceSeating(SourceDocType: Enum "NPR NPRE K.Req.Source Doc.Type"; SourceDocSubtype: Integer; SourceDocNo: Code[20]; SourceDocLinNo: Integer; NewSeatingCode: Code[20])

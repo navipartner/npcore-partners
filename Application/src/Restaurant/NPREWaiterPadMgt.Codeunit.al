@@ -231,6 +231,11 @@
     end;
 
     procedure TryCloseWaiterPad(var WaiterPad: Record "NPR NPRE Waiter Pad"; ForceClose: Boolean; CloseReason: Enum "NPR NPRE W/Pad Closing Reason")
+    begin
+        TryCloseWaiterPad(WaiterPad, ForceClose, CloseReason, false);
+    end;
+
+    procedure TryCloseWaiterPad(var WaiterPad: Record "NPR NPRE Waiter Pad"; ForceClose: Boolean; CloseReason: Enum "NPR NPRE W/Pad Closing Reason"; SaleStaysOnPad: Boolean)
     var
         SetupProxy: Codeunit "NPR NPRE Restaur. Setup Proxy";
         Sentry: Codeunit "NPR Sentry";
@@ -255,7 +260,7 @@
         CleanupWaiterPad(WaiterPad);
         OK := ForceClose;
         if not OK then
-            OK := WaiterPadCanBeClosed(WaiterPad, SetupProxy, IsServed);
+            OK := WaiterPadCanBeClosed(WaiterPad, SetupProxy, SaleStaysOnPad, IsServed);
         if OK then begin
             WaiterPad."Close Date" := WorkDate();
             WaiterPad."Close Time" := Time;
@@ -348,14 +353,28 @@
         OnAfterWaiterPadCleanup(WaiterPad);
     end;
 
-    local procedure WaiterPadCanBeClosed(WaiterPad: Record "NPR NPRE Waiter Pad"; SetupProxy: Codeunit "NPR NPRE Restaur. Setup Proxy"; var IsServed: Option Undefined,No,Yes): Boolean
+    procedure WaiterPadIsInSale(WaiterPad: Record "NPR NPRE Waiter Pad"): Boolean
+    var
+        SalePOS: Record "NPR POS Sale";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        NullGuid: Guid;
+    begin
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
+        WaiterPadLine.SetFilter("Sale Retail ID", '<>%1', NullGuid);
+        if not WaiterPadLine.IsEmpty() then
+            exit(true);
+        SalePOS.SetRange("NPRE Pre-Set Waiter Pad No.", WaiterPad."No.");
+        exit(not SalePOS.IsEmpty());
+    end;
+
+    local procedure WaiterPadCanBeClosed(WaiterPad: Record "NPR NPRE Waiter Pad"; SetupProxy: Codeunit "NPR NPRE Restaur. Setup Proxy"; SaleStaysOnPad: Boolean; var IsServed: Option Undefined,No,Yes): Boolean
     var
         ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";
         WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
     begin
         WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
         WaiterPadLine.SetFilter("Quantity (Base)", '<>%1', 0);
-        if WaiterPadLine.IsEmpty() then
+        if WaiterPadLine.IsEmpty() and not SaleStaysOnPad then
             exit(true);
 
         SetupProxy.GetServiceFlowProfile(ServiceFlowProfile);
@@ -374,10 +393,10 @@
                 end;
 
             ServiceFlowProfile."Close Waiter Pad On"::Payment:
-                exit(WPIsPaid(WaiterPad, ServiceFlowProfile."Only if Fully Paid"));
+                exit(not SaleStaysOnPad and WPIsPaid(WaiterPad, ServiceFlowProfile."Only if Fully Paid"));
 
             ServiceFlowProfile."Close Waiter Pad On"::"Payment if Served":
-                if WPIsPaid(WaiterPad, ServiceFlowProfile."Only if Fully Paid") then begin
+                if not SaleStaysOnPad and WPIsPaid(WaiterPad, ServiceFlowProfile."Only if Fully Paid") then begin
                     if IsServed = IsServed::Undefined then
                         if WPIsServed(WaiterPad, SetupProxy) then
                             IsServed := IsServed::Yes

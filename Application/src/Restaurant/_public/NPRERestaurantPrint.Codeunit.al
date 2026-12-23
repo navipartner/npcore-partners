@@ -589,7 +589,7 @@
         WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
         if FindAndPrintTemplates(WaiterPad, WaiterPadLine, _PrintTemplate."Print Type"::"Pre Receipt", '', '') then begin
             SetWaiterPadPreReceiptPrinted(WaiterPad, true, true);
-            WaiterPadMgt.TryCloseWaiterPad(WaiterPad, false, "NPR NPRE W/Pad Closing Reason"::Undefined);
+            WaiterPadMgt.TryCloseWaiterPad(WaiterPad, false, "NPR NPRE W/Pad Closing Reason"::Undefined, WaiterPadMgt.WaiterPadIsInSale(WaiterPad));
         end;
     end;
 
