@@ -6,7 +6,6 @@ page 6151294 "NPR TM Ticket Card"
     InsertAllowed = false;
     SourceTable = "NPR TM Ticket";
     UsageCategory = None;
-    PromotedActionCategories = 'New,Process,Report,Navigate';
     ContextSensitiveHelpPage = 'docs/entertainment/ticket/intro/';
     layout
     {
@@ -36,6 +35,16 @@ page 6151294 "NPR TM Ticket Card"
                 {
                     ApplicationArea = NPRTicketAdvanced;
                     ToolTip = 'Specifies the value of the Amount Excl. VAT field';
+                }
+                field(Blocked; Rec.Blocked)
+                {
+                    ApplicationArea = NPRTicketAdvanced;
+                    ToolTip = 'Specifies the value of the Blocked field';
+                }
+                field("Blocked Date"; Rec."Blocked Date")
+                {
+                    ApplicationArea = NPRTicketAdvanced;
+                    ToolTip = 'Specifies the value of the Blocked Date field';
                 }
             }
             group(Dates)
@@ -181,11 +190,263 @@ page 6151294 "NPR TM Ticket Card"
         }
     }
 
+    actions
+    {
+        area(Promoted)
+        {
+            group(Category_Process)
+            {
+                Caption = 'Process';
+
+                actionref(BlockUnblockTickets_Promoted; "Block/Unblock Tickets") { }
+                actionref(RevokeTicket_Promoted; "Revoke Ticket") { }
+                actionref(ChangeTicketReservation_Promoted; "Change Ticket Reservation") { }
+                actionref(Ticketholder_Promoted; Ticketholder) { }
+                actionref(PrintSelectedTickets_Promoted; "Print Selected Tickets") { }
+                actionref(PrintNotification_Promoted; Print_Notification) { }
+            }
+            group(Category_Category4)
+            {
+                Caption = 'Navigate';
+
+                actionref(AccessEntries_Promoted; "Access Entries") { }
+                actionref(TicketRequest_Promoted; "Ticket Request") { }
+                actionref(SpeedGateEntryLog_Promoted; SpeedGateEntryLog) { }
+                actionref(ViewOnlineTicket_Promoted; "View Online Ticket") { }
+                actionref(ViewTicketNotifications_Promoted; "View Ticket Notifications") { }
+                actionref(ViewTicketCoupons_Promoted; ViewTicketCoupons) { }
+                actionref(Navigate_Promoted; Navigate) { }
+                actionref(NavigateToWallet_Promoted; NavigateToWallet) { }
+            }
+        }
+        area(Navigation)
+        {
+            group(Manage)
+            {
+                Caption = 'Manage';
+                Action("Block/Unblock Tickets")
+                {
+                    ToolTip = 'Prevents the tickets from being used (reversible).';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Block/Unblock Tickets';
+                    Image = Change;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.ToggleTicketBlock(Rec."No.");
+                        ShowStoredTicket();
+                    end;
+                }
+                Action("Revoke Ticket")
+                {
+                    ToolTip = 'Prevents the tickets from being used (irreversible).';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Revoke Ticket';
+                    Image = RemoveLine;
+
+                    trigger OnAction()
+                    var
+                        Ticket: Record "NPR TM Ticket";
+                    begin
+                        Ticket.SetRange("No.", Rec."No.");
+                        _TicketManagement.RevokeSelectedTickets(Ticket);
+                        ShowStoredTicket();
+                    end;
+                }
+                Action("Change Ticket Reservation")
+                {
+                    Caption = 'Change Ticket Reservation';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    ToolTip = 'Change the time slots that the ticket is valid for. The change applies to all tickets on the same reservation line.';
+                    Image = Reserve;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.ChangeTicketReservation(Rec);
+                        ShowStoredTicket();
+                    end;
+                }
+
+                Action(Ticketholder)
+                {
+                    ToolTip = 'Edit the ticket holder. The change applies to all tickets in the same reservation.';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Ticket Holder';
+                    Image = WIPEntries;
+
+                    trigger OnAction()
+                    var
+                        ChangeHolderForAllTicketsQst: Label 'Changes to the ticket holder''s details will apply to all tickets in this reservation. Do you want to continue?';
+                    begin
+                        if (_TicketManagement.ReservationHasMultipleTickets(Rec."Ticket Reservation Entry No.")) then
+                            if (not Confirm(ChangeHolderForAllTicketsQst, false)) then
+                                exit;
+
+                        _TicketManagement.ChangeTicketHolder(Rec."Ticket Reservation Entry No.");
+                        ShowStoredTicket();
+                    end;
+                }
+
+            }
+            group(NavigationGroup)
+            {
+                Caption = 'Navigate';
+                Action("Access Entries")
+                {
+                    ToolTip = 'Navigate to ticket access entries.';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Access Entries';
+                    Image = EntriesList;
+
+                    RunObject = Page "NPR TM Ticket AccessEntry List";
+                    RunPageLink = "Ticket No." = field("No.");
+                }
+                Action("Ticket Request")
+                {
+                    ToolTip = 'Navigate to Ticket Request.';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Ticket Request';
+                    Image = Navigate;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.DisplayTicketRequest(Rec."Ticket Reservation Entry No.");
+                    end;
+                }
+                Action(SpeedGateEntryLog)
+                {
+                    ToolTip = 'Navigate to Speed Gate Entry Log.';
+                    ApplicationArea = NPRRetail;
+                    Caption = 'Speed Gate Entry Log';
+                    Image = Navigate;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.ShowSpeedGateEntryLog(Rec."External Ticket No.");
+                    end;
+
+                }
+                Action("View Online Ticket")
+                {
+                    ToolTip = 'Display the ticket as created on ticket server. This can also mark the other tickets in the same reservation as printed.';
+                    ApplicationArea = NPRTicketWallet, NPRTicketAdvanced;
+                    Caption = 'View Online Ticket';
+                    Image = Web;
+
+                    trigger OnAction()
+                    var
+                        DIYTicketPrint: Codeunit "NPR TM Ticket DIY Ticket Print";
+                    begin
+                        DIYTicketPrint.ViewOnlineSingleTicket(Rec."No.");
+                    end;
+                }
+                Action("View Ticket Notifications")
+                {
+                    ToolTip = 'Navigate to ticket notification entries.';
+                    ApplicationArea = NPRTicketWallet, NPRTicketAdvanced;
+                    Caption = 'View Ticket Notifications';
+                    Image = ElectronicNumber;
+
+                    RunObject = Page "NPR TM Ticket Notif. Entry";
+                    RunPageLink = "Ticket No." = field("No.");
+                }
+                Action("ViewTicketCoupons")
+                {
+                    ToolTip = 'Navigate to ticket related coupons.';
+                    ApplicationArea = NPRTicketWallet, NPRTicketAdvanced;
+                    Caption = 'View Ticket Coupons';
+                    Image = Voucher;
+
+                    RunObject = Page "NPR TM TicketCoupons";
+                    RunPageLink = TicketNo = field("No.");
+                }
+                Action(Navigate)
+                {
+                    ToolTip = 'Opens the POS sale, invoice, sales order, ecommerce document or Channel Manager order the ticket was sold on.';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Find Sales Transaction';
+                    Image = Navigate;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.ShowTicketSalesTransaction(Rec);
+                    end;
+                }
+                Action(NavigateToWallet)
+                {
+                    ToolTip = 'Finds wallets where ticket is asset.';
+                    ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                    Caption = 'Find Attraction Wallet';
+                    Image = Navigate;
+
+                    trigger OnAction()
+                    begin
+                        _TicketManagement.ShowWalletForAsset(Rec);
+                    end;
+                }
+            }
+            Action("Print Selected Tickets")
+            {
+                ToolTip = 'This action does a print only of the selected tickets.';
+                ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                Caption = 'Print';
+                Image = Print;
+
+                trigger OnAction()
+                begin
+                    _TicketManagement.PrintTicketFromPage(Rec."No.");
+                    ShowStoredTicket();
+                end;
+            }
+
+            Action("Print_Notification")
+            {
+                ToolTip = 'Print the ticket via the notification subsystem, creating digital tickets. This can also mark the other tickets in the same reservation as printed.';
+                ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                Caption = 'Print (incl. digital)';
+                Image = Print;
+
+                trigger OnAction()
+                begin
+                    _TicketManagement.PrintTicketInclDigital(Rec."No.");
+                    ShowStoredTicket();
+                end;
+            }
+
+            Action(TicketAccessInformation)
+            {
+                ToolTip = 'This tool will show access information on the specific ticket, this helps to understand under what circumstances, and when the ticket will be valid for admission. This is only information; no admission data will be stored.';
+                ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                Caption = 'Ticket Access Information';
+                Image = Calendar;
+
+                trigger OnAction()
+                begin
+                    _TicketManagement.ShowTicketAccess(Rec);
+                end;
+            }
+            action("Check Ticket")
+            {
+                ToolTip = 'This tool allows for a simulation of admission, on a specified date and time, giving a response as if the ticket was validated by ticket holder. With this you can make sure a ticket works as expected when the guest arrives in the future.';
+                ApplicationArea = NPRTicketEssential, NPRTicketAdvanced;
+                Caption = 'Ticket Admission Simulation';
+                Image = CalcWorkCenterCalendar;
+
+                trigger OnAction()
+                begin
+                    _TicketManagement.TicketAdmissionSimulation(Rec);
+                end;
+            }
+
+        }
+    }
+
     var
 
         _SystemCreatedByName: Text[100];
         _SystemCreatedByCode: Code[50];
         _SoldByName: Text[100];
+        _TicketManagement: Codeunit "NPR TM Ticket Management";
 
 
     trigger OnAfterGetRecord()
@@ -230,5 +491,18 @@ page 6151294 "NPR TM Ticket Card"
             exit(Salesperson.Name);
 
         exit('--');
+    end;
+
+    local procedure ShowStoredTicket()
+    var
+        StoredTicket: Record "NPR TM Ticket";
+    begin
+        if (Rec.IsTemporary()) then begin
+            StoredTicket.Get(Rec."No.");
+            Rec.TransferFields(StoredTicket);
+            Rec.Modify();
+        end else
+            Rec.Get(Rec."No.");
+        CurrPage.Update(false);
     end;
 }

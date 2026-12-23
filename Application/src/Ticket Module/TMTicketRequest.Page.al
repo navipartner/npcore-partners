@@ -270,7 +270,7 @@
 
                     trigger OnAction()
                     var
-                        TicketList: Page "NPR TM Ticket List";
+                        TicketManagement: Codeunit "NPR TM Ticket Management";
                         Ticket: Record "NPR TM Ticket";
                         TicketReservationReq: Record "NPR TM Ticket Reservation Req.";
                         SalesInvHeader: Record "Sales Invoice Header";
@@ -285,7 +285,7 @@
                                     TicketReservationReq.FindFirst();
                                     Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', TicketReservationReq."Entry No.");
                                     if (Ticket.FindFirst()) then
-                                        TicketList.ShowTicketSalesTransaction(Ticket);
+                                        TicketManagement.ShowTicketSalesTransaction(Ticket);
                                 end;
                             Rec."Request Status"::CANCELED:
                                 begin

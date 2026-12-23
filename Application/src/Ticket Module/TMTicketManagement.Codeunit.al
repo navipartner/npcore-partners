@@ -5137,5 +5137,403 @@
         TicketRequestManager.RevokeReservationTokenRequest(Token, false);
     end;
 
+    #region TicketPageActions
+    internal procedure ToggleTicketBlock(TicketNo: Code[20]) Ticket: Record "NPR TM Ticket"
+    var
+        TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
+    begin
+        Ticket.Get(TicketNo);
+        Ticket.Blocked := (not Ticket.Blocked);
+        if (Ticket.Blocked) then
+            Ticket."Blocked Date" := Today()
+        else
+            Ticket."Blocked Date" := 0D;
+
+        Ticket.Modify();
+
+        if (Ticket.Blocked) then
+            TicketRequestManager.OnAfterBlockTicketPublisher(Ticket."No.");
+        if (not Ticket.Blocked) then
+            TicketRequestManager.OnAfterUnblockTicketPublisher(Ticket."No.");
+    end;
+
+    internal procedure RevokeSelectedTickets(var TicketSelection: Record "NPR TM Ticket")
+    var
+        TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
+        TicketCount: Integer;
+        AmountToReverse: Decimal;
+        Token: Text[100];
+        ConfirmRevokeTicketQst: Label 'Are you sure you want to revoke %1 ticket(s)?', Comment = '%1 = number of tickets';
+    begin
+        TicketCount := TicketSelection.Count();
+        if (not Confirm(ConfirmRevokeTicketQst, false, TicketCount)) then
+            Error('');
+
+        if (TicketSelection.FindSet()) then begin
+            Token := TicketRequestManager.GetNewToken();
+            repeat
+                AmountToReverse := 0;
+                TicketRequestManager.POS_CreateRevokeRequest(Token, TicketSelection."No.", CopyStr(UserId(), 1, 20), 0, AmountToReverse);
+            until (TicketSelection.Next() = 0);
+            TicketRequestManager.RevokeReservationTokenRequest(Token, false);
+        end;
+    end;
+
+    internal procedure PrintTicketFromPage(TicketNo: Code[20])
+    var
+        Ticket: Record "NPR TM Ticket";
+    begin
+        Ticket.Get(TicketNo);
+        Ticket.SetRecFilter();
+        if (PrintSingleTicket(Ticket)) then begin
+            Ticket.Get(TicketNo);
+            Ticket."Printed Date" := Today();
+            Ticket.PrintedDateTime := CurrentDateTime();
+            Ticket.PrintCount += 1;
+            Ticket.Modify();
+            Commit();
+        end;
+    end;
+
+    internal procedure PrintTicketInclDigital(TicketNo: Code[20])
+    var
+        Ticket: Record "NPR TM Ticket";
+    begin
+        Ticket.Get(TicketNo);
+        Ticket.SetRecFilter();
+        PrintTicketBatch(Ticket);
+    end;
+
+    internal procedure ChangeTicketReservation(Ticket: Record "NPR TM Ticket")
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TicketRequestManager: Codeunit "NPR TM Ticket Request Manager";
+        TicketMakeReservationPage: Page "NPR TM Ticket Make Reserv.";
+        RequestToken: Text[100];
+        ResponseMessage: Text;
+        PageAction: Action;
+    begin
+
+        TicketReservationRequest.Get(Ticket."Ticket Reservation Entry No.");
+        if (not TicketRequestManager.CreateChangeRequest(Ticket."External Ticket No.",
+                  TicketReservationRequest."Authorization Code", RequestToken, ResponseMessage)) then
+            Error(ResponseMessage);
+
+        Commit();
+
+        TicketMakeReservationPage.SetTicketItem(Ticket."Item No.", Ticket."Variant Code");
+        TicketMakeReservationPage.AllowQuantityChange(IsUnpaidTourTicket(Ticket));
+        TicketMakeReservationPage.SetAllowCustomizableTicketQtyChange(true);
+        TicketMakeReservationPage.SetIgnoreScheduleSelectionFilter(true);
+        TicketMakeReservationPage.LoadTicketRequest(RequestToken);
+        TicketMakeReservationPage.LookupMode(true);
+        PageAction := TicketMakeReservationPage.RunModal();
+        if (PageAction = Action::LookupOK) then begin
+            TicketMakeReservationPage.FinalizeChangeRequest(true, ResponseMessage);
+        end;
+
+    end;
+
+    local procedure IsUnpaidTourTicket(Ticket: Record "NPR TM Ticket"): Boolean
+    var
+        TicketType: Record "NPR TM Ticket Type";
+        DetTicketAccessEntry: Record "NPR TM Det. Ticket AccessEntry";
+    begin
+        TicketType.Get(Ticket."Ticket Type Code");
+        if (TicketType."Admission Registration" <> TicketType."Admission Registration"::GROUP) then
+            exit(false);
+
+        DetTicketAccessEntry.SetFilter("Ticket No.", '=%1', Ticket."No.");
+        DetTicketAccessEntry.SetFilter(Type, '=%1|=%2|=%3', DetTicketAccessEntry.Type::PAYMENT, DetTicketAccessEntry.Type::POSTPAID, DetTicketAccessEntry.Type::PREPAID);
+        exit(DetTicketAccessEntry.IsEmpty());
+    end;
+
+    internal procedure ChangeTicketHolder(TicketReservationEntryNo: Integer)
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TicketNotifyParticipant: Codeunit "NPR TM Ticket Notify Particpt.";
+    begin
+
+        TicketReservationRequest.Get(TicketReservationEntryNo);
+        TicketNotifyParticipant.AcquireTicketParticipantForce(TicketReservationRequest."Session Token ID", TicketReservationRequest."Notification Method", TicketReservationRequest."Notification Address", TicketReservationRequest.TicketHolderName, TicketReservationRequest.TicketHolderPreferredLanguage, true);
+
+    end;
+
+    internal procedure ReservationHasMultipleTickets(TicketReservationEntryNo: Integer): Boolean
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        Ticket: Record "NPR TM Ticket";
+        TicketCount: Integer;
+    begin
+        TicketReservationRequest.SetLoadFields("Session Token ID");
+        TicketReservationRequest.Get(TicketReservationEntryNo);
+        TicketReservationRequest.SetCurrentKey("Session Token ID");
+        TicketReservationRequest.SetFilter("Session Token ID", '=%1', TicketReservationRequest."Session Token ID");
+        TicketReservationRequest.FindSet();
+
+        Ticket.SetCurrentKey("Ticket Reservation Entry No.");
+        repeat
+            Ticket.SetFilter("Ticket Reservation Entry No.", '=%1', TicketReservationRequest."Entry No.");
+            TicketCount += Ticket.Count();
+        until (TicketCount > 1) or (TicketReservationRequest.Next() = 0);
+
+        exit(TicketCount > 1);
+    end;
+
+    internal procedure DisplayTicketRequest(RequestEntryNo: Integer)
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        TempTicketReservationRequest: Record "NPR TM Ticket Reservation Req." temporary;
+    begin
+        TicketReservationRequest.Get(RequestEntryNo);
+        AddRequestToTmp(TicketReservationRequest."Session Token ID", TempTicketReservationRequest);
+
+        TicketReservationRequest.CalcFields("Is Superseeded");
+        repeat
+            if (TicketReservationRequest."Is Superseeded") then begin
+                TicketReservationRequest.SetFilter("Superseeds Entry No.", '=%1', TicketReservationRequest."Entry No.");
+                if (TicketReservationRequest.FindSet()) then begin
+                    repeat
+                        AddRequestToTmp(TicketReservationRequest."Session Token ID", TempTicketReservationRequest);
+                    until (TicketReservationRequest.Next() = 0);
+                end;
+                TicketReservationRequest.CalcFields("Is Superseeded");
+            end;
+        until (not TicketReservationRequest."Is Superseeded");
+
+        Page.Run(Page::"NPR TM Ticket Request", TempTicketReservationRequest);
+    end;
+
+    local procedure AddRequestToTmp(Token: Text[100]; var TempTicketReservationRequest: Record "NPR TM Ticket Reservation Req." temporary);
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+    begin
+        TicketReservationRequest.SetFilter("Session Token ID", '=%1', Token);
+        if (TicketReservationRequest.FindSet()) then begin
+            repeat
+                TempTicketReservationRequest.TransferFields(TicketReservationRequest, true);
+                if (not TempTicketReservationRequest.Insert()) then; // already exists, do nothing
+            until (TicketReservationRequest.Next() = 0);
+        end;
+    end;
+
+    internal procedure ShowSpeedGateEntryLog(ExternalTicketNo: Code[30])
+    var
+        EntryLog: Record "NPR SGEntryLog";
+        TempEntryLog: Record "NPR SGEntryLog" temporary;
+    begin
+        EntryLog.SetCurrentKey(ReferenceNo);
+        EntryLog.SetFilter(ReferenceNo, '=%1', ExternalTicketNo);
+        if (EntryLog.FindSet()) then
+            repeat
+                TempEntryLog.TransferFields(EntryLog, true);
+                if (not TempEntryLog.Insert()) then;
+            until (EntryLog.Next() = 0);
+        EntryLog.Reset();
+
+        EntryLog.Reset();
+        EntryLog.SetCurrentKey(AdmittedReferenceNo);
+        EntryLog.SetFilter(AdmittedReferenceNo, '=%1', ExternalTicketNo);
+        if (EntryLog.FindSet()) then
+            repeat
+                TempEntryLog.TransferFields(EntryLog, true);
+                if (not TempEntryLog.Insert()) then;
+            until (EntryLog.Next() = 0);
+
+        Page.Run(Page::"NPR SG EntryLogList", TempEntryLog);
+    end;
+
+    internal procedure ShowTicketSalesTransaction(Ticket: Record "NPR TM Ticket")
+    var
+        SalesInvHeader: Record "Sales Invoice Header";
+        PosEntry: Record "NPR Pos Entry";
+        TicketReservationReq: Record "NPR TM Ticket Reservation Req.";
+        NoSalesTransactionMsg: Label 'No sales transaction was found for %1 %2.', Comment = '%1 = External Ticket No. field caption, %2 = External Ticket No.';
+    begin
+        if (Ticket."Sales Receipt No." <> '') then begin
+            PosEntry.SetFilter("Document No.", '=%1', Ticket."Sales Receipt No.");
+            if (PosEntry.FindFirst()) then begin
+                Page.Run(Page::"NPR POS Entry Card", PosEntry);
+                exit;
+            end;
+        end;
+
+        if (TicketReservationReq.Get(Ticket."Ticket Reservation Entry No.")) then begin
+            if (TicketReservationReq."External Order No." <> '') then begin
+                if (not SalesInvHeader.SetCurrentKey("NPR External Order No.")) then;
+                SalesInvHeader.SetFilter("NPR External Order No.", '%1', TicketReservationReq."External Order No.");
+                if (SalesInvHeader.FindFirst()) then begin
+                    Page.Run(Page::"Posted Sales Invoice", SalesInvHeader);
+                    exit;
+                end;
+
+                SalesInvHeader.Reset();
+                SalesInvHeader.SetFilter("External Document No.", '%1', TicketReservationReq."External Order No.");
+                if (SalesInvHeader.FindFirst()) then begin
+                    Page.Run(Page::"Posted Sales Invoice", SalesInvHeader);
+                    exit;
+                end;
+
+                if (OpenPostedInvoiceForShopifyOrder(TicketReservationReq."External Order No.")) then
+                    exit;
+
+                if (OpenSalesDocument(TicketReservationReq."External Order No.")) then
+                    exit;
+            end;
+
+            if (OpenEcomSalesDocument(TicketReservationReq)) then
+                exit;
+
+            if (OpenChannelManagerOrder(TicketReservationReq)) then
+                exit;
+        end;
+
+        Message(NoSalesTransactionMsg, Ticket.FieldCaption("External Ticket No."), Ticket."External Ticket No.");
+    end;
+
+    local procedure OpenPostedInvoiceForShopifyOrder(ShopifyOrderId: Code[20]): Boolean
+    var
+        SalesInvHeader: Record "Sales Invoice Header";
+        SpfyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+    begin
+        SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Invoice Header", "NPR Spfy ID Type"::"Entry ID", ShopifyOrderId, SpfyAssignedID);
+        SpfyAssignedID.SetLoadFields("BC Record ID");
+        if (not SpfyAssignedID.FindFirst()) then
+            exit(false);
+        if (not SalesInvHeader.Get(SpfyAssignedID."BC Record ID")) then
+            exit(false);
+
+        Page.Run(Page::"Posted Sales Invoice", SalesInvHeader);
+        exit(true);
+    end;
+
+    local procedure OpenSalesDocument(ExternalOrderNo: Code[20]): Boolean
+    var
+        SalesHeader: Record "Sales Header";
+        SpfyAssignedID: Record "NPR Spfy Assigned ID";
+        SpfyAssignedIDMgt: Codeunit "NPR Spfy Assigned ID Mgt Impl.";
+    begin
+        SalesHeader.SetFilter("Document Type", '%1|%2', SalesHeader."Document Type"::Order, SalesHeader."Document Type"::Invoice);
+        SalesHeader.SetRange("NPR External Order No.", ExternalOrderNo);
+        if (not SalesHeader.FindFirst()) then begin
+            SpfyAssignedIDMgt.FilterWhereUsedInTable(Database::"Sales Header", "NPR Spfy ID Type"::"Entry ID", ExternalOrderNo, SpfyAssignedID);
+            SpfyAssignedID.SetLoadFields("BC Record ID");
+            if (not SpfyAssignedID.FindFirst()) then
+                exit(false);
+            SalesHeader.Reset();
+            if (not SalesHeader.Get(SpfyAssignedID."BC Record ID")) then
+                exit(false);
+        end;
+
+        case SalesHeader."Document Type" of
+            SalesHeader."Document Type"::Order:
+                Page.Run(Page::"Sales Order", SalesHeader);
+            SalesHeader."Document Type"::Invoice:
+                Page.Run(Page::"Sales Invoice", SalesHeader);
+            else
+                exit(false);
+        end;
+        exit(true);
+    end;
+
+    local procedure OpenEcomSalesDocument(TicketReservationReq: Record "NPR TM Ticket Reservation Req."): Boolean
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+    begin
+        if (not IsNullGuid(TicketReservationReq."Ecom Sales Id")) then
+            if (EcomSalesHeader.GetBySystemId(TicketReservationReq."Ecom Sales Id")) then begin
+                Page.Run(Page::"NPR Ecom Sales Document", EcomSalesHeader);
+                exit(true);
+            end;
+
+        if (TicketReservationReq."External Order No." = '') then
+            exit(false);
+
+        EcomSalesHeader.SetCurrentKey("Document Type", "External No.");
+        EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::Order);
+        EcomSalesHeader.SetRange("External No.", TicketReservationReq."External Order No.");
+        if (not EcomSalesHeader.FindFirst()) then
+            exit(false);
+
+        Page.Run(Page::"NPR Ecom Sales Document", EcomSalesHeader);
+        exit(true);
+    end;
+
+    local procedure OpenChannelManagerOrder(TicketReservationReq: Record "NPR TM Ticket Reservation Req."): Boolean
+    var
+        OriginalRequest: Record "NPR TM Ticket Reservation Req.";
+        ImportTicketHeader: Record "NPR TM ImportTicketHeader";
+        CMOrder: Record "NPR CMOrder";
+        Steps: Integer;
+    begin
+        OriginalRequest := TicketReservationReq;
+        OriginalRequest.SetLoadFields("Session Token ID", "Superseeds Entry No.");
+        while (OriginalRequest."Superseeds Entry No." <> 0) do begin
+            Steps += 1;
+            if (Steps > 1000) then
+                exit(false);
+            if (not OriginalRequest.Get(OriginalRequest."Superseeds Entry No.")) then
+                exit(false);
+        end;
+
+        if (OriginalRequest."Session Token ID" = '') then
+            exit(false);
+
+        ImportTicketHeader.SetCurrentKey(TicketRequestToken);
+        ImportTicketHeader.SetRange(TicketRequestToken, OriginalRequest."Session Token ID");
+        ImportTicketHeader.SetLoadFields(JobId);
+        if (not ImportTicketHeader.FindFirst()) then
+            exit(false);
+        if (ImportTicketHeader.JobId = '') then
+            exit(false);
+
+        CMOrder.SetCurrentKey(JobId);
+        CMOrder.SetRange(JobId, ImportTicketHeader.JobId);
+        if (not CMOrder.FindFirst()) then
+            exit(false);
+
+        if (CMOrder.PartnerType = CMOrder.PartnerType::TourBooking) then
+            Page.Run(Page::"NPR CMTourBookingCard", CMOrder)
+        else
+            Page.Run(Page::"NPR CMOrderCard", CMOrder);
+        exit(true);
+    end;
+
+    internal procedure ShowWalletForAsset(Ticket: Record "NPR TM Ticket")
+    var
+        WalletAssetLine: Record "NPR WalletAssetLine";
+        WalletAssetLineRef: Record "NPR WalletAssetLineReference";
+        Wallet: Record "NPR AttractionWallet";
+        Ticket2: Record "NPR TM Ticket";
+        NoAssetLine: Label 'No wallet asset line found for ticket %1', Comment = '%1 = Ticket No.';
+        NoAssetLineRef: Label 'No wallet asset line reference found for ticket %1', Comment = '%1 = Ticket No.';
+        NoWallet: Label 'No wallet found for ticket %1', Comment = '%1 = Ticket No.';
+    begin
+
+        // Ticket is a temp table record, populated with transfer fields
+        if (IsNullGuid(Ticket.SystemId)) then
+            if (Ticket2.Get(Ticket."No.")) then
+                Ticket.Copy(Ticket2);
+
+        WalletAssetLine.SetCurrentKey(Type, LineTypeSystemId);
+        WalletAssetLine.SetFilter(Type, '%1', Enum::"NPR WalletLineType"::TICKET);
+        WalletAssetLine.SetFilter(LineTypeSystemId, '%1', Ticket.SystemId);
+        if (not (WalletAssetLine.FindFirst())) then
+            Error(NoAssetLine, Ticket."No.");
+
+        WalletAssetLineRef.SetCurrentKey(WalletAssetLineEntryNo, SupersededBy);
+        WalletAssetLineRef.SetFilter(WalletAssetLineEntryNo, '%1', WalletAssetLine.EntryNo);
+        WalletAssetLineRef.SetFilter(SupersededBy, '%1', 0);
+        if (not (WalletAssetLineRef.FindFirst())) then
+            Error(NoAssetLineRef, Ticket."No.");
+
+        if (not Wallet.Get(WalletAssetLineRef.WalletEntryNo)) then
+            Error(NoWallet, Ticket."No.");
+
+        Page.Run(Page::"NPR AttractionWalletCard", Wallet);
+
+    end;
+    #endregion
 }
 

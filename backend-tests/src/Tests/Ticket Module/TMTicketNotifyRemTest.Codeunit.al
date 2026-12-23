@@ -5,6 +5,8 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
     var
         _PristineTimeZoneNo: Integer;
         _PristineTimeZoneCaptured: Boolean;
+        _HolderConfirmCount: Integer;
+        _HolderDialogCount: Integer;
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
@@ -439,6 +441,103 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
         Assert.AreEqual('Hans Hansen', NotificationEntry."Ticket Holder Name", 'The Send Notification action sent the sell-out notification again without the holder name given at confirm.');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GivenTicketWithETicket_WhenCardBlockUnblock_ThenStoredTicketCardAndETicketUpdateFollow()
+    var
+        Ticket: Record "NPR TM Ticket";
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        LibReschedule: Codeunit "NPR Library - TM Reschedule";
+        Assert: Codeunit "Assert";
+        TicketCard: TestPage "NPR TM Ticket Card";
+        LastEntryNo: Integer;
+        TodayBeforeAction: Date;
+        TodayAfterAction: Date;
+        WorkDateBeforeTest: Date;
+    begin
+        // [SCENARIO] Block/Unblock Tickets on the Ticket Card flips the stored ticket, shows the new state on the card and queues a pending eTicket update with the matching void flag, also when another process blocked the ticket after the card was opened.
+
+        WorkDateBeforeTest := WorkDate();
+
+        // A block that straddles midnight has no single expected date, so that attempt is repeated on a fresh ticket
+        repeat
+            // [GIVEN] An issued ticket that is not blocked, with an eTicket whose create notification has no address, so the queued updates stay pending
+            Ticket := LibTicket.CreateTicketIssuedToday(false);
+            CreateETicketCreateEntry(Ticket."No.");
+            LastEntryNo := LibReschedule.LastNotificationEntryNo();
+
+            // [GIVEN] The work date differs from the session date, so a blocked date taken from the work date fails the assertions
+            WorkDate(CalcDate('<-1D>', Today()));
+
+            // [GIVEN] S2.a: the card of the ticket is open, and the ticket is not blocked and has no blocked date
+            TicketCard.OpenView();
+            Assert.IsTrue(TicketCard.GoToRecord(Ticket), 'The ticket should be shown on the Ticket Card.');
+
+            // [WHEN] The user runs Block/Unblock Tickets on the card
+            TodayBeforeAction := Today();
+            TicketCard."Block/Unblock Tickets".Invoke();
+            TodayAfterAction := Today();
+
+            if (TodayAfterAction <> TodayBeforeAction) then
+                TicketCard.Close();
+        until (TodayAfterAction = TodayBeforeAction);
+
+        // [THEN] The stored ticket and the card are blocked with today as blocked date, and a pending eTicket update that voids the eTicket is queued
+        AssertStoredTicketAndCard(Ticket."No.", TicketCard, true, TodayBeforeAction, 'S2.a');
+        AssertNewETicketUpdate(Ticket."No.", true, LastEntryNo, 'S2.a');
+
+        // [GIVEN] S2.b: the same open card, now showing the ticket blocked with today as blocked date
+        // [WHEN] The user runs Block/Unblock Tickets on the card again
+        TicketCard."Block/Unblock Tickets".Invoke();
+
+        // [THEN] The stored ticket and the card are unblocked with an empty blocked date, and a pending eTicket update that does not void the eTicket is queued
+        AssertStoredTicketAndCard(Ticket."No.", TicketCard, false, 0D, 'S2.b');
+        AssertNewETicketUpdate(Ticket."No.", false, LastEntryNo, 'S2.b');
+
+        // [GIVEN] S2.c: the open card shows the ticket unblocked, then another process blocks the stored ticket with today as blocked date, and the card is not refreshed
+        Ticket.Get(Ticket."No.");
+        Ticket.Blocked := true;
+        Ticket."Blocked Date" := Today();
+        Ticket.Modify();
+
+        // [WHEN] The user runs Block/Unblock Tickets on the card that still shows the ticket unblocked
+        TicketCard."Block/Unblock Tickets".Invoke();
+
+        // [THEN] The stored ticket and the card are unblocked with an empty blocked date, and a pending eTicket update that does not void the eTicket is queued
+        AssertStoredTicketAndCard(Ticket."No.", TicketCard, false, 0D, 'S2.c');
+        AssertNewETicketUpdate(Ticket."No.", false, LastEntryNo, 'S2.c');
+        TicketCard.Close();
+
+        WorkDate(WorkDateBeforeTest);
+    end;
+
+    [Test]
+    [HandlerFunctions('DeclineHolderChangeHandler,HolderDialogHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GivenSharedAndSingleReservation_WhenCardTicketHolder_ThenOnlySharedAsksFirst()
+    var
+        Assert: Codeunit "Assert";
+    begin
+        // [SCENARIO] Ticket Holder on the Ticket Card asks first when the reservation has more than one ticket, because the change applies to all of them.
+
+        // [GIVEN] A reservation with two lines of one ticket, and a reservation with one line of two tickets
+        // [WHEN] The user runs Ticket Holder on the card of a ticket of each and answers No
+        InvokeTicketHolderOnCard(CreateReservedTicket(2, 1));
+        InvokeTicketHolderOnCard(CreateReservedTicket(1, 2));
+
+        // [THEN] The user was asked both times and the holder dialog did not open
+        Assert.AreEqual(2, _HolderConfirmCount, 'The user should be asked when the reservation has two tickets.');
+        Assert.AreEqual(0, _HolderDialogCount, 'The holder dialog should not open when the user answers No.');
+
+        // [GIVEN] A reservation with one ticket
+        // [WHEN] The user runs Ticket Holder on the card
+        InvokeTicketHolderOnCard(CreateReservedTicket(1, 1));
+
+        // [THEN] The holder dialog opened without a question
+        Assert.AreEqual(2, _HolderConfirmCount, 'The user should not be asked when the reservation has one ticket.');
+        Assert.AreEqual(1, _HolderDialogCount, 'The holder dialog should open for a reservation with one ticket.');
+    end;
+
     // Call this AFTER the arrange helpers, never before: they go through the ticket library's CreateMinimalSetup,
     // which fits the service time zone to the session clock and would fit this one away again. A test that switched
     // the zone first would still pass, having compared the session clock against itself and asserted nothing.
@@ -789,5 +888,102 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
         Commit();
         if (not Codeunit.Run(Codeunit::"NPR TM Ticket Notify Particpt.")) then
             Error(GetLastErrorText());
+    end;
+
+    [Normal]
+    local procedure CreateReservedTicket(LineCount: Integer; QuantityPerLine: Integer) Ticket: Record "NPR TM Ticket"
+    var
+        TempCreatedTickets: Record "NPR TM Ticket" temporary;
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+        TicketApiLibrary: Codeunit "NPR Library-TicketXmlApiPublic";
+        Assert: Codeunit "Assert";
+        ResponseToken: Text[100];
+        ResponseMessage: Text;
+    begin
+        Assert.IsTrue(TicketApiLibrary.MakeReservation(LineCount, LibTicket.CreateScenario_SmokeTest(), QuantityPerLine, '', '', ResponseToken, ResponseMessage), ResponseMessage);
+        Assert.IsTrue(TicketApiLibrary.ConfirmTicketReservation(ResponseToken, '', 'TM-HOLDER-TEST', '', TempCreatedTickets, ResponseMessage), ResponseMessage);
+        Assert.AreEqual(LineCount * QuantityPerLine, TempCreatedTickets.Count(), 'Unexpected number of tickets in the reservation.');
+
+        TempCreatedTickets.FindFirst();
+        Ticket.Get(TempCreatedTickets."No.");
+    end;
+
+    [Normal]
+    local procedure InvokeTicketHolderOnCard(Ticket: Record "NPR TM Ticket")
+    var
+        Assert: Codeunit "Assert";
+        TicketCard: TestPage "NPR TM Ticket Card";
+    begin
+        Commit();
+        TicketCard.OpenView();
+        Assert.IsTrue(TicketCard.GoToRecord(Ticket), 'The ticket should be shown on the Ticket Card.');
+        TicketCard.Ticketholder.Invoke();
+        TicketCard.Close();
+    end;
+
+    [ConfirmHandler]
+    procedure DeclineHolderChangeHandler(Question: Text[1024]; var Reply: Boolean)
+    begin
+        _HolderConfirmCount += 1;
+        Reply := false;
+    end;
+
+    [ModalPageHandler]
+    procedure HolderDialogHandler(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
+    begin
+        _HolderDialogCount += 1;
+        AcquireParticipant.OK().Invoke();
+    end;
+
+    [Normal]
+    local procedure CreateETicketCreateEntry(TicketNo: Code[20])
+    var
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+    begin
+        NotificationEntry.Init();
+        NotificationEntry."Entry No." := 0;
+        NotificationEntry."Ticket No." := TicketNo;
+        NotificationEntry."Notification Trigger" := NotificationEntry."Notification Trigger"::ETICKET_CREATE;
+        NotificationEntry."Notification Address" := '';
+        NotificationEntry.Insert();
+    end;
+
+    [Normal]
+    local procedure AssertStoredTicketAndCard(TicketNo: Code[20]; var TicketCard: TestPage "NPR TM Ticket Card"; ExpectedBlocked: Boolean; ExpectedBlockedDate: Date; RowId: Text)
+    var
+        Ticket: Record "NPR TM Ticket";
+        Assert: Codeunit "Assert";
+        StoredBlockedLbl: Label '%1: stored Blocked of ticket %2', Locked = true;
+        StoredBlockedDateLbl: Label '%1: stored Blocked Date of ticket %2', Locked = true;
+        CardBlockedLbl: Label '%1: Blocked shown on the Ticket Card of ticket %2', Locked = true;
+        CardBlockedDateLbl: Label '%1: Blocked Date shown on the Ticket Card of ticket %2', Locked = true;
+    begin
+        Ticket.Get(TicketNo);
+        Assert.AreEqual(ExpectedBlocked, Ticket.Blocked, StrSubstNo(StoredBlockedLbl, RowId, TicketNo));
+        Assert.AreEqual(ExpectedBlockedDate, Ticket."Blocked Date", StrSubstNo(StoredBlockedDateLbl, RowId, TicketNo));
+        Assert.AreEqual(ExpectedBlocked, TicketCard.Blocked.AsBoolean(), StrSubstNo(CardBlockedLbl, RowId, TicketNo));
+        Assert.AreEqual(ExpectedBlockedDate, TicketCard."Blocked Date".AsDate(), StrSubstNo(CardBlockedDateLbl, RowId, TicketNo));
+    end;
+
+    [Normal]
+    local procedure AssertNewETicketUpdate(TicketNo: Code[20]; ExpectedVoided: Boolean; var LastEntryNo: Integer; RowId: Text)
+    var
+        NotificationEntry: Record "NPR TM Ticket Notif. Entry";
+        Assert: Codeunit "Assert";
+        UpdateCountLbl: Label '%1: number of new eTicket updates queued for ticket %2', Locked = true;
+        UpdateVoidedLbl: Label '%1: Voided of the new eTicket update %2 for ticket %3', Locked = true;
+        UpdateSendStatusLbl: Label '%1: send status of the new eTicket update %2 for ticket %3', Locked = true;
+        LibReschedule: Codeunit "NPR Library - TM Reschedule";
+    begin
+        NotificationEntry.SetFilter("Entry No.", '>%1', LastEntryNo);
+        NotificationEntry.SetFilter("Ticket No.", '=%1', TicketNo);
+        NotificationEntry.SetFilter("Notification Trigger", '=%1', NotificationEntry."Notification Trigger"::ETICKET_UPDATE);
+        Assert.AreEqual(1, NotificationEntry.Count(), StrSubstNo(UpdateCountLbl, RowId, TicketNo));
+
+        NotificationEntry.FindFirst();
+        Assert.AreEqual(ExpectedVoided, NotificationEntry.Voided, StrSubstNo(UpdateVoidedLbl, RowId, NotificationEntry."Entry No.", TicketNo));
+        Assert.AreEqual(NotificationEntry."Notification Send Status"::PENDING, NotificationEntry."Notification Send Status", StrSubstNo(UpdateSendStatusLbl, RowId, NotificationEntry."Entry No.", TicketNo));
+
+        LastEntryNo := LibReschedule.LastNotificationEntryNo();
     end;
 }
