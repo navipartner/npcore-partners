@@ -451,6 +451,162 @@ codeunit 85169 "NPR EFT API Tests"
 
     #endregion
 
+    #region Receipt API Tests
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GetReceipt_CompletedSale_ReturnsEntryStoreCompanyAndProfile()
+    var
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Assert: Codeunit Assert;
+        POSEntry: Record "NPR POS Entry";
+        POSReceiptProfile: Record "NPR POS Receipt Profile";
+        Salesperson: Record "Salesperson/Purchaser";
+        CompanyInformation: Record "Company Information";
+        GeneralLedgerSetup: Record "General Ledger Setup";
+        Response: JsonObject;
+        Body: JsonObject;
+        QueryParams: Dictionary of [Text, Text];
+        Headers: Dictionary of [Text, Text];
+        ResponseBody: JsonObject;
+        JToken: JsonToken;
+        EntryId: Text;
+    begin
+        Initialize();
+
+        POSEntry := CreateCompletedSaleEntry();
+        EntryId := Format(POSEntry.SystemId, 0, 4).ToLower();
+
+        _POSStore.Get(POSEntry."POS Store Code");
+        _POSStore.Name := 'Fjord Living';
+        _POSStore."Name 2" := 'ApS';
+        _POSStore.Address := 'Mejlgade 41';
+        _POSStore."Address 2" := '';
+        _POSStore."Post Code" := '8000';
+        _POSStore.City := 'Aarhus C';
+        _POSStore."Country/Region Code" := 'DK';
+        _POSStore."VAT Registration No." := '12345678';
+        _POSStore."Home Page" := 'https://fjordliving.dk';
+        _POSStore."Phone No." := '+45 86 00 00 00';
+        _POSStore.Modify();
+
+        POSReceiptProfile.Init();
+        POSReceiptProfile.Code := 'RCPT-SUMMARY';
+        POSReceiptProfile."Receipt Discount Information" := POSReceiptProfile."Receipt Discount Information"::Summary;
+        if not POSReceiptProfile.Insert() then
+            POSReceiptProfile.Modify();
+        _POSUnit.Get(POSEntry."POS Unit No.");
+        _POSUnit."POS Receipt Profile" := POSReceiptProfile.Code;
+        _POSUnit.Modify();
+
+        Salesperson.Init();
+        Salesperson.Code := 'RCPT-MAJA';
+        Salesperson.Name := 'Maja';
+        if not Salesperson.Insert() then
+            Salesperson.Modify();
+        POSEntry."Salesperson Code" := Salesperson.Code;
+        POSEntry.Modify();
+        Commit();
+
+        Response := LibraryNPRetailAPI.CallApi('GET', '/pos/entry/' + EntryId + '/receipt', Body, QueryParams, Headers);
+
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), 'Get receipt should succeed');
+        ResponseBody := LibraryNPRetailAPI.GetResponseBody(Response);
+
+        Assert.IsTrue(ResponseBody.Get('entry', JToken), 'Response should contain entry');
+        Assert.AreEqual(POSEntry."Document No.", GetText(JToken.AsObject(), 'documentNo'), 'entry.documentNo should match');
+        Assert.AreEqual(EntryId, GetText(JToken.AsObject(), 'entryId'), 'entry.entryId should match');
+        Assert.IsTrue(JToken.AsObject().Contains('salesLines'), 'entry should include salesLines');
+
+        Assert.IsTrue(ResponseBody.Get('store', JToken), 'Response should contain store');
+        Assert.AreEqual('Fjord Living', GetText(JToken.AsObject(), 'name'), 'store.name should match');
+        Assert.AreEqual('ApS', GetText(JToken.AsObject(), 'name2'), 'store.name2 should match');
+        Assert.AreEqual('Mejlgade 41', GetText(JToken.AsObject(), 'address'), 'store.address should match');
+        Assert.AreEqual('8000', GetText(JToken.AsObject(), 'postCode'), 'store.postCode should match');
+        Assert.AreEqual('Aarhus C', GetText(JToken.AsObject(), 'city'), 'store.city should match');
+        Assert.AreEqual('DK', GetText(JToken.AsObject(), 'countryCode'), 'store.countryCode should match');
+        Assert.AreEqual('12345678', GetText(JToken.AsObject(), 'vatRegistrationNo'), 'store.vatRegistrationNo should match');
+        Assert.AreEqual('https://fjordliving.dk', GetText(JToken.AsObject(), 'homePage'), 'store.homePage should match');
+        Assert.AreEqual('+45 86 00 00 00', GetText(JToken.AsObject(), 'phoneNo'), 'store.phoneNo should match');
+        Assert.IsFalse(JToken.AsObject().Contains('address2'), 'blank store fields should be left out');
+
+        Assert.IsTrue(ResponseBody.Get('salesperson', JToken), 'Response should contain salesperson');
+        Assert.AreEqual('Maja', GetText(JToken.AsObject(), 'name'), 'salesperson.name should match');
+
+        CompanyInformation.Get();
+        GeneralLedgerSetup.Get();
+        Assert.IsTrue(ResponseBody.Get('company', JToken), 'Response should contain company');
+        Assert.AreEqual(CompanyInformation.Name, GetText(JToken.AsObject(), 'name'), 'company.name should match');
+        Assert.AreEqual(GeneralLedgerSetup."LCY Code", GetText(JToken.AsObject(), 'currencyCode'), 'company.currencyCode should match');
+
+        Assert.IsTrue(ResponseBody.Get('receiptProfile', JToken), 'Response should contain receiptProfile');
+        Assert.AreEqual('Summary', GetText(JToken.AsObject(), 'discountDisplay'), 'receiptProfile.discountDisplay should match');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GetReceipt_NoSalespersonOrProfile_OmitsOptionalParts()
+    var
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Assert: Codeunit Assert;
+        POSEntry: Record "NPR POS Entry";
+        Response: JsonObject;
+        Body: JsonObject;
+        QueryParams: Dictionary of [Text, Text];
+        Headers: Dictionary of [Text, Text];
+        ResponseBody: JsonObject;
+        JToken: JsonToken;
+        EntryId: Text;
+    begin
+        Initialize();
+
+        POSEntry := CreateCompletedSaleEntry();
+        EntryId := Format(POSEntry.SystemId, 0, 4).ToLower();
+        POSEntry."Salesperson Code" := '';
+        POSEntry.Modify();
+        _POSUnit.Get(POSEntry."POS Unit No.");
+        _POSUnit."POS Receipt Profile" := '';
+        _POSUnit.Modify();
+        Commit();
+
+        Response := LibraryNPRetailAPI.CallApi('GET', '/pos/entry/' + EntryId + '/receipt', Body, QueryParams, Headers);
+
+        Assert.IsTrue(LibraryNPRetailAPI.IsSuccessStatusCode(Response), 'Get receipt should succeed');
+        ResponseBody := LibraryNPRetailAPI.GetResponseBody(Response);
+        Assert.IsTrue(ResponseBody.Get('entry', JToken), 'Response should contain entry');
+        Assert.IsFalse(ResponseBody.Contains('salesperson'), 'salesperson should be left out');
+        Assert.IsFalse(ResponseBody.Contains('receiptProfile'), 'receiptProfile should be left out');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure GetReceipt_UnknownEntry_ReturnsNotFound()
+    var
+        LibraryNPRetailAPI: Codeunit "NPR Library - NPRetail API";
+        Assert: Codeunit Assert;
+        Response: JsonObject;
+        Body: JsonObject;
+        QueryParams: Dictionary of [Text, Text];
+        Headers: Dictionary of [Text, Text];
+    begin
+        Initialize();
+
+        Response := LibraryNPRetailAPI.CallApi('GET', '/pos/entry/' + FormatGuid(CreateGuid()) + '/receipt', Body, QueryParams, Headers);
+
+        Assert.AreEqual(404, GetStatusCode(Response), 'Unknown entry should return not found');
+    end;
+
+    local procedure GetText(Object: JsonObject; PropertyName: Text): Text
+    var
+        JToken: JsonToken;
+    begin
+        if not Object.Get(PropertyName, JToken) then
+            exit('');
+        exit(JToken.AsValue().AsText());
+    end;
+
+    #endregion
+
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
     [HandlerFunctions('MockNETSCloud')]

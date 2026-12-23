@@ -114,6 +114,8 @@ codeunit 6185056 "NPR API POS Handler" implements "NPR API Request Handler"
                 exit(APIPOSEntry.PrintPosEntry(Request, Enum::"NPR Report Selection Type"::"Sales Receipt (POS Entry)"));
             Request.Match('GET', '/pos/entry/:entryId/print/terminalreceipt'):
                 exit(APIPOSEntry.PrintPosEntry(Request, Enum::"NPR Report Selection Type"::"Terminal Receipt"));
+            Request.Match('GET', '/pos/entry/:entryId/receipt'):
+                exit(APIPOSEntry.GetReceipt(Request));
             Request.Match('POST', '/pos/entry/:entryId/issuedigitalreceipt'):
                 exit(APIPOSEntry.IssueDigitalReceipt(Request));
             Request.Match('GET', '/pos/entry/:entryId'):

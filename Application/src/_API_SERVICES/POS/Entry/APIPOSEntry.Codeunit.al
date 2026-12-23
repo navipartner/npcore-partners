@@ -69,28 +69,7 @@ codeunit 6248620 "NPR API POS Entry"
 
         JsonArray.StartArray();
 
-        POSEntry.SetLoadFields(
-            POSEntry."Entry No.",
-            POSEntry."Document No.",
-            POSEntry."Fiscal No.",
-            POSEntry."Entry Date",
-            POSEntry."Starting Time",
-            POSEntry."Ending Time",
-            POSEntry."POS Store Code",
-            POSEntry."POS Unit No.",
-            POSEntry."Entry Type",
-            POSEntry.Description,
-            POSEntry."Customer No.",
-            POSEntry."Salesperson Code",
-            POSEntry."Amount Incl. Tax & Round",
-            POSEntry."Tax Amount",
-            POSEntry."Post Entry Status",
-            POSEntry."Post Item Entry Status",
-            POSEntry."Posting Date",
-            POSEntry."Document Date",
-            POSEntry."External Document No.",
-            POSEntry.SystemId
-        );
+        SetEntryLoadFields(POSEntry);
         POSEntry.ReadIsolation := IsolationLevel::ReadCommitted;
 
         if (PageContinuation) then
@@ -183,33 +162,138 @@ codeunit 6248620 "NPR API POS Entry"
 
         Request.SkipCacheIfNonStickyRequest(GetTableIds());
 
-        POSEntry.SetLoadFields(
-            POSEntry."Entry No.",
-            POSEntry."Document No.",
-            POSEntry."Fiscal No.",
-            POSEntry."Entry Date",
-            POSEntry."Starting Time",
-            POSEntry."Ending Time",
-            POSEntry."POS Store Code",
-            POSEntry."POS Unit No.",
-            POSEntry."Entry Type",
-            POSEntry.Description,
-            POSEntry."Customer No.",
-            POSEntry."Salesperson Code",
-            POSEntry."Amount Incl. Tax & Round",
-            POSEntry."Tax Amount",
-            POSEntry."Post Entry Status",
-            POSEntry."Post Item Entry Status",
-            POSEntry."Posting Date",
-            POSEntry."Document Date",
-            POSEntry."External Document No.",
-            POSEntry.SystemId
-        );
+        SetEntryLoadFields(POSEntry);
         POSEntry.ReadIsolation := IsolationLevel::ReadCommitted;
         if (not POSEntry.GetBySystemId(entryId)) then
             exit(Response.RespondResourceNotFound());
 
         exit(Response.RespondOK(EntryToJson(Json, POSEntry, true, false)));
+    end;
+
+    internal procedure GetReceipt(var Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
+    var
+        POSEntry: Record "NPR POS Entry";
+        Json: Codeunit "NPR Json Builder";
+        EntryJson: Codeunit "NPR Json Builder";
+        entryId: Text;
+        MissingEntryIdErr: Label 'Missing required path parameter: entryId';
+    begin
+        entryId := Request.Paths().Get(3);
+        if (entryId = '') then
+            exit(Response.RespondBadRequest(MissingEntryIdErr));
+
+        Request.SkipCacheIfNonStickyRequest(GetReceiptTableIds());
+
+        SetEntryLoadFields(POSEntry);
+        POSEntry.ReadIsolation := IsolationLevel::ReadCommitted;
+        if (not POSEntry.GetBySystemId(entryId)) then
+            exit(Response.RespondResourceNotFound());
+
+        Json.StartObject()
+            .AddNestedObject('entry', EntryToJson(EntryJson, POSEntry, true, false));
+        AddReceiptStore(Json, POSEntry);
+        AddReceiptSalesperson(Json, POSEntry);
+        AddReceiptCompany(Json);
+        AddReceiptProfile(Json, POSEntry);
+        Json.EndObject();
+
+        exit(Response.RespondOK(Json));
+    end;
+
+    local procedure AddReceiptStore(var Json: Codeunit "NPR Json Builder"; POSEntry: Record "NPR POS Entry")
+    var
+        POSStore: Record "NPR POS Store";
+    begin
+        if POSEntry."POS Store Code" = '' then
+            exit;
+        POSStore.SetLoadFields(Name, "Name 2", Address, "Address 2", "Post Code", City, "Country/Region Code", "VAT Registration No.", "Home Page", "Phone No.");
+        if not POSStore.Get(POSEntry."POS Store Code") then
+            exit;
+
+        Json.StartObject('store');
+        AddTextIfNotBlank(Json, 'name', POSStore.Name);
+        AddTextIfNotBlank(Json, 'name2', POSStore."Name 2");
+        AddTextIfNotBlank(Json, 'address', POSStore.Address);
+        AddTextIfNotBlank(Json, 'address2', POSStore."Address 2");
+        AddTextIfNotBlank(Json, 'postCode', POSStore."Post Code");
+        AddTextIfNotBlank(Json, 'city', POSStore.City);
+        AddTextIfNotBlank(Json, 'countryCode', POSStore."Country/Region Code");
+        AddTextIfNotBlank(Json, 'vatRegistrationNo', POSStore."VAT Registration No.");
+        AddTextIfNotBlank(Json, 'homePage', POSStore."Home Page");
+        AddTextIfNotBlank(Json, 'phoneNo', POSStore."Phone No.");
+        Json.EndObject();
+    end;
+
+    local procedure AddReceiptSalesperson(var Json: Codeunit "NPR Json Builder"; POSEntry: Record "NPR POS Entry")
+    var
+        Salesperson: Record "Salesperson/Purchaser";
+    begin
+        if POSEntry."Salesperson Code" = '' then
+            exit;
+        Salesperson.SetLoadFields(Name);
+        if not Salesperson.Get(POSEntry."Salesperson Code") then
+            exit;
+        if Salesperson.Name = '' then
+            exit;
+
+        Json.StartObject('salesperson')
+            .AddProperty('name', Salesperson.Name)
+            .EndObject();
+    end;
+
+    local procedure AddReceiptCompany(var Json: Codeunit "NPR Json Builder")
+    var
+        CompanyInformation: Record "Company Information";
+        GeneralLedgerSetup: Record "General Ledger Setup";
+    begin
+        CompanyInformation.SetLoadFields(Name);
+        if CompanyInformation.Get() then;
+        GeneralLedgerSetup.SetLoadFields("LCY Code");
+        if GeneralLedgerSetup.Get() then;
+        if (CompanyInformation.Name = '') and (GeneralLedgerSetup."LCY Code" = '') then
+            exit;
+
+        Json.StartObject('company');
+        AddTextIfNotBlank(Json, 'name', CompanyInformation.Name);
+        AddTextIfNotBlank(Json, 'currencyCode', GeneralLedgerSetup."LCY Code");
+        Json.EndObject();
+    end;
+
+    local procedure AddReceiptProfile(var Json: Codeunit "NPR Json Builder"; POSEntry: Record "NPR POS Entry")
+    var
+        POSUnit: Record "NPR POS Unit";
+        POSReceiptProfile: Record "NPR POS Receipt Profile";
+        DiscountDisplay: Text;
+    begin
+        if POSEntry."POS Unit No." = '' then
+            exit;
+        POSUnit.SetLoadFields("POS Receipt Profile");
+        if not POSUnit.Get(POSEntry."POS Unit No.") then
+            exit;
+        if POSUnit."POS Receipt Profile" = '' then
+            exit;
+        POSReceiptProfile.SetLoadFields("Receipt Discount Information");
+        if not POSReceiptProfile.Get(POSUnit."POS Receipt Profile") then
+            exit;
+
+        case POSReceiptProfile."Receipt Discount Information" of
+            POSReceiptProfile."Receipt Discount Information"::"Per Line":
+                DiscountDisplay := 'PerLine';
+            POSReceiptProfile."Receipt Discount Information"::Summary:
+                DiscountDisplay := 'Summary';
+            POSReceiptProfile."Receipt Discount Information"::"No Information":
+                DiscountDisplay := 'None';
+        end;
+
+        Json.StartObject('receiptProfile')
+            .AddProperty('discountDisplay', DiscountDisplay)
+            .EndObject();
+    end;
+
+    local procedure AddTextIfNotBlank(var Json: Codeunit "NPR Json Builder"; PropertyName: Text; Value: Text)
+    begin
+        if Value <> '' then
+            Json.AddProperty(PropertyName, Value);
     end;
 
     internal procedure IssueDigitalReceipt(var Request: Codeunit "NPR API Request") Response: Codeunit "NPR API Response"
@@ -449,12 +533,49 @@ codeunit 6248620 "NPR API POS Entry"
 
     #endregion
 
+    local procedure SetEntryLoadFields(var POSEntry: Record "NPR POS Entry")
+    begin
+        POSEntry.SetLoadFields(
+            POSEntry."Entry No.",
+            POSEntry."Document No.",
+            POSEntry."Fiscal No.",
+            POSEntry."Entry Date",
+            POSEntry."Starting Time",
+            POSEntry."Ending Time",
+            POSEntry."POS Store Code",
+            POSEntry."POS Unit No.",
+            POSEntry."Entry Type",
+            POSEntry.Description,
+            POSEntry."Customer No.",
+            POSEntry."Salesperson Code",
+            POSEntry."Amount Incl. Tax & Round",
+            POSEntry."Tax Amount",
+            POSEntry."Post Entry Status",
+            POSEntry."Post Item Entry Status",
+            POSEntry."Posting Date",
+            POSEntry."Document Date",
+            POSEntry."External Document No.",
+            POSEntry.SystemId
+        );
+    end;
+
     local procedure GetTableIds() TableIds: List of [Integer]
     begin
         TableIds.Add(Database::"NPR POS Entry");
         TableIds.Add(Database::"NPR POS Entry Sales Line");
         TableIds.Add(Database::"NPR POS Entry Payment Line");
         TableIds.Add(Database::"NPR POS Entry Tax Line");
+    end;
+
+    local procedure GetReceiptTableIds() TableIds: List of [Integer]
+    begin
+        TableIds := GetTableIds();
+        TableIds.Add(Database::"NPR POS Store");
+        TableIds.Add(Database::"NPR POS Unit");
+        TableIds.Add(Database::"NPR POS Receipt Profile");
+        TableIds.Add(Database::"Salesperson/Purchaser");
+        TableIds.Add(Database::"Company Information");
+        TableIds.Add(Database::"General Ledger Setup");
     end;
 }
 #endif
