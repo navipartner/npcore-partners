@@ -150,16 +150,22 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
     [TryFunction]
     internal procedure ValidateWorker(RegistrationSetup: Record "NPR MM AzureMemberRegSetup")
     var
+        ProbeEntry: Record "NPR MM Member Notific. Entry";
         Client: HttpClient;
         Request: HttpRequestMessage;
         Response: HttpResponseMessage;
         Headers: HttpHeaders;
         ContentHeaders: HttpHeaders;
         Content: HttpContent;
+        ProbeBody: JsonObject;
         ProbeKey: Text[64];
+        PayloadText: Text;
+        ResponseText: Text;
         ImageTokenRejectedErr: Label 'The Worker rejected the image token (HTTP %1) at %2.', Comment = '%1 = HTTP status code, %2 = url';
         ApiKeyRejectedErr: Label 'The Worker rejected the signup API key (HTTP %1) at %2.', Comment = '%1 = HTTP status code, %2 = url';
         UnexpectedStatusErr: Label 'The Worker answered HTTP %1 at %2, expected %3. Check the Cloudflare Worker base URL.', Comment = '%1 = HTTP status code, %2 = url, %3 = expected status code';
+        ProbeRefusedErr: Label 'The Worker refused a probe signup for %1 %2 and company %3 (HTTP %4) at %5: %6', Comment = '%1 = partition key field caption, %2 = partition key, %3 = company name, %4 = HTTP status code, %5 = url, %6 = Worker error text';
+        NoShortLinkErr: Label 'The Worker registered a probe signup for %1 %2 at %3 but did not return a short link.', Comment = '%1 = partition key field caption, %2 = partition key, %3 = url';
     begin
         ProbeKey := CopyStr(UpperCase(DelChr(Format(CreateGuid()), '=', '{}-')), 1, MaxStrLen(ProbeKey));
 
@@ -177,7 +183,11 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
 
         Clear(Request);
         Clear(Response);
-        Content.WriteFrom('{}');
+        ProbeEntry.Init();
+        ProbeEntry.DataSubjectId := ProbeKey;
+        ProbeBody := BuildSignupRequestBody(RegistrationSetup, ProbeEntry);
+        ProbeBody.WriteTo(PayloadText);
+        Content.WriteFrom(PayloadText);
         Content.GetHeaders(ContentHeaders);
         ContentHeaders.Clear();
         ContentHeaders.Add('Content-Type', 'application/json; charset=utf-8');
@@ -188,10 +198,26 @@ codeunit 6248747 "NPR MM CFMemberRegistration"
         Request.Content(Content);
         if (not Client.Send(Request, Response)) then
             Error(GetLastErrorText());
+        Response.Content().ReadAs(ResponseText);
         if (Response.HttpStatusCode() in [401, 403]) then
             Error(ApiKeyRejectedErr, Response.HttpStatusCode(), GetSignupRequestUrl(RegistrationSetup));
-        if (Response.HttpStatusCode() <> 400) then
-            Error(UnexpectedStatusErr, Response.HttpStatusCode(), GetSignupRequestUrl(RegistrationSetup), 400);
+        if (not (Response.HttpStatusCode() in [200, 201])) then
+            Error(ProbeRefusedErr, RegistrationSetup.FieldCaption(QueueName), RegistrationSetup.QueueName, CompanyName(), Response.HttpStatusCode(), GetSignupRequestUrl(RegistrationSetup), GetResponseErrorText(ResponseText));
+        if (not ProbeReturnedSignupUrl(ResponseText)) then
+            Error(NoShortLinkErr, RegistrationSetup.FieldCaption(QueueName), RegistrationSetup.QueueName, GetSignupRequestUrl(RegistrationSetup));
+        GetSignupUrlFromResponse(RegistrationSetup, ResponseText);
+    end;
+
+    local procedure ProbeReturnedSignupUrl(ResponseText: Text): Boolean
+    var
+        ResponseJson: JsonObject;
+        SignupUrl: Text;
+    begin
+        if (not ResponseJson.ReadFrom(ResponseText)) then
+            exit(false);
+        if (not TryGetTextValue(ResponseJson, 'url', SignupUrl)) then
+            exit(false);
+        exit(SignupUrl <> '');
     end;
 
     internal procedure ValidateWorkerBaseUrl(WorkerBaseUrl: Text)

@@ -224,7 +224,7 @@ page 6151109 "NPR MM AzureMemberRegSetup"
             action(ValidateCloudflareWorker)
             {
                 Caption = 'Validate Cloudflare Worker';
-                ToolTip = 'Checks that the member signup Worker is reachable and accepts the signup API key and the image token.';
+                ToolTip = 'Checks that the member signup Worker is reachable, accepts the image token and the signup API key, and issues a short link for a probe signup under this Partition Key and company.';
                 ApplicationArea = NPRMembershipAdvanced;
                 Image = TaskQualityMeasure;
                 Visible = _IsCloudflareProvider;
@@ -232,13 +232,14 @@ page 6151109 "NPR MM AzureMemberRegSetup"
                 trigger OnAction();
                 var
                     CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
-                    WorkerValidated: Label 'Ok, the Worker at %1 accepted the signup API key and the image token.';
+                    WorkerValidated: Label 'Ok, the Worker at %1 accepted the image token and the signup API key, and issued a short link for a probe signup under %2 %3.', Comment = '%1 = Worker base url, %2 = partition key field caption, %3 = partition key';
                 begin
+                    Rec.TestField(QueueName);
                     Rec.TestField(CFWorkerBaseUrl);
                     if (not CFMemberRegistration.ValidateWorker(Rec)) then
                         Error(GetLastErrorText());
 
-                    Message(WorkerValidated, Rec.CFWorkerBaseUrl);
+                    Message(WorkerValidated, Rec.CFWorkerBaseUrl, Rec.FieldCaption(QueueName), Rec.QueueName);
                 end;
             }
             action(ProcessAzureQueue)

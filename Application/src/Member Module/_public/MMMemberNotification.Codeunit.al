@@ -638,7 +638,6 @@
         MemberNotificationEntry2: Record "NPR MM Member Notific. Entry";
         ResponseMessage: Text;
         SendStatus: Option;
-        AzureUpdateOrAzureSkip: Boolean;
         NpPassIssued: Boolean;
     begin
 
@@ -686,11 +685,11 @@
                             end;
 
                             if (SendsMessage(MemberNotificationEntry2, NpPassIssued)) then begin
-                                AzureUpdateOrAzureSkip := SendDataSubjectIdToAzure(MemberNotificationEntry2);
-                                if (not AzureUpdateOrAzureSkip) then
-                                    ResponseMessage := MemberNotificationEntry2."Failed With Message";
-                                if ((AzureUpdateOrAzureSkip) and (SendMail(MemberNotificationEntry2, ResponseMessage))) then
-                                    SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
+                                if (not SendDataSubjectIdToAzure(MemberNotificationEntry2)) then
+                                    ResponseMessage := MemberNotificationEntry2."Failed With Message"
+                                else
+                                    if (SendMail(MemberNotificationEntry2, ResponseMessage)) then
+                                        SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
                             end;
                         end;
 
@@ -704,11 +703,11 @@
                             end;
 
                             if (SendsMessage(MemberNotificationEntry2, NpPassIssued)) then begin
-                                AzureUpdateOrAzureSkip := SendDataSubjectIdToAzure(MemberNotificationEntry2);
-                                if (not AzureUpdateOrAzureSkip) then
-                                    ResponseMessage := MemberNotificationEntry2."Failed With Message";
-                                if ((AzureUpdateOrAzureSkip) and (SendSMS(MemberNotificationEntry2, ResponseMessage))) then
-                                    SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
+                                if (not SendDataSubjectIdToAzure(MemberNotificationEntry2)) then
+                                    ResponseMessage := MemberNotificationEntry2."Failed With Message"
+                                else
+                                    if (SendSMS(MemberNotificationEntry2, ResponseMessage)) then
+                                        SendStatus := MemberNotificationEntry2."Notification Send Status"::SENT;
                             end;
                         end;
 

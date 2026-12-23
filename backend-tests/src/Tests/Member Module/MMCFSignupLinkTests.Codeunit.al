@@ -25,6 +25,8 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         _HeicDataUrlTok: Label 'data:image/heic;base64,AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWlj', Locked = true;
         _PngDataUrlTok: Label 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', Locked = true;
         _NoLinkErrTok: Label 'did not return a signup link', Locked = true;
+        _SmsTemplateTok: Label 'CFLINKSMS', Locked = true;
+        _SmsPhoneNoTok: Label '+4571717171', Locked = true;
         _CapturedPath: Text;
         _CapturedImageDeletePath: Text;
         _ResponseStatusCode: Integer;
@@ -247,9 +249,10 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         PrepareResponse(200, '{"url":null,"code":null}');
         CreateNotificationEntry(MemberNotificationEntry);
 
-        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of returning false.');
-        asserterror AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry);
+        ClearLastError();
+        _Assert.IsFalse(AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry), 'A null url must fail the registration instead of building a link without the Worker.');
 
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'A null url must not leave a link on the entry.');
         _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('A null url must fail the registration instead of building a link without the Worker. Got: %1', GetLastErrorText()));
         _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
     end;
@@ -265,16 +268,17 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         PrepareResponse(200, '');
         CreateNotificationEntry(MemberNotificationEntry);
 
-        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of returning false.');
-        asserterror AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry);
+        ClearLastError();
+        _Assert.IsFalse(AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry), 'An empty answer must fail the registration instead of building a link without the Worker.');
 
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'An empty answer must not leave a link on the entry.');
         _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('An empty answer must fail the registration instead of building a link without the Worker. Got: %1', GetLastErrorText()));
         _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
     end;
 
     [Test]
     [HandlerFunctions('AnswerSignupRequest')]
-    procedure ExternalNotificationStaysPendingWhenWorkerReturnsNoLink()
+    procedure ExternalNotificationFailsWhenWorkerReturnsNoLink()
     var
         MembershipNotification: Record "NPR MM Membership Notific.";
         MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
@@ -287,17 +291,12 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         MembershipNotification."Notification Method Source" := MembershipNotification."Notification Method Source"::EXTERNAL;
         MembershipNotification.Modify();
 
-        _Assert.IsTrue(GuiAllowed(), 'Precondition: a GUI session raises the Worker error instead of recording it.');
-        asserterror MemberNotification.HandleMembershipNotification(MembershipNotification);
-
-        _Assert.IsTrue(GetLastErrorText().Contains(_NoLinkErrTok), StrSubstNo('The user must see that the Worker returned no link. Got: %1', GetLastErrorText()));
-        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerBaseUrlTok), StrSubstNo('The error must name the Worker. Got: %1', GetLastErrorText()));
-
-        MembershipNotification.Get(MembershipNotification."Entry No.");
-        _Assert.AreEqual(MembershipNotification."Notification Status"::PENDING, MembershipNotification."Notification Status", 'A notification handed to an external system must stay pending when the Worker returns no link, so it can be sent again.');
+        MemberNotification.HandleMembershipNotification(MembershipNotification);
 
         MemberNotificationEntry.Get(MembershipNotification."Entry No.", MemberEntryNo);
-        _Assert.AreNotEqual(MemberNotificationEntry."Notification Send Status"::SENT, MemberNotificationEntry."Notification Send Status", 'The entry must not be marked sent without a link.');
+        _Assert.AreEqual(MemberNotificationEntry."Notification Send Status"::FAILED, MemberNotificationEntry."Notification Send Status", 'A notification handed to an external system must fail when the Worker returns no link, so it can be sent again.');
+        _Assert.IsTrue(MemberNotificationEntry."Failed With Message".Contains(_NoLinkErrTok), StrSubstNo('The entry must record that the Worker returned no link. Got: %1', MemberNotificationEntry."Failed With Message"));
+        _Assert.IsTrue(MemberNotificationEntry."Failed With Message".Contains(_WorkerBaseUrlTok), StrSubstNo('The entry must name the Worker. Got: %1', MemberNotificationEntry."Failed With Message"));
         _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'No link must be stored when the Worker returns none.');
     end;
 
@@ -341,6 +340,160 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
 
         _Assert.IsTrue(GetLastErrorText().Contains('422'), StrSubstNo('The error must carry the status code. Got: %1', GetLastErrorText()));
         _Assert.IsTrue(GetLastErrorText().Contains(_WorkerErrorTok), StrSubstNo('The error must carry the Worker error text. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure RegistrationFailureFailsTheEntryWithoutLegacyLink()
+    var
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        AzureMemberRegistration: Codeunit "NPR MM AzureMemberRegistration";
+    begin
+        Initialize();
+        PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
+        CreateNotificationEntry(MemberNotificationEntry);
+
+        ClearLastError();
+        _Assert.IsFalse(AzureMemberRegistration.CreateMemberSignUpReference(MemberNotificationEntry), 'A refused registration must fail the entry instead of falling back to the legacy link.');
+
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'A refused registration must not leave a legacy link on the entry.');
+        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerErrorTok), StrSubstNo('The error must carry the Worker error text. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure ManualWelcomeEntryFailsWhenWorkerRefusesRegistration()
+    var
+        MembershipNotification: Record "NPR MM Membership Notific.";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        MemberNotification: Codeunit "NPR MM Member Notification";
+        MemberEntryNo: Integer;
+    begin
+        Initialize();
+        PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
+        CreateSignupWelcomeNotification(MembershipNotification, MemberEntryNo);
+        MembershipNotification."Notification Method Source" := MembershipNotification."Notification Method Source"::EXTERNAL;
+        MembershipNotification.Modify();
+
+        MemberNotification.HandleMembershipNotification(MembershipNotification);
+
+        MemberNotificationEntry.Get(MembershipNotification."Entry No.", MemberEntryNo);
+        _Assert.AreEqual(MemberNotificationEntry."Notification Method"::MANUAL, MemberNotificationEntry."Notification Method", 'An externally addressed notification must create a manual entry.');
+        _Assert.AreEqual(MemberNotificationEntry."Notification Send Status"::FAILED, MemberNotificationEntry."Notification Send Status", 'A refused registration must fail a manual entry instead of marking it sent.');
+        _Assert.IsTrue(MemberNotificationEntry."Failed With Message".Contains(_WorkerErrorTok), StrSubstNo('The entry must keep the Worker error text. Got: %1', MemberNotificationEntry."Failed With Message"));
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'A refused registration must not leave a legacy link on a manual entry.');
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure SmsWelcomeEntryFailsWithoutQueuingWhenWorkerRefusesRegistration()
+    var
+        Member: Record "NPR MM Member";
+        MembershipNotification: Record "NPR MM Membership Notific.";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        SMSLog: Record "NPR SMS Log";
+        MemberNotification: Codeunit "NPR MM Member Notification";
+        MemberEntryNo: Integer;
+    begin
+        Initialize();
+        PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
+        CreateSignupWelcomeNotification(MembershipNotification, MemberEntryNo);
+        MembershipNotification."Include NP Pass" := false;
+        MembershipNotification.Modify();
+        Member.Get(MemberEntryNo);
+        Member."Notification Method" := Member."Notification Method"::SMS;
+        Member."Phone No." := _SmsPhoneNoTok;
+        Member.Modify();
+        CreateSmsTemplateForNotificationEntries();
+
+        MemberNotification.HandleMembershipNotification(MembershipNotification);
+
+        DeleteSmsTemplateForNotificationEntries();
+        MemberNotificationEntry.Get(MembershipNotification."Entry No.", MemberEntryNo);
+        _Assert.AreEqual(MemberNotificationEntry."Notification Method"::SMS, MemberNotificationEntry."Notification Method", 'A member who prefers SMS must get an SMS entry.');
+        _Assert.AreEqual(MemberNotificationEntry."Notification Send Status"::FAILED, MemberNotificationEntry."Notification Send Status", 'A refused registration must fail an SMS entry instead of marking it sent.');
+        _Assert.IsTrue(MemberNotificationEntry."Failed With Message".Contains(_WorkerErrorTok), StrSubstNo('The entry must keep the Worker error text instead of the SMS result. Got: %1', MemberNotificationEntry."Failed With Message"));
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'A refused registration must not leave a link on an SMS entry.');
+        SMSLog.SetRange("Reciepient No.", _SmsPhoneNoTok);
+        _Assert.IsTrue(SMSLog.IsEmpty(), 'No SMS must be queued when the Worker refused the registration, since the message would carry no signup link.');
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure EmailWelcomeEntryFailsWhenWorkerRefusesRegistration()
+    var
+        MembershipNotification: Record "NPR MM Membership Notific.";
+        MemberNotificationEntry: Record "NPR MM Member Notific. Entry";
+        MemberNotification: Codeunit "NPR MM Member Notification";
+        MemberEntryNo: Integer;
+    begin
+        Initialize();
+        PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
+        CreateSignupWelcomeNotification(MembershipNotification, MemberEntryNo);
+        MembershipNotification."Include NP Pass" := false;
+        MembershipNotification.Modify();
+
+        MemberNotification.HandleMembershipNotification(MembershipNotification);
+
+        MemberNotificationEntry.Get(MembershipNotification."Entry No.", MemberEntryNo);
+        _Assert.AreEqual(MemberNotificationEntry."Notification Method"::EMAIL, MemberNotificationEntry."Notification Method", 'A member who prefers e-mail must get an e-mail entry.');
+        _Assert.AreEqual(MemberNotificationEntry."Notification Send Status"::FAILED, MemberNotificationEntry."Notification Send Status", 'A refused registration must fail an e-mail entry instead of marking it sent.');
+        _Assert.IsTrue(MemberNotificationEntry."Failed With Message".Contains(_WorkerErrorTok), StrSubstNo('The entry must keep the Worker error text instead of the e-mail result. Got: %1', MemberNotificationEntry."Failed With Message"));
+        _Assert.AreEqual('', MemberNotificationEntry.ClientSignUpUrl, 'A refused registration must not leave a link on an e-mail entry.');
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure ValidateWorkerIssuesShortLinkForProbeSignup()
+    var
+        AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+    begin
+        Initialize();
+        PrepareResponse(201, StrSubstNo('{"url":"%1","code":"%2"}', _WorkerBaseUrlTok + '/s/' + _ShortCodeTok, _ShortCodeTok));
+        AzureRegistrationSetup.Get(_SetupCodeTok);
+
+        ClearLastError();
+        _Assert.IsTrue(CFMemberRegistration.ValidateWorker(AzureRegistrationSetup), StrSubstNo('Validation must pass when the Worker issues a short link for the probe signup. Got: %1', GetLastErrorText()));
+
+        _Assert.IsTrue(_CapturedImageDeletePath.Contains('/api/images/'), StrSubstNo('Validation must probe the image route. Got %1', _CapturedImageDeletePath));
+        _Assert.IsTrue(_CapturedPath.EndsWith('/internal/signup-requests'), StrSubstNo('Validation must register a probe signup on the signup-requests route. Got %1', _CapturedPath));
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure ValidateWorkerReportsRefusedProbeSignup()
+    var
+        AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+    begin
+        Initialize();
+        PrepareResponse(422, StrSubstNo('{"error":"%1"}', _WorkerErrorTok));
+        AzureRegistrationSetup.Get(_SetupCodeTok);
+
+        ClearLastError();
+        _Assert.IsFalse(CFMemberRegistration.ValidateWorker(AzureRegistrationSetup), 'Validation must fail when the Worker refuses the probe signup.');
+
+        _Assert.IsTrue(GetLastErrorText().Contains('422'), StrSubstNo('The error must carry the status code. Got: %1', GetLastErrorText()));
+        _Assert.IsTrue(GetLastErrorText().Contains(_QueueNameTok), StrSubstNo('The error must name the partition key. Got: %1', GetLastErrorText()));
+        _Assert.IsTrue(GetLastErrorText().Contains(_WorkerErrorTok), StrSubstNo('The error must carry the Worker error text. Got: %1', GetLastErrorText()));
+    end;
+
+    [Test]
+    [HandlerFunctions('AnswerSignupRequest')]
+    procedure ValidateWorkerRequiresShortLinkForProbeSignup()
+    var
+        AzureRegistrationSetup: Record "NPR MM AzureMemberRegSetup";
+        CFMemberRegistration: Codeunit "NPR MM CFMemberRegistration";
+    begin
+        Initialize();
+        PrepareResponse(201, '{}');
+        AzureRegistrationSetup.Get(_SetupCodeTok);
+
+        ClearLastError();
+        _Assert.IsFalse(CFMemberRegistration.ValidateWorker(AzureRegistrationSetup), 'Validation must fail when the Worker registers the probe signup without a short link.');
+
+        _Assert.IsTrue(GetLastErrorText().Contains(_QueueNameTok), StrSubstNo('The error must name the partition key. Got: %1', GetLastErrorText()));
     end;
 
     [Test]
@@ -734,6 +887,34 @@ codeunit 85596 "NPR MM CF Signup Link Tests"
         Member.Birthday := DMY2Date(15, 6, 1985);
         Member.Insert();
         exit(Member."Entry No.");
+    end;
+
+    local procedure CreateSmsTemplateForNotificationEntries()
+    var
+        SMSTemplateHeader: Record "NPR SMS Template Header";
+        SMSTemplateLine: Record "NPR SMS Template Line";
+    begin
+        DeleteSmsTemplateForNotificationEntries();
+        SMSTemplateHeader.Init();
+        SMSTemplateHeader.Code := _SmsTemplateTok;
+        SMSTemplateHeader."Table No." := Database::"NPR MM Member Notific. Entry";
+        SMSTemplateHeader.Insert();
+        SMSTemplateLine.Init();
+        SMSTemplateLine."Template Code" := SMSTemplateHeader.Code;
+        SMSTemplateLine."Line No." := 10000;
+        SMSTemplateLine."SMS Text" := 'Complete your signup';
+        SMSTemplateLine.Insert();
+    end;
+
+    local procedure DeleteSmsTemplateForNotificationEntries()
+    var
+        SMSTemplateHeader: Record "NPR SMS Template Header";
+        SMSTemplateLine: Record "NPR SMS Template Line";
+    begin
+        SMSTemplateLine.SetRange("Template Code", _SmsTemplateTok);
+        SMSTemplateLine.DeleteAll();
+        if (SMSTemplateHeader.Get(_SmsTemplateTok)) then
+            SMSTemplateHeader.Delete();
     end;
 
     local procedure CreateSignupWelcomeNotification(var MembershipNotification: Record "NPR MM Membership Notific."; var MemberEntryNo: Integer)
