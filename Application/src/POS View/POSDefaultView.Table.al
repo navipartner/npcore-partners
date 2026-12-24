@@ -17,8 +17,8 @@
         {
             Caption = 'Type';
             DataClassification = CustomerContent;
-            OptionCaption = 'Login,Sale,Payment,Balance,Locked,Restaurant';
-            OptionMembers = Login,Sale,Payment,Balance,Locked,Restaurant;
+            OptionCaption = 'Login,Sale,Payment,Balance,Locked,Restaurant,Split Bill';
+            OptionMembers = Login,Sale,Payment,Balance,Locked,Restaurant,SplitBill;
         }
         field(3; "Salesperson Filter"; Text[250])
         {

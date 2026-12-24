@@ -10,6 +10,7 @@
     value(2; Sale) { }
     value(3; Payment) { }
     value(4; BalanceRegister) { }
+    value(5; SplitBill) { }
     value(11; Locked) { }
     value(12; Restaurant) { }
 }

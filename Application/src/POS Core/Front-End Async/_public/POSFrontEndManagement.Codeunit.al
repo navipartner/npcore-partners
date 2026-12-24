@@ -266,6 +266,13 @@
         SetView(POSDefaultView.Type::Restaurant, Setup);
     end;
 
+    internal procedure SplitBillView(Setup: Codeunit "NPR POS Setup")
+    var
+        POSDefaultView: Record "NPR POS Default View";
+    begin
+        SetView(POSDefaultView.Type::SplitBill, Setup);
+    end;
+
     procedure SetView(ViewType: Option; Setup: Codeunit "NPR POS Setup")
     var
         DefaultView: Record "NPR POS Default View";
@@ -306,6 +313,11 @@
                 begin
                     Request.InitializeAsRestaurant();
                     DefaultView.Type := DefaultView.Type::Restaurant;
+                end;
+            DefaultView.Type::SplitBill:
+                begin
+                    Request.InitializeAsSplitBill();
+                    DefaultView.Type := DefaultView.Type::SplitBill;
                 end;
             else
                 ReportBugAndThrowError(StrSubstNo(Text003, ViewType));

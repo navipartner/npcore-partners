@@ -54,6 +54,14 @@
         _view.SetCanCache(true);
     end;
 
+    procedure InitializeAsSplitBill();
+    var
+        ViewType: Enum "NPR View Type";
+    begin
+        _view.SetType2(ViewType::SplitBill);
+        _view.SetCanCache(true);
+    end;
+
     procedure SetView(NewView: Codeunit "NPR POS View")
     begin
         _view := NewView;

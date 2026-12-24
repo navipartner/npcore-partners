@@ -27,7 +27,7 @@ codeunit 6059880 "NPR POS Action: Change View-B"
             ViewType::Login:
                 begin
 
-                    if (CurrentView.GetType() = CurrentView.GetType() ::Sale) or (CurrentView.GetType() = CurrentView.GetType() ::Payment) then begin
+                    if CurrentView.GetType() in [CurrentView.GetType() ::Sale, CurrentView.GetType() ::Payment, CurrentView.GetType() ::SplitBill] then begin
                         POSSession.GetSaleLine(POSSaleLine);
 
                         // if there are lines to delete

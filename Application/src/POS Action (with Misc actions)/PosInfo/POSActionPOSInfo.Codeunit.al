@@ -58,7 +58,7 @@ codeunit 6150829 "NPR POS Action: POS Info" implements "NPR IPOS Workflow"
             'SelectPosInfo':
                 begin
                     POSSession.GetCurrentView(CurrentView);
-                    if not (CurrentView.GetType() in [CurrentView.GetType() ::Sale, CurrentView.GetType() ::Payment]) then
+                    if not (CurrentView.GetType() in [CurrentView.GetType() ::Sale, CurrentView.GetType() ::Payment, CurrentView.GetType() ::SplitBill]) then
                         Error(WrongViewErr);
                     if AddInfoRequired(PosInfo, Context) then
                         exit;
@@ -76,7 +76,7 @@ codeunit 6150829 "NPR POS Action: POS Info" implements "NPR IPOS Workflow"
         case CurrentView.GetType() of
             CurrentView.GetType() ::Sale:
                 SaleLine.GetCurrentSaleLine(SaleLinePOS);
-            CurrentView.GetType() ::Payment:
+            CurrentView.GetType() ::Payment, CurrentView.GetType() ::SplitBill:
                 PaymentLine.GetCurrentPaymentLine(SaleLinePOS);
         end;
 

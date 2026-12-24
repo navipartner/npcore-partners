@@ -4,7 +4,7 @@ codeunit 6184902 "NPR POSAction: Split Bill 2" implements "NPR IPOS Workflow"
 
     procedure Register(WorkflowConfig: Codeunit "NPR POS Workflow Config")
     var
-        ActionDescription: Label 'This built-in action is run by the payment view. It returns the bills (waiter pads) of the table the POS sale belongs to, and on request first switches the sale to another bill or moves lines between bills.';
+        ActionDescription: Label 'This built-in action opens the split bill view for the table the POS sale belongs to. The view itself runs it to get the table''s bills (waiter pads), to switch the sale to another bill and to move lines between bills.';
     begin
         WorkflowConfig.AddActionDescription(ActionDescription);
         WorkflowConfig.AddJavascript(GetActionScript());
@@ -24,11 +24,15 @@ codeunit 6184902 "NPR POSAction: Split Bill 2" implements "NPR IPOS Workflow"
                 BusinessLogic.SwitchBill(Sale, SaleLine, CopyStr(Context.GetString('waiterPadNo'), 1, MaxStrLen(SalePOS."NPRE Pre-Set Waiter Pad No.")));
             'MoveLines':
                 BusinessLogic.MoveLines(Sale, SaleLine, Context.GetJToken('bills'));
-            else
+            'Cards':
                 if SalePOS."NPRE Pre-Set Waiter Pad No." <> '' then begin
                     WaiterPad.Get(SalePOS."NPRE Pre-Set Waiter Pad No.");
                     WaiterPadPOSMgt.MoveSaleFromPOSToWaiterPad(SalePOS, WaiterPad, false, true);
                 end;
+            else begin
+                BusinessLogic.OpenScreen(Sale);
+                exit;
+            end;
         end;
         BusinessLogic.GetBillCards(SalePOS."NPRE Pre-Set Seating Code", BillCards);
         FrontEnd.WorkflowResponse(BillCards);

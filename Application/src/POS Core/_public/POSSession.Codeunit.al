@@ -769,6 +769,12 @@
         _FrontEnd.RestaurantView(_Setup);
     end;
 
+    internal procedure ChangeViewSplitBill()
+    begin
+        ErrorIfNotInitialized();
+        _FrontEnd.SplitBillView(_Setup);
+    end;
+
     procedure SetReportErrorMessage(SendErrorMessage: Boolean)
     begin
         _ReportErrorMessage := SendErrorMessage;

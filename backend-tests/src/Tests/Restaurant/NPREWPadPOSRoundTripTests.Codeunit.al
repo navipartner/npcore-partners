@@ -2053,6 +2053,122 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     #endregion
 
+    #region Opening the split-bill screen
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_SplitBillScreenOpened_POSShowsTheSplitBillView()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] Pressing the split bill button on a sale that is on a bill brings up the split-bill screen
+        // [GIVEN] A pad recalled into a sale
+        Initialize();
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [WHEN] The split-bill screen is opened
+        RunSplitBillAction(POSSession, '');
+
+        // [THEN] The POS shows the split-bill view
+        POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::SplitBill, 'The POS should show the split-bill view.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleNotOnAPad_SplitBillScreenOpened_Rejected()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A sale that is not on a bill has nothing to split, so the split-bill screen stays closed
+        // [GIVEN] A sale with one line that was never saved to a pad
+        Initialize();
+        CreateItem(Item);
+        StartSaleWithLines(POSSession, SalePOS, Item."No.", 1, '', 0);
+
+        // [WHEN] The split-bill screen is opened
+        asserterror RunSplitBillAction(POSSession, '');
+
+        // [THEN] It is refused
+        _Assert.ExpectedError('Save this sale to a waiter pad');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalledAndALineAdded_BillCardsRequested_TheAddedLineIsSavedToThePad()
+    var
+        DishItem: Record Item;
+        WineItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        WineLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] The screen's request for the bill cards saves what was rung up to the bill and keeps it on the sale
+        // [GIVEN] A pad with DISH recalled into a sale, and WINE added on the register
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(WineItem);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, DishItem."No.", 1, DishLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        _LibraryPOSMock.CreateItemLine(POSSession, WineItem."No.", 1);
+
+        // [WHEN] The screen asks for the bill cards
+        RunSplitBillAction(POSSession, 'Cards');
+
+        // [THEN] The pad holds WINE, and so does the sale
+        FindPadLineForItem(WaiterPad."No.", WineItem."No.", WineLine);
+        FindSaleLineForItem(SalePOS, WineItem."No.", SaleLinePOS);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('ConfirmHandler')]
+    procedure SplitBillScreenOpen_LoggedOut_WaiterIsAskedAndTheBillIsReleased()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        ChangeViewB: Codeunit "NPR POS Action: Change View-B";
+        POSSession: Codeunit "NPR POS Session";
+        ViewType: Option Login,Sale,Payment,Balance,Locked;
+    begin
+        // [SCENARIO] Logging out from the split-bill screen asks first and cancels the sale, as from the payment view
+        // [GIVEN] A pad recalled into a sale, with the split-bill screen open
+        Initialize();
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        RunSplitBillAction(POSSession, '');
+        _ConfirmReply := true;
+
+        // [WHEN] The waiter logs out and accepts the question
+        ChangeViewB.ChangeView(ViewType::Login, '');
+
+        // [THEN] The waiter was asked, and the sale no longer holds the bill's lines
+        _Assert.AreEqual(1, _ConfirmCallCount, 'Logging out with a bill loaded should ask first.');
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
+        WaiterPadLine.SetRange("Sale Retail ID", SalePOS.SystemId);
+        _Assert.IsTrue(WaiterPadLine.IsEmpty(), 'The sale should no longer hold the bill''s lines.');
+    end;
+
+    #endregion
+
     #region Attached comments
 
     [Test]
@@ -2909,6 +3025,25 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         POSSession.GetSale(POSSale);
         POSSession.GetSaleLine(POSSaleLine);
         SplitBillB.SwitchBill(POSSale, POSSaleLine, WaiterPadNo);
+    end;
+
+    local procedure RunSplitBillAction(POSSession: Codeunit "NPR POS Session"; Step: Text)
+    var
+        Context: Codeunit "NPR POS JSON Helper";
+        FrontEnd: Codeunit "NPR POS Front End Management";
+        POSActionSplitBill2: Codeunit "NPR POSAction: Split Bill 2";
+        POSPaymentLine: Codeunit "NPR POS Payment Line";
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+        POSSetup: Codeunit "NPR POS Setup";
+    begin
+        POSSession.GetFrontEnd(FrontEnd, true);
+        FrontEnd.SetWorkflowID(1);
+        POSSession.GetSale(POSSale);
+        POSSession.GetSaleLine(POSSaleLine);
+        POSSession.GetPaymentLine(POSPaymentLine);
+        POSSession.GetSetup(POSSetup);
+        POSActionSplitBill2.RunWorkflow(Step, Context, FrontEnd, POSSale, POSSaleLine, POSPaymentLine, POSSetup);
     end;
 
     local procedure MoveLineToNewBill(POSSession: Codeunit "NPR POS Session"; WaiterPadLine: Record "NPR NPRE Waiter Pad Line")

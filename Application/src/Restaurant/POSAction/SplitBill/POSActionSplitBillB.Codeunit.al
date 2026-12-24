@@ -4,6 +4,7 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
 
     var
         _WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        _NotOnAPadErr: Label 'Save this sale to a waiter pad first.';
 
     procedure GetPresetValues(Sale: Codeunit "NPR POS Sale"; Setup: Codeunit "NPR POS Setup"; var RestaurantCode: Code[20]; var SeatingCode: Code[20]; var WaiterPadNo: Code[20])
     var
@@ -342,16 +343,26 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
         UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
     end;
 
+    procedure OpenScreen(Sale: Codeunit "NPR POS Sale")
+    var
+        SalePOS: Record "NPR POS Sale";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        Sale.GetCurrentSale(SalePOS);
+        if SalePOS."NPRE Pre-Set Waiter Pad No." = '' then
+            Error(_NotOnAPadErr);
+        POSSession.ChangeViewSplitBill();
+    end;
+
     local procedure PutLoadedBillAway(Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"): Code[20]
     var
         SalePOS: Record "NPR POS Sale";
         WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
-        NotOnAPadErr: Label 'Save this sale to a waiter pad first.';
         UnsupportedLinesErr: Label 'This sale has payments or other lines that cannot be stored on a waiter pad. Remove them or finish the sale first.';
     begin
         Sale.GetCurrentSale(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." = '' then
-            Error(NotOnAPadErr);
+            Error(_NotOnAPadErr);
         if WaiterPadPOSMgt.UnsupportedSaleLinesExist(SalePOS) then
             Error(UnsupportedLinesErr);
 
