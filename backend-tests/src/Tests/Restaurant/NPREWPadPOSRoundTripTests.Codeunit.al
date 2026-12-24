@@ -1811,6 +1811,137 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     #endregion
 
+    #region Switching bills
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_SwitchedToAnotherPad_SaleHoldsTheOtherPadAndTheFirstPadIsReleased()
+    var
+        BeerItem: Record Item;
+        DishItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        BeerPad: Record "NPR NPRE Waiter Pad";
+        DishPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] Switching bills puts the bill on the register away and loads the other one
+        // [GIVEN] Two pads on one seating, one with DISH and one with BEER, and the DISH pad recalled into a sale
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(BeerItem);
+        CreatePad(DishPad);
+        AddPadLine(DishPad, DishItem."No.", 1, WaiterPadLine);
+        CreatePad(BeerPad);
+        AddPadLine(BeerPad, BeerItem."No.", 1, WaiterPadLine);
+        RecallPad(DishPad, POSSession, SalePOS);
+
+        // [WHEN] The register switches to the BEER pad
+        SwitchBill(POSSession, BeerPad."No.");
+
+        // [THEN] The sale is pre-set to the BEER pad and holds BEER, not DISH
+        SalePOS.Get(SalePOS."Register No.", SalePOS."Sales Ticket No.");
+        _Assert.AreEqual(BeerPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale should be pre-set to the pad it switched to.');
+        FindSaleLineForItem(SalePOS, BeerItem."No.", SaleLinePOS);
+        SaleLinePOS.SetRange("No.", DishItem."No.");
+        _Assert.IsTrue(SaleLinePOS.IsEmpty(), 'The line of the first pad should have left the sale.');
+
+        // [THEN] The DISH pad keeps its line, no longer claimed by the sale
+        FindPadLineForItem(DishPad."No.", DishItem."No.", WaiterPadLine);
+        _Assert.AreEqual(1, WaiterPadLine.Quantity, 'The first pad should keep its line.');
+        _Assert.IsTrue(IsNullGuid(WaiterPadLine."Sale Retail ID"), 'The line of the first pad should no longer be claimed by the sale.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_SwitchedToAClosedPad_SaleStaysOnTheFirstPad()
+    var
+        BeerItem: Record Item;
+        DishItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        BeerPad: Record "NPR NPRE Waiter Pad";
+        DishPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        WaiterPadMgt: Codeunit "NPR NPRE Waiter Pad Mgt.";
+    begin
+        // [SCENARIO] A bill that was closed meanwhile cannot be switched to, the bill on the register stays
+        // [GIVEN] Two pads on one seating, the DISH pad recalled into a sale, and the BEER pad closed
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(BeerItem);
+        CreatePad(DishPad);
+        AddPadLine(DishPad, DishItem."No.", 1, WaiterPadLine);
+        CreatePad(BeerPad);
+        AddPadLine(BeerPad, BeerItem."No.", 1, WaiterPadLine);
+        RecallPad(DishPad, POSSession, SalePOS);
+        WaiterPadMgt.TryCloseWaiterPad(BeerPad, true, "NPR NPRE W/Pad Closing Reason"::"Finished Sale");
+
+        // [WHEN] The register switches to the closed BEER pad
+        SwitchBill(POSSession, BeerPad."No.");
+
+        // [THEN] The sale is still on the DISH pad and holds DISH
+        SalePOS.Get(SalePOS."Register No.", SalePOS."Sales Ticket No.");
+        _Assert.AreEqual(DishPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale should stay on the pad it was on.');
+        FindSaleLineForItem(SalePOS, DishItem."No.", SaleLinePOS);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalledWithUnsupportedLine_SwitchedToAnotherPad_Rejected()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        OtherPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A bill with a payment on it cannot be put away, so switching to another bill is refused
+        // [GIVEN] A pad recalled into a sale that also holds a line a pad cannot store, and a second pad
+        Initialize();
+        CreateItem(Item);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        CreatePad(OtherPad);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        AddUnsupportedSaleLine(SalePOS);
+
+        // [WHEN] The pad already on the register is picked again, then the other pad
+        SwitchBill(POSSession, WaiterPad."No.");
+        asserterror SwitchBill(POSSession, OtherPad."No.");
+
+        // [THEN] Picking the same pad does nothing, and switching to the other pad is refused
+        _Assert.ExpectedError('cannot be stored on a waiter pad');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleNotOnAPad_SwitchedToAPad_Rejected()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A sale that is not on a bill would lose its lines, so switching to a bill is refused
+        // [GIVEN] A sale with one line that was never saved to a pad, and a pad
+        Initialize();
+        CreateItem(Item);
+        StartSaleWithLines(POSSession, SalePOS, Item."No.", 1, '', 0);
+        CreatePad(WaiterPad);
+
+        // [WHEN] The register switches to the pad
+        asserterror SwitchBill(POSSession, WaiterPad."No.");
+
+        // [THEN] The switch is refused
+        _Assert.ExpectedError('Save this sale to a waiter pad');
+    end;
+
+    #endregion
+
     #region Attached comments
 
     [Test]
@@ -2656,6 +2787,17 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
     begin
         SalePOS.Find();
         WaiterPadPOSMgt.MoveSaleFromPOSToWaiterPad(SalePOS, WaiterPad, true);
+    end;
+
+    local procedure SwitchBill(POSSession: Codeunit "NPR POS Session"; WaiterPadNo: Code[20])
+    var
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+    begin
+        POSSession.GetSale(POSSale);
+        POSSession.GetSaleLine(POSSaleLine);
+        SplitBillB.SwitchBill(POSSale, POSSaleLine, WaiterPadNo);
     end;
 
     local procedure FindSaleLineByDescription(SalePOS: Record "NPR POS Sale"; Description: Text; var SaleLinePOS: Record "NPR POS Sale Line")
