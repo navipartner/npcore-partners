@@ -187,6 +187,114 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
             until SeatingWPadLink.Next() = 0;
     end;
 
+    procedure GetBillCards(SeatingCode: Code[20]; var BillCards: JsonArray)
+    var
+        SeatingWPadLink: Record "NPR NPRE Seat.: WaiterPadLink";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        SplitGroupIDs: List of [Guid];
+        SplitGroupID: Guid;
+    begin
+        Clear(BillCards);
+        SeatingWPadLink.SetCurrentKey(Closed);
+        SeatingWPadLink.SetRange("Seating Code", SeatingCode);
+        SeatingWPadLink.SetRange(Closed, false);
+        if SeatingWPadLink.FindSet() then
+            repeat
+                AddBillCard(BillCards, SeatingWPadLink."Waiter Pad No.", false);
+                WaiterPad.Get(SeatingWPadLink."Waiter Pad No.");
+                if (not IsNullGuid(WaiterPad."Split Group ID")) and (not SplitGroupIDs.Contains(WaiterPad."Split Group ID")) then
+                    SplitGroupIDs.Add(WaiterPad."Split Group ID");
+            until SeatingWPadLink.Next() = 0;
+
+        WaiterPad.SetCurrentKey("Split Group ID");
+        foreach SplitGroupID in SplitGroupIDs do begin
+            WaiterPad.SetRange("Split Group ID", SplitGroupID);
+            if WaiterPad.FindSet() then
+                repeat
+                    AddBillCard(BillCards, WaiterPad."No.", true);
+                until WaiterPad.Next() = 0;
+        end;
+    end;
+
+    local procedure AddBillCard(var BillCards: JsonArray; WaiterPadNo: Code[20]; Paid: Boolean)
+    var
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        BillCard: JsonObject;
+        CardRow: JsonObject;
+        CardRows: JsonArray;
+        Approximate: Boolean;
+        BillTotal: Decimal;
+        RowAmount: Decimal;
+    begin
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPadNo);
+        WaiterPadLine.SetRange("Line Type", WaiterPadLine."Line Type"::Item);
+        WaiterPadLine.SetRange("Attached to Line No.", 0);
+        if WaiterPadLine.FindSet() then
+            repeat
+                if Paid and (WaiterPadLine.RemainingQtyToBill() > 0) then
+                    exit;
+                if CardQuantity(WaiterPadLine, Paid) > 0 then begin
+                    RowAmount := CardAmount(WaiterPadLine, Paid, Approximate);
+                    Clear(CardRow);
+                    CardRow.Add('key', WaiterPadLine.GetPosition(false));
+                    CardRow.Add('no', WaiterPadLine."No.");
+                    CardRow.Add('caption', WaiterPadLine.Description + WaiterPadLine."Description 2" + CommentCaptions(WaiterPadLine) + AddOnCaptions(WaiterPadLine));
+                    CardRow.Add('qty', CardQuantity(WaiterPadLine, Paid));
+                    CardRow.Add('amount', RowAmount);
+                    CardRows.Add(CardRow);
+                    BillTotal += RowAmount;
+                end;
+            until WaiterPadLine.Next() = 0;
+        if CardRows.Count() = 0 then
+            exit;
+        BillCard.Add('id', WaiterPadNo);
+        BillCard.Add('items', CardRows);
+        BillCard.Add('total', BillTotal);
+        BillCard.Add('approximate', Approximate);
+        BillCard.Add('paid', Paid);
+        BillCards.Add(BillCard);
+    end;
+
+    local procedure CardQuantity(WaiterPadLine: Record "NPR NPRE Waiter Pad Line"; Paid: Boolean): Decimal
+    begin
+        if Paid then
+            exit(WaiterPadLine."Billed Quantity");
+        exit(WaiterPadLine.RemainingQtyToBill());
+    end;
+
+    local procedure CardAmount(WaiterPadLine: Record "NPR NPRE Waiter Pad Line"; Paid: Boolean; var Approximate: Boolean) Amount: Decimal
+    var
+        AddOnLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        Amount := Round(CardQuantity(WaiterPadLine, Paid) * UnitPriceInclVAT(WaiterPadLine, Approximate) * (1 - WaiterPadLine."Discount %" / 100), 0.01);
+        if (WaiterPadLine."Discount Type" <> WaiterPadLine."Discount Type"::" ") or (WaiterPadLine."Discount %" <> 0) then
+            Approximate := true;
+        AddOnLine.SetRange("Waiter Pad No.", WaiterPadLine."Waiter Pad No.");
+        AddOnLine.SetRange("Attached to Line No.", WaiterPadLine."Line No.");
+        AddOnLine.SetRange("Line Type", AddOnLine."Line Type"::Item);
+        if AddOnLine.FindSet() then
+            repeat
+                Amount += CardAmount(AddOnLine, Paid, Approximate);
+            until AddOnLine.Next() = 0;
+    end;
+
+    local procedure UnitPriceInclVAT(WaiterPadLine: Record "NPR NPRE Waiter Pad Line"; var Approximate: Boolean): Decimal
+    var
+        VATPostingSetup: Record "VAT Posting Setup";
+    begin
+        if WaiterPadLine."Price Includes VAT" then
+            exit(WaiterPadLine."Unit Price");
+        VATPostingSetup.Get(WaiterPadLine."VAT Bus. Posting Group", WaiterPadLine."VAT Prod. Posting Group");
+        case VATPostingSetup."VAT Calculation Type" of
+            VATPostingSetup."VAT Calculation Type"::"Normal VAT":
+                exit(WaiterPadLine."Unit Price" * (1 + VATPostingSetup."VAT %" / 100));
+            VATPostingSetup."VAT Calculation Type"::"Reverse Charge VAT":
+                exit(WaiterPadLine."Unit Price");
+        end;
+        Approximate := true;
+        exit(WaiterPadLine."Unit Price");
+    end;
+
     procedure SaveChangesToWaiterPad(Sale: Codeunit "NPR POS Sale")
     var
         SalePOS: Record "NPR POS Sale";
@@ -337,6 +445,8 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
             exit;
 
         Clear(WaiterPad);
+        if IsNullGuid(CurrentWaiterPad."Split Group ID") then
+            CurrentWaiterPad."Split Group ID" := CreateGuid();
         WaiterPadMgt.DuplicateWaiterPadHdr(CurrentWaiterPad, WaiterPad);
         WaiterPadMgt.MoveNumberOfGuests(CurrentWaiterPad, WaiterPad, 1);
     end;

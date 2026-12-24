@@ -349,6 +349,279 @@ codeunit 85409 "NPR NPRE W/Pad SplitMergeTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBill_LineMovedToANewBill_BothBillsShareTheSplitGroup()
+    var
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        NewPad: Record "NPR NPRE Waiter Pad";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        BillLines: JsonArray;
+    begin
+        // [SCENARIO] Bills split off the same bill are marked as belonging together
+        // [GIVEN] A pad with DISH and BEER
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
+        AddRoleLine(SourcePad, 'BEER', 1, 0, false, BeerLine);
+
+        // [WHEN] BEER is split to a bill that does not exist yet
+        AddBillLine(BillLines, BeerLine, 1);
+        NewPad.Get(SplitToNewBill(SourcePad, BillLines));
+
+        // [THEN] The source bill and the new bill carry the same split group
+        SourcePad.Get(SourcePad."No.");
+        _Assert.IsFalse(IsNullGuid(SourcePad."Split Group ID"), 'The source bill should get a split group when a bill is split off it.');
+        _Assert.AreEqual(SourcePad."Split Group ID", NewPad."Split Group ID", 'The new bill should carry the split group of the bill it was split off.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBill_SecondBillSplitOffTheSameBill_JoinsTheSameSplitGroup()
+    var
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        FirstNewPad: Record "NPR NPRE Waiter Pad";
+        SecondNewPad: Record "NPR NPRE Waiter Pad";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        WineLine: Record "NPR NPRE Waiter Pad Line";
+        BeerBillLines: JsonArray;
+        WineBillLines: JsonArray;
+    begin
+        // [SCENARIO] A second bill split off the same bill joins the split group of the first
+        // [GIVEN] A pad with DISH, BEER and WINE, and BEER split to a new bill
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
+        AddRoleLine(SourcePad, 'BEER', 1, 0, false, BeerLine);
+        AddRoleLine(SourcePad, 'WINE', 1, 0, false, WineLine);
+        AddBillLine(BeerBillLines, BeerLine, 1);
+        FirstNewPad.Get(SplitToNewBill(SourcePad, BeerBillLines));
+
+        // [WHEN] WINE is split to another new bill
+        AddBillLine(WineBillLines, WineLine, 1);
+        SecondNewPad.Get(SplitToNewBill(SourcePad, WineBillLines));
+
+        // [THEN] Both new bills carry the same split group
+        _Assert.AreEqual(FirstNewPad."Split Group ID", SecondNewPad."Split Group ID", 'A second bill split off the same bill should join the split group of the first.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_DishWithAddOnAndDiscountedBeer_RowsAndTotalCarryAmounts()
+    var
+        AddOnLine: Record "NPR NPRE Waiter Pad Line";
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        BillCards: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] A bill card lists one row per dish with its amount, the bill total, and a mark when a discount makes it approximate
+        // [GIVEN] A pad with 2 DISH at 100, 2 ADDON-M at 15 attached to DISH, and 1 BEER at 30 with 10% discount
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 2, 0, true, DishLine);
+        SetPrice(DishLine, 100, 0);
+        AddRoleLine(SourcePad, 'ADDON-M', 2, DishLine."Line No.", false, AddOnLine);
+        SetPrice(AddOnLine, 15, 0);
+        AddRoleLine(SourcePad, 'BEER', 1, 0, false, BeerLine);
+        SetPrice(BeerLine, 30, 10);
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] DISH carries 230 with its add-on, BEER 27, the bill totals 257 and is marked approximate
+        BillCards.Get(0, BillCard);
+        _Assert.AreEqual(230, CardField(BillCard, 'items[0].amount').AsDecimal(), 'DISH row: 2 x 100 plus its add-on 2 x 15.');
+        _Assert.AreEqual(27, CardField(BillCard, 'items[1].amount').AsDecimal(), 'BEER row: 30 less 10%.');
+        _Assert.AreEqual(257, CardField(BillCard, 'total').AsDecimal(), 'Bill total: the DISH row plus the BEER row.');
+        _Assert.IsTrue(CardField(BillCard, 'approximate').AsBoolean(), 'A bill with a discounted row should be marked approximate.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_PlainPrices_CardIsNotMarkedApproximate()
+    var
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        BillCards: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] A bill with plain prices is not marked approximate
+        // [GIVEN] A pad with 1 DISH at 100, no discount
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
+        SetPrice(DishLine, 100, 0);
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] The card is not marked approximate
+        BillCards.Get(0, BillCard);
+        _Assert.IsFalse(CardField(BillCard, 'approximate').AsBoolean(), 'A bill with plain prices should not be marked approximate.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_PriceWithoutVAT_RowCarriesTheVAT()
+    var
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        VATPostingSetup: Record "VAT Posting Setup";
+        LibraryERM: Codeunit "Library - ERM";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        BillCards: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] A row priced without VAT, as for a business customer, shows its amount with VAT
+        // [GIVEN] A pad with 2 DISH at 36 without VAT, VAT 25%
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 2, 0, true, DishLine);
+        LibraryERM.CreateVATPostingSetupWithAccounts(VATPostingSetup, VATPostingSetup."VAT Calculation Type"::"Normal VAT", 25);
+        DishLine."Unit Price" := 36;
+        DishLine."Price Includes VAT" := false;
+        DishLine."VAT Bus. Posting Group" := VATPostingSetup."VAT Bus. Posting Group";
+        DishLine."VAT Prod. Posting Group" := VATPostingSetup."VAT Prod. Posting Group";
+        DishLine.Modify();
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] DISH carries 90, 2 x 36 plus 25% VAT, and the card is not marked approximate
+        BillCards.Get(0, BillCard);
+        _Assert.AreEqual(90, CardField(BillCard, 'items[0].amount').AsDecimal(), 'DISH row: 2 x 36 plus 25% VAT.');
+        _Assert.IsFalse(CardField(BillCard, 'approximate').AsBoolean(), 'A row priced without VAT should not be marked approximate once the VAT is added.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_ReverseChargePrice_RowCarriesNoVAT()
+    var
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        VATPostingSetup: Record "VAT Posting Setup";
+        LibraryERM: Codeunit "Library - ERM";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        BillCards: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] A row priced without VAT under reverse charge shows its amount without VAT, as the POS charges it
+        // [GIVEN] A pad with 2 DISH at 36 without VAT, reverse charge VAT 25%
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 2, 0, true, DishLine);
+        LibraryERM.CreateVATPostingSetupWithAccounts(VATPostingSetup, VATPostingSetup."VAT Calculation Type"::"Normal VAT", 25);
+        VATPostingSetup."VAT Calculation Type" := VATPostingSetup."VAT Calculation Type"::"Reverse Charge VAT";
+        VATPostingSetup.Modify();
+        DishLine."Unit Price" := 36;
+        DishLine."Price Includes VAT" := false;
+        DishLine."VAT Bus. Posting Group" := VATPostingSetup."VAT Bus. Posting Group";
+        DishLine."VAT Prod. Posting Group" := VATPostingSetup."VAT Prod. Posting Group";
+        DishLine.Modify();
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] DISH carries 72, 2 x 36 with no VAT added, and the card is not marked approximate
+        BillCards.Get(0, BillCard);
+        _Assert.AreEqual(72, CardField(BillCard, 'items[0].amount').AsDecimal(), 'DISH row: 2 x 36, no VAT under reverse charge.');
+        _Assert.IsFalse(CardField(BillCard, 'approximate').AsBoolean(), 'A reverse charge row should not be marked approximate.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_SplitOffBillPaidAndClosed_StillListedAsPaid()
+    var
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        NewPad: Record "NPR NPRE Waiter Pad";
+        NewPadLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        WaiterPadMgt: Codeunit "NPR NPRE Waiter Pad Mgt.";
+        BillCards: JsonArray;
+        BillLines: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] A bill split off and then paid stays on the list, marked as paid
+        // [GIVEN] A pad with DISH at 100 and BEER at 30, and BEER split to a new bill
+        Initialize();
+        CreatePad(SourcePad);
+        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
+        SetPrice(DishLine, 100, 0);
+        AddRoleLine(SourcePad, 'BEER', 1, 0, false, BeerLine);
+        SetPrice(BeerLine, 30, 0);
+        AddBillLine(BillLines, BeerLine, 1);
+        NewPad.Get(SplitToNewBill(SourcePad, BillLines));
+
+        // [GIVEN] The new bill is paid and closed
+        NewPadLine.SetRange("Waiter Pad No.", NewPad."No.");
+        NewPadLine.FindFirst();
+        NewPadLine.Validate("Billed Quantity", NewPadLine.Quantity);
+        NewPadLine.Modify();
+        WaiterPadMgt.TryCloseWaiterPad(NewPad, true, "NPR NPRE W/Pad Closing Reason"::"Finished Sale");
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] The source bill is listed unpaid, and the new bill paid with BEER 30
+        _Assert.AreEqual(2, BillCards.Count(), 'Both the open bill and the paid bill should be listed.');
+        BillCards.Get(0, BillCard);
+        _Assert.IsFalse(CardField(BillCard, 'paid').AsBoolean(), 'The source bill still has DISH to pay.');
+        BillCards.Get(1, BillCard);
+        _Assert.IsTrue(CardField(BillCard, 'paid').AsBoolean(), 'The split-off bill has nothing left to pay.');
+        _Assert.AreEqual(30, CardField(BillCard, 'total').AsDecimal(), 'The paid bill should total BEER 30.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure BillCards_OpenBillOfASplitGroupPartlyPaid_ListedOnceWithWhatIsLeft()
+    var
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        SourcePad: Record "NPR NPRE Waiter Pad";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        BillCards: JsonArray;
+        BillCard: JsonToken;
+    begin
+        // [SCENARIO] An open bill of a split group that is partly paid is listed once, unpaid, with only what is left to pay
+        // [GIVEN] A pad in a split group with 1 DISH at 100, paid, and 3 BEER at 30, 1 of them paid
+        Initialize();
+        CreatePad(SourcePad);
+        SourcePad."Split Group ID" := CreateGuid();
+        SourcePad.Modify();
+        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
+        SetPrice(DishLine, 100, 0);
+        DishLine.Validate("Billed Quantity", 1);
+        DishLine.Modify();
+        AddRoleLine(SourcePad, 'BEER', 3, 0, false, BeerLine);
+        SetPrice(BeerLine, 30, 0);
+        BeerLine.Validate("Billed Quantity", 1);
+        BeerLine.Modify();
+
+        // [WHEN] The bill cards of the table are requested
+        SourcePad.CalcFields("Current Seating FF");
+        SplitBillB.GetBillCards(SourcePad."Current Seating FF", BillCards);
+
+        // [THEN] One unpaid card with a single row, 2 BEER for 60
+        _Assert.AreEqual(1, BillCards.Count(), 'A bill with something left to pay should not also be listed as paid.');
+        BillCards.Get(0, BillCard);
+        _Assert.IsFalse(CardField(BillCard, 'paid').AsBoolean(), 'The bill still has BEER to pay.');
+        _Assert.AreEqual(2, CardField(BillCard, 'items[0].qty').AsDecimal(), 'BEER row: 3 less the 1 already paid.');
+        _Assert.AreEqual(60, CardField(BillCard, 'total').AsDecimal(), 'Bill total: the 2 BEER left, without the paid DISH.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure SplitBill_DishMovedAwayFromAnOrderNote_OrderNoteCopiedToTheNewBill()
     var
         BeerLine: Record "NPR NPRE Waiter Pad Line";
@@ -922,6 +1195,35 @@ codeunit 85409 "NPR NPRE W/Pad SplitMergeTests"
         BillLine.Add('key', WaiterPadLine.GetPosition());
         BillLine.Add('qty', MoveQuantity);
         BillLines.Add(BillLine);
+    end;
+
+    local procedure SetPrice(var WaiterPadLine: Record "NPR NPRE Waiter Pad Line"; UnitPrice: Decimal; DiscountPct: Decimal)
+    begin
+        WaiterPadLine."Unit Price" := UnitPrice;
+        WaiterPadLine."Discount %" := DiscountPct;
+        WaiterPadLine."Price Includes VAT" := true;
+        WaiterPadLine.Modify();
+    end;
+
+    local procedure SplitToNewBill(SourcePad: Record "NPR NPRE Waiter Pad"; BillLines: JsonArray) NewWaiterPadNo: Code[20]
+    var
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        Bill: JsonObject;
+        Bills: JsonArray;
+    begin
+        Bill.Add('id', 'NEW');
+        Bill.Add('items', BillLines);
+        Bills.Add(Bill);
+        NewWaiterPadNo := SourcePad."No.";
+        SplitBillB.ProcessWaiterPadSplit(NewWaiterPadNo, Bills.AsToken(), 1);
+    end;
+
+    local procedure CardField(BillCard: JsonToken; Path: Text): JsonValue
+    var
+        FieldToken: JsonToken;
+    begin
+        BillCard.SelectToken(Path, FieldToken);
+        exit(FieldToken.AsValue());
     end;
 
     local procedure SplitBill(SourcePad: Record "NPR NPRE Waiter Pad"; BillLines: JsonArray; TargetPad: Record "NPR NPRE Waiter Pad")

@@ -12,6 +12,11 @@
             Caption = 'No.';
             DataClassification = CustomerContent;
         }
+        field(3; "Split Group ID"; Guid)
+        {
+            Caption = 'Split Group ID';
+            DataClassification = SystemMetadata;
+        }
         field(5; Description; Text[100])
         {
             Caption = 'Description';
@@ -227,6 +232,9 @@
     keys
     {
         key(Key1; "No.")
+        {
+        }
+        key(Key2; "Split Group ID")
         {
         }
     }
