@@ -38,7 +38,6 @@
     var
         POSEntrySalesLine: Record "NPR POS Entry Sales Line";
         WaiterPad: Code[20];
-        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
     begin
         POSEntrySalesLine.SetRange("POS Entry No.", POSEntryNo);
         POSEntrySalesLine.SetFilter("NPRE Seating Code", '<>%1', '');
@@ -48,12 +47,8 @@
         repeat
             WaiterPad := GetWaiterPadForSeating(POSEntrySalesLine."NPRE Seating Code");
             if WaiterPad <> '' then begin
-                WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad);
-                WaiterPadLine.SetFilter("Sale Retail ID", '<>%1', GetNullGuid());
-                if WaiterPadLine.IsEmpty() then begin
-                    SetNextWaiterPad(WaiterPad);
-                    exit(true);
-                end;
+                SetNextWaiterPad(WaiterPad);
+                exit(true);
             end;
         until (POSEntrySalesLine.Next() = 0);
 
@@ -71,11 +66,19 @@
     internal procedure GetWaiterPadForSeating(SeatingCode: Code[20]): Code[20]
     var
         SeatingWaiterPadLink: Record "NPR NPRE Seat.: WaiterPadLink";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
     begin
         SeatingWaiterPadLink.SetCurrentKey(Closed);
         SeatingWaiterPadLink.SetRange("Seating Code", SeatingCode);
         SeatingWaiterPadLink.SetRange(Closed, false);
-        If SeatingWaiterPadLink.FindFirst() then
-            exit(SeatingWaiterPadLink."Waiter Pad No.");
+        if SeatingWaiterPadLink.FindSet() then
+            repeat
+                WaiterPadLine.SetRange("Waiter Pad No.", SeatingWaiterPadLink."Waiter Pad No.");
+                WaiterPadLine.SetFilter("Sale Retail ID", '<>%1', GetNullGuid());
+                if WaiterPadLine.IsEmpty() then
+                    if WaiterPadPOSMgt.HasLinesLeftToBill(SeatingWaiterPadLink."Waiter Pad No.") then
+                        exit(SeatingWaiterPadLink."Waiter Pad No.");
+            until SeatingWaiterPadLink.Next() = 0;
     end;
 }

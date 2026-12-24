@@ -165,6 +165,33 @@ codeunit 85226 "NPR POS Act HU L Receipt Tests"
         _Assert.IsTrue(HULPOSAuditLogAux."FCU BBOX ID" <> '', SalesMustBeFiscalizedErr);
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBillView_BillShown_TotalGoesToTheCustomerDisplay()
+    var
+        Context: Codeunit "NPR POS JSON Helper";
+        POSMockLibrary: Codeunit "NPR Library - POS Mock";
+        POSActionPublishers: Codeunit "NPR POS Action Publishers";
+        POSSaleWrapper: Codeunit "NPR POS Sale";
+        PostWorkflows: JsonObject;
+    begin
+        // [SCENARIO] The split-bill view sends the total to the customer display, as the payment view does
+        // [GIVEN] POS and HU Laurel audit setup, and a sale with one item shown on the split-bill view
+        InitializeData();
+        POSMockLibrary.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, _Salesperson, POSSaleWrapper);
+        POSMockLibrary.CreateItemLine(_POSSession, _Item."No.", 1);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The view change collects the workflows to run afterwards
+        POSActionPublishers.OnAddPostWorkflowsToRunOnChangeView(Context, POSSaleWrapper, PostWorkflows);
+
+        // [THEN] The customer display workflow is among them
+        _Assert.IsTrue(PostWorkflows.Contains(Format(Enum::"NPR POS Workflow"::HUL_FP_DISPLAY)), 'The total should be sent to the customer display.');
+
+        _POSSession.ClearAll();
+        Clear(_POSSession);
+    end;
+
     local procedure InitializeData()
     var
         POSAuditLog: Record "NPR POS Audit Log";

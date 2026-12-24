@@ -2191,6 +2191,238 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
         _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::Payment, 'The POS should stay on the payment view.');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_OnTheSplitBillView_LoadsTheTablesNextBillAndStaysOnTheView()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+        CurrentView: Codeunit "NPR POS View";
+        Context: Codeunit "NPR POS JSON Helper";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        PostWorkflows: JsonObject;
+    begin
+        // [SCENARIO] Paying one bill on the split-bill view brings up the table's next bill on the same view
+
+        // [GIVEN] A table with two bills, the first one recalled and shown on the split-bill view
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The next bill is loaded and the POS still shows the split-bill view
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next waiter pad should be loaded after the sale.');
+        _POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::SplitBill, 'The POS should stay on the split-bill view.');
+
+        // [THEN] No change was given, so no change popup is queued
+        SplitBillB.AddNextBillWorkflows(Context, PostWorkflows);
+        _Assert.IsFalse(PostWorkflows.Contains('SPLIT_BILL_2'), 'A bill paid without change should not queue the change popup.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_OnTheSplitBillViewWithBillsClosedByHand_LoadsTheNextUnpaidBill()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+    begin
+        // [SCENARIO] A paid bill that stays open is not loaded again; the table's next unpaid bill is
+
+        // [GIVEN] Bills that are closed by hand, and a table with two of them, the first one on the split-bill view
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        _LibraryRestaurant.GetPOSUnitServiceFlowProfile(_POSUnit, ServiceFlowProfile);
+        _LibraryRestaurant.SetServiceFlowWaiterPadClosing(ServiceFlowProfile.Code, ServiceFlowProfile."Close Waiter Pad On"::Manual, true);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The first bill is still open, and the second one is loaded
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'Test prerequisite: the paid waiter pad should stay open.');
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next unpaid waiter pad should be loaded after the sale.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_OnTheSplitBillViewWithABillHeldByAnotherSale_LoadsTheNextFreeBill()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        HeldWaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        HeldWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+    begin
+        // [SCENARIO] A bill held by another sale does not hide the bills behind it
+
+        // [GIVEN] A table with three bills: the first held by another sale, the second on the split-bill view, the third waiting
+        InitializeTableServiceScenario(Seating, HeldWaiterPad);
+        CreateItemSaleLine(Item, 1);
+        _LibraryRestaurant.AddWaiterPadLine(HeldWaiterPad."No.", Item."No.", 1, 0, HeldWaiterPadLine);
+        HeldWaiterPadLine."Sale Retail ID" := CreateGuid();
+        HeldWaiterPadLine.Modify(true);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, WaiterPad);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The second bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The third bill is loaded
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next free waiter pad should be loaded after the sale.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_OnTheSplitBillViewLastBillPaid_LeavesTheView()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        POSSale: Codeunit "NPR POS Sale";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] When the table's last bill is paid, no bill is loaded and the POS leaves the split-bill view
+
+        // [GIVEN] Bills that are closed by hand, and a table with one bill on the split-bill view
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        _LibraryRestaurant.GetPOSUnitServiceFlowProfile(_POSUnit, ServiceFlowProfile);
+        _LibraryRestaurant.SetServiceFlowWaiterPadClosing(ServiceFlowProfile.Code, ServiceFlowProfile."Close Waiter Pad On"::Manual, true);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The paid bill is still open, yet nothing is loaded and the POS is no longer on the split-bill view
+        WaiterPad.Find();
+        _Assert.IsFalse(WaiterPad.Closed, 'Test prerequisite: the paid waiter pad should stay open.');
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        SalePOS.TestField("NPRE Pre-Set Waiter Pad No.", '');
+        _POSSession.GetCurrentView(CurrentView);
+        _Assert.IsFalse(CurrentView.GetType() = Enum::"NPR View Type"::SplitBill, 'The POS should leave the split-bill view.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('NextWaiterPadLoadedMessage')]
+    procedure EndSale_OnTheSplitBillViewNextBillOutOfStock_ShowsTheNextBillOnTheSaleView()
+    var
+        Item: Record Item;
+        OutOfStockItem: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] With the stock check on, a next bill holding an item that is out of stock comes up on the sale view, not on the split-bill view
+
+        // [GIVEN] A table with two bills, the first on the split-bill view, the second with an item that is out of stock and may not go negative
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        CreateSaleItem(OutOfStockItem);
+        OutOfStockItem."Prevent Negative Inventory" := OutOfStockItem."Prevent Negative Inventory"::Yes;
+        OutOfStockItem.Modify();
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", OutOfStockItem."No.", 1, 0, NextWaiterPadLine);
+        _LibraryPOSMasterData.SetTestItemInventory(_POSUnit, true);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+        // the sale committed the setting
+        _LibraryPOSMasterData.SetTestItemInventory(_POSUnit, false);
+        Commit();
+
+        // [THEN] The next bill is loaded, and the POS shows the sale view
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next waiter pad should be loaded after the sale.');
+        _POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::Sale, 'A bill that fails the stock check should come up on the sale view.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_OnTheSplitBillViewPaidWithChange_QueuesTheChangePopup()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        Context: Codeunit "NPR POS JSON Helper";
+        POSSale: Codeunit "NPR POS Sale";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        PostWorkflows: JsonObject;
+    begin
+        // [SCENARIO] A bill paid with change on the split-bill view queues the popup that shows the change
+
+        // [GIVEN] A table with two bills, the first one on the split-bill view
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+        _POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The first bill is paid with 5 more than it costs
+        EndCurrentSale(POSEntry, 5);
+
+        // [THEN] The change is 5, and the popup is queued
+        _POSSession.GetSale(POSSale);
+        _Assert.AreEqual(5, SplitBillB.ChangeGiven(POSSale), 'The change of the paid bill should be 5.');
+        SplitBillB.AddNextBillWorkflows(Context, PostWorkflows);
+        _Assert.IsTrue(PostWorkflows.Contains('SPLIT_BILL_2'), 'A bill paid with change should queue the change popup.');
+    end;
+
     local procedure InitializeTableServiceScenario(var Seating: Record "NPR NPRE Seating"; var WaiterPad: Record "NPR NPRE Waiter Pad")
     var
         ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";
@@ -2421,6 +2653,11 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
     end;
 
     local procedure EndCurrentSale(var POSEntry: Record "NPR POS Entry")
+    begin
+        EndCurrentSale(POSEntry, 0);
+    end;
+
+    local procedure EndCurrentSale(var POSEntry: Record "NPR POS Entry"; ChangeAmount: Decimal)
     var
         SalePOS: Record "NPR POS Sale";
         POSPaymentLine: Codeunit "NPR POS Payment Line";
@@ -2435,7 +2672,7 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
         _POSSession.GetPaymentLine(POSPaymentLine);
         POSPaymentLine.CalculateBalance(SalesAmount, PaidAmount, ReturnAmount, SubTotal);
         _Assert.IsTrue(
-          _LibraryPOSMock.PayAndTryEndSaleAndStartNew(_POSSession, _POSPaymentMethod.Code, SalesAmount, ''),
+          _LibraryPOSMock.PayAndTryEndSaleAndStartNew(_POSSession, _POSPaymentMethod.Code, SalesAmount + ChangeAmount, ''),
           'The restaurant sale did not end.');
         POSEntry.GetBySystemId(SalePOS.SystemId);
     end;

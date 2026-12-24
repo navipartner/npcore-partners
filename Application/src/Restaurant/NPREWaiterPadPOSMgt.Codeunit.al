@@ -914,6 +914,19 @@
         exit(false);
     end;
 
+    procedure HasLinesLeftToBill(WaiterPadNo: Code[20]): Boolean
+    var
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPadNo);
+        WaiterPadLine.SetRange("Line Type", WaiterPadLine."Line Type"::Item);
+        if WaiterPadLine.FindSet() then
+            repeat
+                if HasQtyLeftToBill(WaiterPadLine) then
+                    exit(true);
+            until WaiterPadLine.Next() = 0;
+    end;
+
     local procedure HasAttachedLineToBill(WaiterPadLine: Record "NPR NPRE Waiter Pad Line"): Boolean
     var
         AttachedWaiterPadLine: Record "NPR NPRE Waiter Pad Line";

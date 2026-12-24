@@ -330,6 +330,7 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
             exit;
         PutLoadedBillAway(Sale, SaleLine);
         UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
+        CheckLoadedBill(Sale);
     end;
 
     procedure MoveLines(Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"; Bills: JsonToken)
@@ -341,17 +342,68 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
         WaiterPadNo := PutLoadedBillAway(Sale, SaleLine);
         ProcessWaiterPadSplit(WaiterPadNo, Bills, 0);
         UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
+        CheckLoadedBill(Sale);
     end;
 
     procedure OpenScreen(Sale: Codeunit "NPR POS Sale")
     var
         SalePOS: Record "NPR POS Sale";
         POSSession: Codeunit "NPR POS Session";
+        POSTestItemInventory: Codeunit "NPR POS Test Item Inventory";
     begin
         Sale.GetCurrentSale(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." = '' then
             Error(_NotOnAPadErr);
+        POSTestItemInventory.Run(SalePOS);
         POSSession.ChangeViewSplitBill();
+    end;
+
+    local procedure CheckLoadedBill(Sale: Codeunit "NPR POS Sale")
+    var
+        SalePOS: Record "NPR POS Sale";
+        ESAuditMgt: Codeunit "NPR ES Audit Mgt.";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        Sale.GetCurrentSale(SalePOS);
+        Commit();
+        if Codeunit.Run(Codeunit::"NPR POS Test Item Inventory", SalePOS) then
+            ESAuditMgt.WarnIfCustomerInformationRequired(POSSession)
+        else
+            POSSession.ChangeViewSale();
+    end;
+
+    procedure AddNextBillWorkflows(Context: Codeunit "NPR POS JSON Helper"; var PostWorkflows: JsonObject)
+    var
+        NextPOSSale: Codeunit "NPR POS Sale";
+        POSActionPublishers: Codeunit "NPR POS Action Publishers";
+        POSSession: Codeunit "NPR POS Session";
+        CurrentView: Codeunit "NPR POS View";
+        ActionParameters: JsonObject;
+        CustomParameters: JsonObject;
+    begin
+        POSSession.GetCurrentView(CurrentView);
+        if CurrentView.GetType() <> Enum::"NPR View Type"::SplitBill then
+            exit;
+        POSSession.GetSale(NextPOSSale);
+        if ChangeGiven(NextPOSSale) = 0 then begin
+            POSActionPublishers.OnAddPostWorkflowsToRunOnChangeView(Context, NextPOSSale, PostWorkflows);
+            exit;
+        end;
+        CustomParameters.Add('request', 'NextBill');
+        ActionParameters.Add('customParameters', CustomParameters);
+        PostWorkflows.Add(Format(Enum::"NPR POS Workflow"::SPLIT_BILL_2), ActionParameters);
+    end;
+
+    procedure ChangeGiven(POSSale: Codeunit "NPR POS Sale"): Decimal
+    var
+        ChangeAmount: Decimal;
+        PaidAmount: Decimal;
+        SalesAmount: Decimal;
+        ReceiptNo: Text;
+        SaleDate: Text;
+    begin
+        POSSale.GetLastSaleInfo(SalesAmount, PaidAmount, SaleDate, ChangeAmount, ReceiptNo);
+        exit(-ChangeAmount);
     end;
 
     local procedure PutLoadedBillAway(Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"): Code[20]

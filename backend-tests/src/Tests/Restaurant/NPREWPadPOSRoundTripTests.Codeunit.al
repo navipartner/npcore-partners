@@ -20,6 +20,7 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         _ConfirmReply: Boolean;
         _POSInitialized: Boolean;
         _RestaurantInitialized: Boolean;
+        _LastMessage: Text;
         MainCourseStepTok: Label 'MAIN', Locked = true;
         AttachedEntryTxt: Label '%1 > %2', Locked = true, Comment = '%1 = line description, %2 = description of the line it is attached to';
         CommentEntryTxt: Label '%1 (No. "%2", indentation %3)', Locked = true, Comment = '%1 = comment entry, %2 = No., %3 = indentation';
@@ -1919,6 +1920,95 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_SwitchedToAPadWithAnItemOutOfStock_ShowsItOnTheSaleViewAndStoresTheItemOnce()
+    var
+        DishItem: Record Item;
+        OutOfStockItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        DishPad: Record "NPR NPRE Waiter Pad";
+        OutOfStockPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] With the stock check on, switching to a bill holding an item that is out of stock brings it up on the sale view, not on the split-bill view
+        // [GIVEN] The DISH pad on the split-bill view, and a second pad with an item that is out of stock and may not go negative
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(OutOfStockItem);
+        OutOfStockItem."Prevent Negative Inventory" := OutOfStockItem."Prevent Negative Inventory"::Yes;
+        OutOfStockItem.Modify();
+        CreatePad(DishPad);
+        AddPadLine(DishPad, DishItem."No.", 1, WaiterPadLine);
+        CreatePad(OutOfStockPad);
+        AddPadLine(OutOfStockPad, OutOfStockItem."No.", 1, WaiterPadLine);
+        RecallPad(DishPad, POSSession, SalePOS);
+        _LibraryPOSMasterData.SetTestItemInventory(_POSUnit, true);
+        POSSession.ChangeViewSplitBill();
+
+        // [WHEN] The register switches to the second pad
+        SwitchBill(POSSession, OutOfStockPad."No.");
+        // the switch committed the setting
+        _LibraryPOSMasterData.SetTestItemInventory(_POSUnit, false);
+        Commit();
+
+        // [THEN] The second pad is loaded, and the POS shows the sale view
+        SalePOS.Get(SalePOS."Register No.", SalePOS."Sales Ticket No.");
+        _Assert.AreEqual(OutOfStockPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The pad that was picked should be loaded.');
+        POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::Sale, 'A bill that fails the stock check should come up on the sale view.');
+
+        // [THEN] Saving the sale to its pad does not store the item a second time
+        RunSplitBillAction(POSSession, 'Cards');
+        WaiterPadLine.SetRange("Waiter Pad No.", OutOfStockPad."No.");
+        _Assert.AreEqual(1, WaiterPadLine.Count(), 'The item should be on the pad once.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('KeepMessage')]
+    procedure PadRecalledOnASpanishPOS_SwitchedToAPadAboveTheLimit_WarnsThatCustomerInformationIsNeeded()
+    var
+        BeerItem: Record Item;
+        DishItem: Record Item;
+        ESFiscalizationSetup: Record "NPR ES Fiscalization Setup";
+        POSAuditProfile: Record "NPR POS Audit Profile";
+        SalePOS: Record "NPR POS Sale";
+        BeerPad: Record "NPR NPRE Waiter Pad";
+        DishPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        ESAuditMgt: Codeunit "NPR ES Audit Mgt.";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] On a Spanish POS, switching to a bill above the simplified invoice limit warns that customer information is needed
+        // [GIVEN] The DISH pad recalled into a sale, the BEER pad, and the Spanish audit handler with a limit of 0
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(BeerItem);
+        CreatePad(DishPad);
+        AddPadLine(DishPad, DishItem."No.", 1, WaiterPadLine);
+        CreatePad(BeerPad);
+        AddPadLine(BeerPad, BeerItem."No.", 1, WaiterPadLine);
+        RecallPad(DishPad, POSSession, SalePOS);
+        if not ESFiscalizationSetup.Get() then
+            ESFiscalizationSetup.Insert();
+        POSAuditProfile.Get(_POSUnit."POS Audit Profile");
+        POSAuditProfile."Audit Handler" := ESAuditMgt.HandlerCode();
+        POSAuditProfile.Modify();
+
+        // [WHEN] The register switches to the BEER pad
+        SwitchBill(POSSession, BeerPad."No.");
+        // the switch committed the setting
+        POSAuditProfile."Audit Handler" := '';
+        POSAuditProfile.Modify();
+        Commit();
+
+        // [THEN] The warning is shown
+        _Assert.ExpectedMessage('personal information will be required', _LastMessage);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure SaleNotOnAPad_SwitchedToAPad_Rejected()
     var
         Item: Record Item;
@@ -2101,6 +2191,36 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
         // [THEN] It is refused
         _Assert.ExpectedError('Save this sale to a waiter pad');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalledWithAnItemOutOfStock_SplitBillScreenOpened_Refused()
+    var
+        Item: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] With the stock check on, a bill holding an item that is out of stock cannot be brought to the split-bill screen
+        // [GIVEN] A pad with an item that is out of stock and may not go negative, recalled into a sale
+        Initialize();
+        CreateItem(Item);
+        Item."Prevent Negative Inventory" := Item."Prevent Negative Inventory"::Yes;
+        Item.Modify();
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, Item."No.", 1, WaiterPadLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        _LibraryPOSMasterData.SetTestItemInventory(_POSUnit, true);
+
+        // [WHEN] The split-bill screen is opened
+        asserterror RunSplitBillAction(POSSession, '');
+
+        // [THEN] It is refused: the POS does not show the split-bill view
+        POSSession.GetCurrentView(CurrentView);
+        _Assert.IsFalse(CurrentView.GetType() = Enum::"NPR View Type"::SplitBill, 'The POS should not show the split-bill view.');
     end;
 
     [Test]
@@ -2740,6 +2860,12 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         _ConfirmCallCount := 0;
         _ConfirmReply := false;
         Commit();
+    end;
+
+    [MessageHandler]
+    procedure KeepMessage(Message: Text[1024])
+    begin
+        _LastMessage := Message;
     end;
 
     [ConfirmHandler]

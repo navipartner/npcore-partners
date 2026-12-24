@@ -4,6 +4,7 @@ let main = async ({ workflow, parameters, captions }) => {
 
   switch (workflow.scope.view) {
     case "payment":
+    case "split-bill":
       currLine = runtime.getData("BUILTIN_PAYMENTLINE");
       break;
     default:

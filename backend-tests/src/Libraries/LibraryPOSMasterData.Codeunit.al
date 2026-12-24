@@ -648,6 +648,15 @@ codeunit 85002 "NPR Library - POS Master Data"
         POSAuditProfile.Modify();
     end;
 
+    procedure SetTestItemInventory(POSUnit: Record "NPR POS Unit"; Enabled: Boolean)
+    var
+        POSAuditProfile: Record "NPR POS Audit Profile";
+    begin
+        POSAuditProfile.Get(POSUnit."POS Audit Profile");
+        POSAuditProfile."Test Item Inventory" := Enabled;
+        POSAuditProfile.Modify();
+    end;
+
     procedure CreateItemForPOSSaleUsage(var Item: Record Item; POSUnit: Record "NPR POS Unit"; POSStore: Record "NPR POS Store"; VATProductPostingGroup: Record "VAT Product Posting Group")
     var
         NPRLibraryInventory: Codeunit "NPR Library - Inventory";

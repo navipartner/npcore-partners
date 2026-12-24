@@ -404,7 +404,7 @@ codeunit 6185037 "NPR HU L Audit Mgt."
                     DisplayMessageList.Add(SaleLinePOS.Description);
                     DisplayMessageList.Add(FormatTwoColumnCustDisplayText(FormatDecimalValue(-SaleLinePOS.Quantity) + 'x', FormatDecimalValue(SaleLinePOS."Unit Price")));
                 end;
-            ViewType::Payment:
+            ViewType::Payment, ViewType::SplitBill:
                 begin
                     POSSession.GetPaymentLine(POSPaymentLine);
                     POSPaymentLine.GetCurrentPaymentLine(SaleLinePOS);
@@ -443,7 +443,7 @@ codeunit 6185037 "NPR HU L Audit Mgt."
 
         POSSession.GetCurrentView(CurrentView);
         ViewType := CurrentView.GetType();
-        if ViewType <> ViewType::Payment then
+        if not (ViewType in [ViewType::Payment, ViewType::SplitBill]) then
             exit;
 
         POSSale.CalcFields("Amount Including VAT");

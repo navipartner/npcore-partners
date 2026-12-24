@@ -95,6 +95,7 @@ codeunit 6184623 "NPR POS Action End Sale" implements "NPR IPOS Workflow"
         EndSaleEvents: Codeunit "NPR End Sale Events";
         DrawerStatus: Codeunit "NPR POS Action: Drawer Status";
         MemberAdmitAfterEOS: Codeunit "NPR POSAction MemberAdmitOnEoS";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
     begin
         if EndSaleSuccess then begin
             MemberAdmitAfterEOS.AddPostEndOfSaleWorkflow(Sale, PostWorkflows);
@@ -102,6 +103,8 @@ codeunit 6184623 "NPR POS Action End Sale" implements "NPR IPOS Workflow"
             DrawerStatus.AddCashDrawerStatusWorkflowAfterSale(PostWorkflows, Setup, Sale);
         end;
         EndSaleEvents.OnAddPostWorkflowsToRun(Step, Context, FrontEnd, Sale, SaleLine, PaymentLine, Setup, EndSaleSuccess, PostWorkflows);
+        if EndSaleSuccess then
+            SplitBillB.AddNextBillWorkflows(Context, PostWorkflows);
     end;
 
     local procedure AddDigitalReceiptWorkflow(Sale: Codeunit "NPR POS Sale"; var PostWorkflows: JsonObject)

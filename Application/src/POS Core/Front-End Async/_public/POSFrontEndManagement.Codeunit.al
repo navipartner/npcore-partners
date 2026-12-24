@@ -334,7 +334,8 @@
 
                     OnBeforeChangeToSaleView(_POSSession);
                 end;
-            DefaultView.Type::Payment:
+            DefaultView.Type::Payment,
+            DefaultView.Type::SplitBill:
                 OnBeforeChangeToPaymentView(_POSSession);
             DefaultView.Type::Balance:
                 OnBeforeChangeToBalanceRegisterView(_POSSession);

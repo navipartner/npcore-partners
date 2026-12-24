@@ -241,6 +241,11 @@ codeunit 6184866 "NPR ES Audit Mgt."
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR POS Front End Management", 'OnBeforeChangeToPaymentView', '', false, false)]
     local procedure OnBeforeChangeToPaymentView(sender: Codeunit "NPR POS Front End Management"; POSSession: Codeunit "NPR POS Session")
+    begin
+        WarnIfCustomerInformationRequired(POSSession);
+    end;
+
+    internal procedure WarnIfCustomerInformationRequired(POSSession: Codeunit "NPR POS Session")
     var
         SaleHeader: Record "NPR POS Sale";
         POSUnit: Record "NPR POS Unit";

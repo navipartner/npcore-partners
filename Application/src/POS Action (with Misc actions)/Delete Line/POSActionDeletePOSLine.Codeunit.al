@@ -42,7 +42,7 @@ codeunit 6150796 "NPR POSAction: Delete POS Line" implements "NPR IPOS Workflow"
     begin
         exit(
         //###NPR_INJECT_FROM_FILE:POSActionDeleteLine.js###
-        'let main=async({workflow:t,parameters:n,captions:r})=>{let e;switch(t.scope.view){case"payment":e=runtime.getData("BUILTIN_PAYMENTLINE");break;default:e=runtime.getData("BUILTIN_SALELINE")}if(!e.length||e._invalid){await popup.error(r.notAllowed);return}if(n.ConfirmDialog&&!await popup.confirm({title:r.title,caption:r.Prompt.substitute(e._current[10])}))return;const{preWorkflows:a}=await t.respond("deleteOrGetPreWorkflows");!a||Object.keys(a).length===0||(await processWorkflows(t,a),await t.respond("deleteLineAfterPreWorkflows"))};async function processWorkflows(t,n){if(n)for(const[r,{mainParameters:e,customParameters:a}]of Object.entries(n))await t.run(r,{context:{customParameters:a},parameters:e})}'
+        'let main=async({workflow:t,parameters:i,captions:r})=>{let e;switch(t.scope.view){case"payment":case"split-bill":e=runtime.getData("BUILTIN_PAYMENTLINE");break;default:e=runtime.getData("BUILTIN_SALELINE")}if(!e.length||e._invalid){await popup.error(r.notAllowed);return}if(i.ConfirmDialog&&!await popup.confirm({title:r.title,caption:r.Prompt.substitute(e._current[10])}))return;const{preWorkflows:a}=await t.respond("deleteOrGetPreWorkflows");!a||Object.keys(a).length===0||(await processWorkflows(t,a),await t.respond("deleteLineAfterPreWorkflows"))};async function processWorkflows(t,i){if(i)for(const[r,{mainParameters:e,customParameters:a}]of Object.entries(i))await t.run(r,{context:{customParameters:a},parameters:e})}'
         )
     end;
 
@@ -74,7 +74,7 @@ codeunit 6150796 "NPR POSAction: Delete POS Line" implements "NPR IPOS Workflow"
             DeletePOSLineB.DeleteSaleLine(SaleLine);
         end;
 
-        if (CurrentView.GetType() = CurrentView.GetType() ::Payment) then begin
+        if (CurrentView.GetType() in [CurrentView.GetType() ::Payment, CurrentView.GetType() ::SplitBill]) then begin
             if (not PaymentLine.RefreshCurrent()) then
                 exit;
 

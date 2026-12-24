@@ -868,6 +868,22 @@
         DialogSecureMethodPasswordProtected: Label 'This operation is password-protected. Please enter your password to continue.';
         SecureMethodInvalidPassword: Label 'The password you provided is not valid. You may not execute this operation.';
         SecureMethodNoServerResponse: Label 'The server did not respond to the password validation request.';
+        SplitBillBillOfLbl: Label 'Bill %1 of %2', Comment = '%1 = position of the bill among the open bills of the table, %2 = number of open bills';
+        SplitBillLinesLbl: Label '%1 lines', Comment = '%1 = number of lines on the bill';
+        SplitBillMoveHereLbl: Label 'Move here';
+        SplitBillNewBillLbl: Label 'New bill';
+        SplitBillTableLbl: Label 'Table %1', Comment = '%1 = table number';
+        SplitBillHintIdleLbl: Label 'Tap lines, then a bill, to move them.';
+        SplitBillHintSelectedLbl: Label '%1 selected. Tap a bill to move them, or a payment button to pay only these.', Comment = '%1 = number of selected lines';
+        SplitBillHintLockedLbl: Label 'This bill has a payment: pay the rest or remove the payment first (tap the green row).';
+        SplitBillHintPaidLbl: Label 'Paid bill, view only. Tap an open bill to go back.';
+        SplitBillSelectAllLbl: Label 'Select all';
+        SplitBillMoveQtyLbl: Label 'move %1 of %2', Comment = '%1 = quantity to move, %2 = quantity on the line';
+        SplitBillOutstandingLbl: Label 'Outstanding';
+        SplitBillSelectFirstLbl: Label 'Select lines first';
+        SplitBillLeaveALineLbl: Label 'Leave a line on this bill';
+        SplitBillWholeBillLbl: Label 'This button works on the whole bill, not only the selected lines. Continue?';
+        SplitBillPayLbl: Label 'Pay';
     begin
         Captions.Add('Sale_ReceiptNo', CaptionLabelReceiptNo);
         Captions.Add('Sale_EANHeader', CaptionLabelEANHeader);
@@ -1469,6 +1485,22 @@
         Captions.Add('Dialog_SecureMethod_PasswordProtected', DialogSecureMethodPasswordProtected);
         Captions.Add('SecureMethod_InvalidPassword', SecureMethodInvalidPassword);
         Captions.Add('SecureMethod_NoServerResponse', SecureMethodNoServerResponse);
+        Captions.Add('SplitBill_BillOf', SplitBillBillOfLbl);
+        Captions.Add('SplitBill_Lines', SplitBillLinesLbl);
+        Captions.Add('SplitBill_MoveHere', SplitBillMoveHereLbl);
+        Captions.Add('SplitBill_NewBill', SplitBillNewBillLbl);
+        Captions.Add('SplitBill_Table', SplitBillTableLbl);
+        Captions.Add('SplitBill_HintIdle', SplitBillHintIdleLbl);
+        Captions.Add('SplitBill_HintSelected', SplitBillHintSelectedLbl);
+        Captions.Add('SplitBill_HintLocked', SplitBillHintLockedLbl);
+        Captions.Add('SplitBill_HintPaid', SplitBillHintPaidLbl);
+        Captions.Add('SplitBill_SelectAll', SplitBillSelectAllLbl);
+        Captions.Add('SplitBill_MoveQty', SplitBillMoveQtyLbl);
+        Captions.Add('SplitBill_Outstanding', SplitBillOutstandingLbl);
+        Captions.Add('SplitBill_SelectFirst', SplitBillSelectFirstLbl);
+        Captions.Add('SplitBill_LeaveALine', SplitBillLeaveALineLbl);
+        Captions.Add('SplitBill_WholeBill', SplitBillWholeBillLbl);
+        Captions.Add('SplitBill_Pay', SplitBillPayLbl);
 
         RecRef.Open(DATABASE::"NPR POS Sale Line");
         for i := 1 to RecRef.FieldCount do begin

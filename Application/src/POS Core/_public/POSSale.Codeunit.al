@@ -579,13 +579,19 @@
     internal procedure SelectNextWaiterPadForEndOfSale(): Boolean
     var
         POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile";
+        NextSalePOS: Record "NPR POS Sale";
+        NextPOSSale: Codeunit "NPR POS Sale";
         POSSession: Codeunit "NPR POS Session";
+        CurrentView: Codeunit "NPR POS View";
         NPRELoadAfterEndSaleMgt: Codeunit "NPR NPRE Load AfterEndSale Mgt";
+        OnSplitBillView: Boolean;
         Success: Boolean;
         LoadWaiterPadAfterEndSaleSuccess: Label 'The next open Waiter Pad has been loaded.';
         LoadWaiterPadAfterEndSaleErr: Label 'An error occurred after the sale ended and the next Waiter Pad could not be loaded: %1';
     begin
-        if not HandleRestaurantAfterEndSale(POSRestaurantProfile) then
+        POSSession.GetCurrentView(CurrentView);
+        OnSplitBillView := CurrentView.GetType() = Enum::"NPR View Type"::SplitBill;
+        if not HandleRestaurantAfterEndSale(POSRestaurantProfile) and not OnSplitBillView then
             exit;
 
         if not NPRELoadAfterEndSaleMgt.NextWaiterPadSet(_LastSalePOSEntry."Entry No.") then
@@ -594,6 +600,17 @@
         ClearLastError();
         Success := NPRELoadAfterEndSaleMgt.Run();
         if Success then begin
+            if OnSplitBillView then begin
+                POSSession.GetSale(NextPOSSale);
+                NextPOSSale.GetCurrentSale(NextSalePOS);
+                if Codeunit.Run(Codeunit::"NPR POS Test Item Inventory", NextSalePOS) then
+                    POSSession.ChangeViewSplitBill()
+                else begin
+                    POSSession.ChangeViewSale();
+                    Message(LoadWaiterPadAfterEndSaleSuccess);
+                end;
+                exit(true);
+            end;
             if POSRestaurantProfile."After End-of-Sale" = POSRestaurantProfile."After End-of-Sale"::"Load Next Pad for Payment" then
                 POSSession.ChangeViewPayment()
             else begin
