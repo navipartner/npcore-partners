@@ -636,12 +636,13 @@
         EnvironmentInformation: Codeunit "Environment Information";
         ResponseMessage: Text;
     begin
-        InitSaasTenantDiagnostic(AzureAdTenantId, SaasTenantDiagnostic);
+        SaasTenantDiagnostic.ChangeCompany(DeletedCompany.Name);
+        if not SaasTenantDiagnostic.Get(AzureAdTenantId) then
+            exit;
 
         if (SaasTenantDiagnostic."POS Units Last Sent" = 0DT) AND (SaasTenantDiagnostic."POS Stores Last Sent" = 0DT) then
             exit;
 
-        SaasTenantDiagnostic.ChangeCompany(DeletedCompany.Name);
         SaasTenantDiagnostic."POS Stores" := 0;
         SaasTenantDiagnostic."POS Units" := 0;
         SaasTenantDiagnostic."POS Stores Last Updated" := CurrentDateTime();
