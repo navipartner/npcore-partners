@@ -578,13 +578,14 @@
 
     internal procedure SelectNextWaiterPadForEndOfSale(): Boolean
     var
+        POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile";
         POSSession: Codeunit "NPR POS Session";
         NPRELoadAfterEndSaleMgt: Codeunit "NPR NPRE Load AfterEndSale Mgt";
         Success: Boolean;
         LoadWaiterPadAfterEndSaleSuccess: Label 'The next open Waiter Pad has been loaded.';
         LoadWaiterPadAfterEndSaleErr: Label 'An error occurred after the sale ended and the next Waiter Pad could not be loaded: %1';
     begin
-        if not HandleRestaurantAfterEndSale() then
+        if not HandleRestaurantAfterEndSale(POSRestaurantProfile) then
             exit;
 
         if not NPRELoadAfterEndSaleMgt.NextWaiterPadSet(_LastSalePOSEntry."Entry No.") then
@@ -593,8 +594,12 @@
         ClearLastError();
         Success := NPRELoadAfterEndSaleMgt.Run();
         if Success then begin
-            POSSession.ChangeViewSale();
-            Message(LoadWaiterPadAfterEndSaleSuccess);
+            if POSRestaurantProfile."After End-of-Sale" = POSRestaurantProfile."After End-of-Sale"::"Load Next Pad for Payment" then
+                POSSession.ChangeViewPayment()
+            else begin
+                POSSession.ChangeViewSale();
+                Message(LoadWaiterPadAfterEndSaleSuccess);
+            end;
         end else
             Message(LoadWaiterPadAfterEndSaleErr, GetLastErrorText);
 
@@ -602,15 +607,13 @@
     end;
 
 
-    local procedure HandleRestaurantAfterEndSale(): Boolean
-    var
-        POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile";
+    local procedure HandleRestaurantAfterEndSale(var POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile"): Boolean
     begin
         POSRestaurantProfile.Init();
         _Setup.GetPOSRestProfile(POSRestaurantProfile);
         if POSRestaurantProfile."Restaurant Code" = '' then
             exit;
-        exit(POSRestaurantProfile."After End-of-Sale" = POSRestaurantProfile."After End-of-Sale"::"Load Next Waiter Pad");
+        exit(POSRestaurantProfile."After End-of-Sale" <> POSRestaurantProfile."After End-of-Sale"::Default);
 
     end;
 

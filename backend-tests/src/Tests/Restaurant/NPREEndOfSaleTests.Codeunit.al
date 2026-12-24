@@ -2078,6 +2078,119 @@ codeunit 85376 "NPR NPRE End Of Sale Tests"
         _Assert.IsTrue(POSWaiterPadLink.IsEmpty(), 'The no-profile sale must not create waiter-pad billing links.');
     end;
 
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_DefaultAfterEndOfSale_LoadsNoOtherBillOfTheTable()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+    begin
+        // [SCENARIO] Paying one bill of a table on a POS left on Default loads no other bill
+
+        // [GIVEN] A table with two bills, the first one recalled, on a POS left on Default
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The new sale holds no bill
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        SalePOS.TestField("NPRE Pre-Set Waiter Pad No.", '');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('NextWaiterPadLoadedMessage')]
+    procedure EndSale_LoadNextWaiterPad_LoadsTheTablesNextBillOnTheSaleView()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] Paying one bill of a table brings up the table's next bill on the sale view
+
+        // [GIVEN] A table with two bills, the first one recalled, on a POS set to load the next bill
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        POSRestaurantProfile.Get(_POSUnit."POS Restaurant Profile");
+        POSRestaurantProfile."After End-of-Sale" := POSRestaurantProfile."After End-of-Sale"::"Load Next Waiter Pad";
+        POSRestaurantProfile.Modify();
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The next bill is loaded and the POS shows the sale view
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next waiter pad should be loaded after the sale.');
+        _POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::Sale, 'The POS should show the sale view.');
+    end;
+
+    [MessageHandler]
+    procedure NextWaiterPadLoadedMessage(Message: Text[1024])
+    begin
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure EndSale_LoadNextPadForPayment_LoadsTheTablesNextBillOnThePaymentView()
+    var
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        POSRestaurantProfile: Record "NPR POS NPRE Rest. Profile";
+        SalePOS: Record "NPR POS Sale";
+        Seating: Record "NPR NPRE Seating";
+        NextWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        NextWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        POSSale: Codeunit "NPR POS Sale";
+        CurrentView: Codeunit "NPR POS View";
+    begin
+        // [SCENARIO] Paying one bill of a table brings up the table's next bill, ready to be paid
+
+        // [GIVEN] A table with two bills, the first one recalled, on a POS set to stay on payment
+        InitializeTableServiceScenario(Seating, WaiterPad);
+        POSRestaurantProfile.Get(_POSUnit."POS Restaurant Profile");
+        POSRestaurantProfile."After End-of-Sale" := POSRestaurantProfile."After End-of-Sale"::"Load Next Pad for Payment";
+        POSRestaurantProfile.Modify();
+        CreateItemSaleLine(Item, 1);
+        SaveAndRecallWaiterPad(WaiterPad);
+        _LibraryRestaurant.CreateWaiterPadForSeating(Seating.Code, NextWaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(NextWaiterPad."No.", Item."No.", 1, 0, NextWaiterPadLine);
+
+        // [WHEN] The first bill is paid in full
+        EndCurrentSale(POSEntry);
+
+        // [THEN] The next bill is loaded and the POS shows the payment view
+        _POSSession.GetSale(POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        _Assert.AreEqual(NextWaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The table''s next waiter pad should be loaded after the sale.');
+        _POSSession.GetCurrentView(CurrentView);
+        _Assert.IsTrue(CurrentView.GetType() = Enum::"NPR View Type"::Payment, 'The POS should stay on the payment view.');
+    end;
+
     local procedure InitializeTableServiceScenario(var Seating: Record "NPR NPRE Seating"; var WaiterPad: Record "NPR NPRE Waiter Pad")
     var
         ServiceFlowProfile: Record "NPR NPRE Serv.Flow Profile";

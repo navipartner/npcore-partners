@@ -44,8 +44,8 @@
         {
             Caption = 'After End-of-Sale';
             DataClassification = CustomerContent;
-            OptionMembers = Default,"Load Next Waiter Pad";
-            OptionCaption = 'Default,Load Next Waiter Pad';
+            OptionMembers = Default,"Load Next Waiter Pad","Load Next Pad for Payment";
+            OptionCaption = 'Default,Load Next Waiter Pad,Load Next Waiter Pad and Stay on Payment';
         }
         field(50; "Take-away VAT Bus. Post. Group"; Code[20])
         {

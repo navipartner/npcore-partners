@@ -35,7 +35,7 @@
                 }
                 field("After End-of-Sale"; Rec."After End-of-Sale")
                 {
-                    ToolTip = 'Specifies whether the next open waiter pad should be loaded in POS after End of Sale.';
+                    ToolTip = 'Specifies whether the next open waiter pad of the table is loaded in POS after End of Sale, and whether the POS then stays on the payment view.';
                     ApplicationArea = NPRRetail;
                 }
             }
