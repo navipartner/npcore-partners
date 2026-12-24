@@ -1331,4 +1331,9 @@ enum 6014470 "NPR POS Workflow" implements "NPR IPOS Workflow"
         Caption = 'SHOW_MESSAGE', Locked = true, MaxLength = 20;
         Implementation = "NPR IPOS Workflow" = "NPR POS Action: Show Message";
     }
+    value(6014402; SPLIT_BILL_2)
+    {
+        Caption = 'SPLIT_BILL_2', Locked = true, MaxLength = 20;
+        Implementation = "NPR IPOS Workflow" = "NPR POSAction: Split Bill 2";
+    }
 }
