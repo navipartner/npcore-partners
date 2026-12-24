@@ -1942,6 +1942,117 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
 
     #endregion
 
+    #region Moving lines from the register
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_LineMovedToANewPad_SaleKeepsTheRestAndTheNewPadHoldsTheLine()
+    var
+        BeerItem: Record Item;
+        DishItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A line picked on the register is split off to a new bill and the rest stays loaded
+        // [GIVEN] A pad with DISH and BEER recalled into a sale
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(BeerItem);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, DishItem."No.", 1, DishLine);
+        AddPadLine(WaiterPad, BeerItem."No.", 1, BeerLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [WHEN] BEER is moved to a bill that does not exist yet
+        MoveLineToNewBill(POSSession, BeerLine);
+
+        // [THEN] The sale is still on the first pad and holds DISH, not BEER
+        SalePOS.Get(SalePOS."Register No.", SalePOS."Sales Ticket No.");
+        _Assert.AreEqual(WaiterPad."No.", SalePOS."NPRE Pre-Set Waiter Pad No.", 'The sale should stay on the pad the line was moved from.');
+        FindSaleLineForItem(SalePOS, DishItem."No.", SaleLinePOS);
+        SaleLinePOS.SetRange("No.", BeerItem."No.");
+        _Assert.IsTrue(SaleLinePOS.IsEmpty(), 'The moved line should have left the sale.');
+
+        // [THEN] BEER sits on a new pad
+        BeerLine.Reset();
+        BeerLine.SetFilter("Waiter Pad No.", '<>%1', WaiterPad."No.");
+        BeerLine.SetRange("No.", BeerItem."No.");
+        BeerLine.SetRange(Quantity, 1);
+        _Assert.IsTrue(BeerLine.FindFirst(), 'The moved line should sit on a new pad.');
+        _Assert.IsTrue(IsNullGuid(BeerLine."Sale Retail ID"), 'The moved line should not be claimed by the sale.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalled_OnlyLineMovedToANewPad_SaleFollowsToTheNewPadAndTheFirstPadCloses()
+    var
+        DishItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] Moving every line off the loaded bill closes it and loads the new bill instead
+        // [GIVEN] A pad with DISH only, recalled into a sale
+        Initialize();
+        CreateItem(DishItem);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, DishItem."No.", 1, DishLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+
+        // [WHEN] DISH is moved to a bill that does not exist yet
+        MoveLineToNewBill(POSSession, DishLine);
+
+        // [THEN] The first pad is closed and the sale is on the new pad, holding DISH
+        WaiterPad.Get(WaiterPad."No.");
+        _Assert.IsTrue(WaiterPad.Closed, 'The pad that lost its only line should be closed.');
+        SalePOS.Get(SalePOS."Register No.", SalePOS."Sales Ticket No.");
+        _Assert.IsFalse(SalePOS."NPRE Pre-Set Waiter Pad No." in ['', WaiterPad."No."], 'The sale should have followed the line to the new pad.');
+        FindSaleLineForItem(SalePOS, DishItem."No.", SaleLinePOS);
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure PadRecalledAndALineAdded_LineMovedToANewPad_TheAddedLineIsSavedToTheFirstPad()
+    var
+        BeerItem: Record Item;
+        DishItem: Record Item;
+        WineItem: Record Item;
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        BeerLine: Record "NPR NPRE Waiter Pad Line";
+        DishLine: Record "NPR NPRE Waiter Pad Line";
+        WineLine: Record "NPR NPRE Waiter Pad Line";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        // [SCENARIO] A line rung up on the register is saved to the bill before lines are moved off it
+        // [GIVEN] A pad with DISH and BEER recalled into a sale, and WINE added on the register
+        Initialize();
+        CreateItem(DishItem);
+        CreateItem(BeerItem);
+        CreateItem(WineItem);
+        CreatePad(WaiterPad);
+        AddPadLine(WaiterPad, DishItem."No.", 1, DishLine);
+        AddPadLine(WaiterPad, BeerItem."No.", 1, BeerLine);
+        RecallPad(WaiterPad, POSSession, SalePOS);
+        _LibraryPOSMock.CreateItemLine(POSSession, WineItem."No.", 1);
+
+        // [WHEN] BEER is moved to a bill that does not exist yet
+        MoveLineToNewBill(POSSession, BeerLine);
+
+        // [THEN] The first pad holds WINE, and so does the sale
+        FindPadLineForItem(WaiterPad."No.", WineItem."No.", WineLine);
+        FindSaleLineForItem(SalePOS, WineItem."No.", SaleLinePOS);
+    end;
+
+    #endregion
+
     #region Attached comments
 
     [Test]
@@ -2798,6 +2909,27 @@ codeunit 85405 "NPR NPRE W/Pad RoundTripTests"
         POSSession.GetSale(POSSale);
         POSSession.GetSaleLine(POSSaleLine);
         SplitBillB.SwitchBill(POSSale, POSSaleLine, WaiterPadNo);
+    end;
+
+    local procedure MoveLineToNewBill(POSSession: Codeunit "NPR POS Session"; WaiterPadLine: Record "NPR NPRE Waiter Pad Line")
+    var
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+        SplitBillB: Codeunit "NPR POSAction Split Bill-B";
+        Bill: JsonObject;
+        BillLine: JsonObject;
+        BillLines: JsonArray;
+        Bills: JsonArray;
+    begin
+        BillLine.Add('key', WaiterPadLine.GetPosition(false));
+        BillLine.Add('qty', WaiterPadLine.Quantity);
+        BillLines.Add(BillLine);
+        Bill.Add('id', 'NEW');
+        Bill.Add('items', BillLines);
+        Bills.Add(Bill);
+        POSSession.GetSale(POSSale);
+        POSSession.GetSaleLine(POSSaleLine);
+        SplitBillB.MoveLines(POSSale, POSSaleLine, Bills.AsToken());
     end;
 
     local procedure FindSaleLineByDescription(SalePOS: Record "NPR POS Sale"; Description: Text; var SaleLinePOS: Record "NPR POS Sale Line")

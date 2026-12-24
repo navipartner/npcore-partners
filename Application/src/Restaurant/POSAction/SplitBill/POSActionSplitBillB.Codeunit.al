@@ -318,10 +318,7 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
     var
         WaiterPad: Record "NPR NPRE Waiter Pad";
         SalePOS: Record "NPR POS Sale";
-        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
         ReturnToDefaultView: Boolean;
-        NotOnAPadErr: Label 'Save this sale to a waiter pad before you switch to another waiter pad.';
-        UnsupportedLinesErr: Label 'This sale has payments or other lines that cannot be stored on a waiter pad. Remove them or finish the sale before you switch to another waiter pad.';
         CleanupMessageText: Text;
     begin
         WaiterPad.Get(WaiterPadNo);
@@ -330,6 +327,29 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
         Sale.GetCurrentSale(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." = WaiterPadNo then
             exit;
+        PutLoadedBillAway(Sale, SaleLine);
+        UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
+    end;
+
+    procedure MoveLines(Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"; Bills: JsonToken)
+    var
+        WaiterPadNo: Code[20];
+        ReturnToDefaultView: Boolean;
+        CleanupMessageText: Text;
+    begin
+        WaiterPadNo := PutLoadedBillAway(Sale, SaleLine);
+        ProcessWaiterPadSplit(WaiterPadNo, Bills, 0);
+        UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
+    end;
+
+    local procedure PutLoadedBillAway(Sale: Codeunit "NPR POS Sale"; SaleLine: Codeunit "NPR POS Sale Line"): Code[20]
+    var
+        SalePOS: Record "NPR POS Sale";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+        NotOnAPadErr: Label 'Save this sale to a waiter pad first.';
+        UnsupportedLinesErr: Label 'This sale has payments or other lines that cannot be stored on a waiter pad. Remove them or finish the sale first.';
+    begin
+        Sale.GetCurrentSale(SalePOS);
         if SalePOS."NPRE Pre-Set Waiter Pad No." = '' then
             Error(NotOnAPadErr);
         if WaiterPadPOSMgt.UnsupportedSaleLinesExist(SalePOS) then
@@ -337,7 +357,7 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
 
         SaveChangesToWaiterPad(Sale);
         CleanupSale(SaleLine);
-        UpdateSaleAfterSplit(Sale, WaiterPadNo, ReturnToDefaultView, CleanupMessageText, 0);
+        exit(SalePOS."NPRE Pre-Set Waiter Pad No.");
     end;
 
     procedure ProcessWaiterPadSplit(var WaiterPadNo: Code[20]; Bills: JsonToken; ChooseBill: Option Active,FirstNew,Ask) ChangesFound: Boolean
