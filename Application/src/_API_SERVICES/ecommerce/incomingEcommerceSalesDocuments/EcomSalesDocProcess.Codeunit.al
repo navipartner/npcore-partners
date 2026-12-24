@@ -46,6 +46,7 @@ codeunit 6248610 "NPR EcomSalesDocProcess"
         IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
         EcomSalesDocEvents: Codeunit "NPR Ecom Sales Doc Events";
         EcomSalesDocUtils: Codeunit "NPR Ecom Sales Doc Utils";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
         UpdateErrorStatus: Boolean;
     begin
         if not IncEcomSalesDocSetup.Get() then
@@ -56,7 +57,7 @@ codeunit 6248610 "NPR EcomSalesDocProcess"
             EcomSalesHeader."Process Retry Count" += 1;
 
         if not Success then begin
-            UpdateErrorStatus := EcomSalesHeader."Process Retry Count" >= IncEcomSalesDocSetup."Max Doc Process Retry Count";
+            UpdateErrorStatus := (EcomSalesHeader."Process Retry Count" >= IncEcomSalesDocSetup."Max Doc Process Retry Count") and not SpfyEventLogDocProcessr.IsCanceledReturnDoc(EcomSalesHeader);
             EcomSalesDocUtils.SetSalesDocCreationStatusError(EcomSalesHeader, CopyStr(GetLastErrorText(), 1, MaxStrLen(EcomSalesHeader."Last Error Message")), UpdateErrorStatus, false);
         end else
             EcomSalesDocUtils.SetSalesDocCreationStatusCreated(EcomSalesHeader, false);

@@ -265,6 +265,7 @@
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'RetypeReturnStamps'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'HoldReturnOrderEntries'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'MoveRefundsStartingFromForward'));
+        PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR Spfy App Upgrade", 'CloseShopifyEcomReturnDocs'));
 #endif
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG Dig. Rcpt. Enable", 'UpgradeDigitalReceiptSetupEnable'));
         PerCompanyUpgradeTags.Add(GetUpgradeTag(Codeunit::"NPR UPG Dig. Rcpt. Enable", 'UpdateDigitalReceiptSetupTable'));
@@ -1062,6 +1063,8 @@
                         exit('NPR-Spfy-HoldReturnOrderEntries-20261028');
                     'MoveRefundsStartingFromForward':
                         exit('NPR-Spfy-MoveRefundsStartingFromForward-20261029');
+                    'CloseShopifyEcomReturnDocs':
+                        exit('NPR-Spfy-CloseShopifyEcomReturnDocs-20261216');
                 end;
 #endif
             Codeunit::"NPR UPG Dig. Rcpt. Enable":

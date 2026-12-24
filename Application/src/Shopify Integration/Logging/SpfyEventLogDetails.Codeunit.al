@@ -11,7 +11,8 @@ codeunit 6151569 "NPR Spfy Event Log Details"
         EcomError: Text;
     begin
         EcomDocFound := SpfyEventLogDocProcessr.GetCreatedEcommerceDoc(SpfyEventLogEntry, EcomSalesHeader);
-        if EcomDocFound then
+        // A return is processed from its entry, so what an old Ecommerce document of it says is no error of the entry.
+        if EcomDocFound and not SpfyEventLogEntry.IsRefundEngineEntry() then
             EcomError := EcomDocumentError(EcomSalesHeader);
 
         Details.Add('entryNo', SpfyEventLogEntry."Entry No.");

@@ -863,6 +863,7 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
     procedure EcomReturn_ShopifyEcomReturnHeader_GenericEngineRefusesToBuildADocument()
     var
         EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
         SalesHeader: Record "Sales Header";
         EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
         StoreCode: Code[20];
@@ -870,20 +871,292 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         CustomerNo: Code[20];
         LocationCode: Code[10];
     begin
-        // [SCENARIO] A Shopify Ecommerce Return Order document is never turned into a Return Order by the generic Ecommerce engine, because Shopify returns are processed by the refund engine.
-        // [GIVEN] A Shopify Ecommerce Return Order document built by the removed path
+        // [SCENARIO] A Shopify Ecommerce Return Order document is never turned into a Return Order by the generic Ecommerce engine, and the error sends the user to the event log entry the return is processed from.
+        // [GIVEN] A Shopify Ecommerce Return Order document built by the removed path, and the event log entry of its return
         Initialize(StoreCode, Sku, CustomerNo, LocationCode);
-        InsertShopifyEcomReturnHeader('3211', EcomSalesHeader);
+        InsertShopifyEcomReturnHeader('3971', EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3971', '93971', LogEntry);
 
         // [WHEN] The generic Ecommerce engine processes it
         asserterror EcomSalesDocImplV2.Process(EcomSalesHeader);
 
-        // [THEN] It is refused with the instruction to cancel the document
-        _Assert.ExpectedError('Cancel the Ecommerce document');
+        // [THEN] It is refused with the instruction to check the event log entry of the return
+        _Assert.ExpectedError('Check the entry with Shopify ID 3971');
 
         // [THEN] No sales document was created from it
         SalesHeader.SetRange("NPR Inc Ecom Sale Id", EcomSalesHeader.SystemId);
         _Assert.IsTrue(SalesHeader.IsEmpty(), 'No Sales Header may be created from a Shopify Ecommerce return.');
+    end;
+
+    [Test]
+    procedure EcomReturn_ShopifyEcomReturnHeaderWithoutLogEntry_ErrorAsksToLogTheReturnAgain()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The error for a Shopify Ecommerce Return Order document whose return has no event log entry asks the user to let the import log the return again, because a return credited by hand without an entry is credited a second time when the import logs it.
+        // [GIVEN] A Shopify Ecommerce Return Order document without an event log entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3961', EcomSalesHeader);
+
+        // [WHEN] The generic Ecommerce engine processes it
+        asserterror EcomSalesDocImplV2.Process(EcomSalesHeader);
+
+        // [THEN] The error says there is no entry, how to have the return logged again and what the import needs for it, and that only a return the import skips is credited by hand
+        _Assert.ExpectedError('has no entry with Shopify ID 3961');
+        _Assert.ExpectedError('set Last Returns Imported At on the Shopify Store to before it was closed');
+        _Assert.ExpectedError('Credit it by hand only if it was closed before Get Returns Starting From');
+        _Assert.ExpectedError('The import needs Shopify Ecommerce Order Experience and Sales Return Order Integration to be on');
+    end;
+
+    [Test]
+    procedure Upgrade_CloseShopifyEcomReturnDocs_ClosesPendingDocumentWithNote()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade closes a Pending Shopify Ecommerce Return Order document as Canceled, with a note that sends the user to the event log entry of the return.
+        // [GIVEN] A Pending Shopify Ecommerce Return Order document and the event log entry of its return
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3962', EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3962', '93962', LogEntry);
+
+        // [WHEN] The upgrade step runs
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+
+        // [THEN] The document is Canceled and its note names the entry
+        AssertEcomReturnDocClosed(EcomSalesHeader."Entry No.", '3962');
+    end;
+
+    [Test]
+    procedure Upgrade_CloseShopifyEcomReturnDocs_ClosesDocumentTheJobGaveUpOn()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade closes a Shopify Ecommerce Return Order document the job gave up on, and replaces its old error with the note.
+        // [GIVEN] A Shopify Ecommerce Return Order document in Error with its retries spent, and the event log entry of its return
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3963', EcomSalesHeader);
+        SetEcomReturnDocGivenUp(EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3963', '93963', LogEntry);
+
+        // [WHEN] The upgrade step runs
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+
+        // [THEN] The document is Canceled, its note names the entry and no retry or error date is left
+        AssertEcomReturnDocClosed(EcomSalesHeader."Entry No.", '3963');
+    end;
+
+    [Test]
+    procedure Upgrade_CloseShopifyEcomReturnDocs_LeavesTheEventLogEntryAlone()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Closing a Shopify Ecommerce Return Order document keeps the event log entry of its return held for review, because the return may still have to be credited.
+        // [GIVEN] A Pending Shopify Ecommerce Return Order document whose event log entry the upgrade holds for review
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3964', EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3964', '93964', LogEntry);
+        SpfyAppUpgrade.HoldReturnOrderEntries();
+
+        // [WHEN] The upgrade step runs
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+
+        // [THEN] The document is closed and the entry is still held
+        AssertEcomReturnDocClosed(EcomSalesHeader."Entry No.", '3964');
+        AssertHeld(LogEntry."Entry No.");
+    end;
+
+    [Test]
+    procedure Upgrade_CloseShopifyEcomReturnDocs_LeavesOtherDocumentsAlone()
+    var
+        NoEntryDoc: Record "NPR Ecom Sales Header";
+        OtherSourceDoc: Record "NPR Ecom Sales Header";
+        OrderDoc: Record "NPR Ecom Sales Header";
+        CreatedDoc: Record "NPR Ecom Sales Header";
+        BuiltDocInError: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The upgrade closes only Shopify return documents that have an event log entry and never got a sales document.
+        // [GIVEN] A Shopify return document without an event log entry
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3965', NoEntryDoc);
+
+        // [GIVEN] A return document from another source with the same number as a Shopify return
+        InsertShopifyEcomReturnHeader('3966', OtherSourceDoc);
+        OtherSourceDoc."Document Source" := OtherSourceDoc."Document Source"::API;
+        OtherSourceDoc.Modify();
+        InsertReturnEntry(StoreCode, '3966', '93966', LogEntry);
+
+        // [GIVEN] A Shopify order document with its event log entry
+        InsertShopifyEcomReturnHeader('3967', OrderDoc);
+        OrderDoc."Document Type" := OrderDoc."Document Type"::Order;
+        OrderDoc.Modify();
+        _ImportLib.InsertOrderLogEntry(LogEntry, StoreCode, '3967', LogEntry."Document Type"::Order, LogEntry."Document Status"::Closed, CurrentDateTime());
+
+        // [GIVEN] A Shopify return document that created its Return Order
+        InsertShopifyEcomReturnHeader('3968', CreatedDoc);
+        CreatedDoc."Creation Status" := CreatedDoc."Creation Status"::Created;
+        CreatedDoc."Created Doc No." := 'SRO3968';
+        CreatedDoc.Modify();
+        InsertReturnEntry(StoreCode, '3968', '93968', LogEntry);
+
+        // [GIVEN] A Shopify return document that created its Return Order and went to Error when it was processed again
+        InsertShopifyEcomReturnHeader('3969', BuiltDocInError);
+        SetEcomReturnDocGivenUp(BuiltDocInError);
+        BuiltDocInError."Created Doc No." := 'SRO3969';
+        BuiltDocInError.Modify();
+        InsertReturnEntry(StoreCode, '3969', '93969', LogEntry);
+
+        // [WHEN] The upgrade step runs
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+
+        // [THEN] Every document keeps its status
+        AssertEcomDocStatus(NoEntryDoc, NoEntryDoc."Creation Status"::Pending);
+        AssertEcomDocStatus(OtherSourceDoc, OtherSourceDoc."Creation Status"::Pending);
+        AssertEcomDocStatus(OrderDoc, OrderDoc."Creation Status"::Pending);
+        AssertEcomDocStatus(CreatedDoc, CreatedDoc."Creation Status"::Created);
+        AssertEcomDocStatus(BuiltDocInError, BuiltDocInError."Creation Status"::Error);
+    end;
+
+    [Test]
+    procedure Upgrade_CloseShopifyEcomReturnDocs_ProcessingAClosedDocumentKeepsItClosed()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
+        EcomSalesDocProcess: Codeunit "NPR EcomSalesDocProcess";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] Running Process on a document the upgrade closed shows the error and leaves the document Canceled, even though its retries were spent before.
+        // [GIVEN] A Shopify Ecommerce Return Order document the job gave up on and the upgrade closed
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3970', EcomSalesHeader);
+        EcomSalesHeader."API Version Date" := EcomSalesDocImplV2.GetApiVersion();
+        SetEcomReturnDocGivenUp(EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3970', '93970', LogEntry);
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+        Commit();
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+
+        // [WHEN] The user runs Process on it
+        EcomSalesDocProcess.SetShowError(true);
+        EcomSalesDocProcess.SetUpdateRetryCount(false);
+        asserterror EcomSalesDocProcess.Run(EcomSalesHeader);
+
+        // [THEN] The error names the entry and the document is still Canceled
+        _Assert.ExpectedError('Check the entry with Shopify ID 3970');
+        AssertEcomDocStatus(EcomSalesHeader, EcomSalesHeader."Creation Status"::Canceled);
+    end;
+
+    [Test]
+    procedure EcomReturn_ProcessingACanceledReturnDocWithoutRetries_KeepsItCanceled()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesDocImplV2: Codeunit "NPR Ecom Sales Doc Impl V2";
+        EcomSalesDocProcess: Codeunit "NPR EcomSalesDocProcess";
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+        OldMaxRetryCount: Integer;
+        Processed: Boolean;
+    begin
+        // [SCENARIO] A Canceled Shopify Ecommerce Return Order document stays Canceled when a user runs Process on it in a company that allows no retries, because it can never be processed.
+        // [GIVEN] A Canceled Shopify Ecommerce Return Order document with the event log entry of its return
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3973', EcomSalesHeader);
+        EcomSalesHeader."API Version Date" := EcomSalesDocImplV2.GetApiVersion();
+        EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Canceled;
+        EcomSalesHeader.Modify();
+        InsertReturnEntry(StoreCode, '3973', '93973', LogEntry);
+
+        // [GIVEN] A maximum retry count of 0
+        OldMaxRetryCount := SetMaxDocProcessRetryCount(0);
+        Commit();
+
+        // [WHEN] The user runs Process on it
+        EcomSalesDocProcess.SetShowError(true);
+        EcomSalesDocProcess.SetUpdateRetryCount(false);
+        Processed := EcomSalesDocProcess.Run(EcomSalesHeader);
+        // Restored and committed before any assert, so the tests after this one never run with a maximum of 0.
+        SetMaxDocProcessRetryCount(OldMaxRetryCount);
+        Commit();
+
+        // [THEN] Processing fails, the error names the entry and the document is still Canceled
+        _Assert.IsFalse(Processed, 'A canceled return document must not be processed.');
+        _Assert.ExpectedError('Check the entry with Shopify ID 3973');
+        AssertEcomDocStatus(EcomSalesHeader, EcomSalesHeader."Creation Status"::Canceled);
+    end;
+
+    local procedure SetMaxDocProcessRetryCount(NewCount: Integer) OldCount: Integer
+    var
+        IncEcomSalesDocSetup: Record "NPR Inc Ecom Sales Doc Setup";
+    begin
+        if not IncEcomSalesDocSetup.Get() then begin
+            IncEcomSalesDocSetup.Init();
+            IncEcomSalesDocSetup.Insert();
+        end;
+        OldCount := IncEcomSalesDocSetup."Max Doc Process Retry Count";
+        IncEcomSalesDocSetup."Max Doc Process Retry Count" := NewCount;
+        IncEcomSalesDocSetup.Modify();
+    end;
+
+    local procedure SetEcomReturnDocGivenUp(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    begin
+        EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Error;
+        EcomSalesHeader."Process Retry Count" := 99;
+        EcomSalesHeader."Last Error Message" := 'An old error';
+        EcomSalesHeader."Last Error Date" := Today();
+        EcomSalesHeader.Modify();
+    end;
+
+    local procedure AssertEcomReturnDocClosed(EntryNo: BigInteger; ReturnId: Text)
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+    begin
+        EcomSalesHeader.Get(EntryNo);
+        _Assert.AreEqual(EcomSalesHeader."Creation Status"::Canceled, EcomSalesHeader."Creation Status", 'The document must be closed.');
+        _Assert.IsSubstring(EcomSalesHeader."Last Error Message", 'Check the entry with Shopify ID ' + ReturnId);
+        _Assert.AreEqual(0D, EcomSalesHeader."Last Error Date", 'The note is not an error, so no error date may be left.');
+        _Assert.AreEqual(0, EcomSalesHeader."Process Retry Count", 'A closed document must not keep spent retries.');
+    end;
+
+    local procedure AssertEcomDocStatus(EcomSalesHeader: Record "NPR Ecom Sales Header"; ExpectedStatus: Enum "NPR EcomSalesDocCrtStatus")
+    begin
+        EcomSalesHeader.Get(EcomSalesHeader."Entry No.");
+        _Assert.AreEqual(ExpectedStatus, EcomSalesHeader."Creation Status", 'Unexpected status of document ' + EcomSalesHeader."External No.");
     end;
 
     [Test]
@@ -997,6 +1270,34 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         _Assert.AreEqual('done', StepState(Details, 'returnOrder'), 'The return order step must be done.');
         _Assert.AreEqual('completed', LastStepKey(Details), 'The last step must be the completed step.');
         _Assert.AreEqual('done', StepState(Details, 'completed'), 'The completed step must be done.');
+    end;
+
+    [Test]
+    procedure EventLogDetails_ReturnEntryOfAClosedEcomDocument_ShowsNoEcomDocumentError()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        SpfyAppUpgrade: Codeunit "NPR Spfy App Upgrade";
+        SpfyEventLogDetails: Codeunit "NPR Spfy Event Log Details";
+        Details: JsonObject;
+        StoreCode: Code[20];
+        Sku: Code[20];
+        CustomerNo: Code[20];
+        LocationCode: Code[10];
+    begin
+        // [SCENARIO] The details of a Return Order entry don't show the note of its old Ecommerce document as an error, because the return is processed from the entry and the note only sends the user to it.
+        // [GIVEN] A Return Order entry whose old Shopify Ecommerce Return Order document the upgrade closed with a note
+        Initialize(StoreCode, Sku, CustomerNo, LocationCode);
+        InsertShopifyEcomReturnHeader('3972', EcomSalesHeader);
+        InsertReturnEntry(StoreCode, '3972', '93972', LogEntry);
+        SpfyAppUpgrade.CloseShopifyEcomReturnDocs();
+        AssertEcomReturnDocClosed(EcomSalesHeader."Entry No.", '3972');
+
+        // [WHEN] The details are built
+        Details := SpfyEventLogDetails.BuildDetails(LogEntry);
+
+        // [THEN] They carry no Ecommerce document error
+        _Assert.AreEqual('', DetailText(Details, 'ecomError'), 'The note of a closed Ecommerce document is not an error of the return entry.');
     end;
 
     [Test]

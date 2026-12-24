@@ -51,6 +51,7 @@ codeunit 6184802 "NPR Spfy App Upgrade"
         // After the re-typing: a held entry must find the stamps of its return when it is processed.
         HoldReturnOrderEntriesStep();
         MoveRefundsStartingFromForwardStep();
+        CloseShopifyEcomReturnDocsStep();
     end;
 
     internal procedure UpdateShopifySetup()
@@ -1023,6 +1024,45 @@ codeunit 6184802 "NPR Spfy App Upgrade"
                 LogEntry."Not Before Date-Time" := 0DT;
                 LogEntry.Modify();
             until LogEntry.Next() = 0;
+    end;
+
+    local procedure CloseShopifyEcomReturnDocsStep()
+    begin
+        _UpgradeStep := 'CloseShopifyEcomReturnDocs';
+        if HasUpgradeTag() then
+            exit;
+        LogStart();
+
+        CloseShopifyEcomReturnDocs();
+
+        SetUpgradeTag();
+        LogFinish();
+    end;
+
+    /// <summary>
+    /// Shopify returns are no longer imported as Ecommerce documents, so one that never got a sales document can't get one any more. It is closed as Canceled with a note that sends the user to the event log entry of the return. A document without an entry stays open, because it may be the only trace of a return nobody credited.
+    /// </summary>
+    internal procedure CloseShopifyEcomReturnDocs()
+    var
+        EcomSalesHeader: Record "NPR Ecom Sales Header";
+        LogEntry: Record "NPR Spfy Event Log Entry";
+        EcomSalesDocUtils: Codeunit "NPR Ecom Sales Doc Utils";
+        SpfyEventLogDocProcessr: Codeunit "NPR Spfy Event Log DocProcessr";
+    begin
+        EcomSalesHeader.SetRange("Document Type", EcomSalesHeader."Document Type"::"Return Order");
+        EcomSalesHeader.SetFilter("Creation Status", '%1|%2', EcomSalesHeader."Creation Status"::Pending, EcomSalesHeader."Creation Status"::Error);
+        EcomSalesHeader.SetRange("Document Source", EcomSalesHeader."Document Source"::Shopify);
+        EcomSalesHeader.SetRange("Created Doc No.", '');
+        if EcomSalesHeader.FindSet(true) then
+            repeat
+                if SpfyEventLogDocProcessr.GetShopifyLogEntry(EcomSalesHeader, LogEntry) then begin
+                    EcomSalesDocUtils.ClearEcomSalesHeaderErrorProcessingFields(EcomSalesHeader);
+                    EcomSalesHeader."Creation Status" := EcomSalesHeader."Creation Status"::Canceled;
+                    EcomSalesHeader."Last Error Message" := CopyStr(SpfyEventLogDocProcessr.ReturnDocNotProcessedMsg(EcomSalesHeader, true), 1, MaxStrLen(EcomSalesHeader."Last Error Message"));
+                    EcomSalesHeader."Process Retry Count" := 0;
+                    EcomSalesHeader.Modify();
+                end;
+            until EcomSalesHeader.Next() = 0;
     end;
 
     local procedure MoveRefundsStartingFromForwardStep()

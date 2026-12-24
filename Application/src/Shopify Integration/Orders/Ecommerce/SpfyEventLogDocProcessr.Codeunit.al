@@ -975,13 +975,40 @@ codeunit 6248599 "NPR Spfy Event Log DocProcessr"
     internal procedure IsSalesDocumentCreated(EcomSalesHeader: Record "NPR Ecom Sales Header")
     var
         SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
-        ReturnByRefundEngineErr: Label 'Shopify returns are processed from the %1 by the refund engine, so Ecommerce document %2 cannot create a sales document. Cancel the Ecommerce document.', Comment = '%1 = Shopify Event Log Entry table caption, %2 = Ecommerce document external no.';
+        HasLogEntry: Boolean;
     begin
+        HasLogEntry := GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry);
         if EcomSalesHeader."Document Type" = EcomSalesHeader."Document Type"::"Return Order" then
-            Error(ReturnByRefundEngineErr, SpfyEventLogEntry.TableCaption(), EcomSalesHeader."External No.");
-        if not GetShopifyLogEntry(EcomSalesHeader, SpfyEventLogEntry) then
+            Error(ReturnDocNotProcessedMsg(EcomSalesHeader, HasLogEntry));
+        if not HasLogEntry then
             exit;
         CheckIfSalesDocumentCreatedOutsideEcommerceFlow(SpfyEventLogEntry);
+    end;
+
+    /// <summary>
+    /// Why an old Shopify return document creates no sales document, and where the user finds out whether the return was credited. It never says the return is credited: its entry may still be held for review. Without an entry nothing stops the import from logging the return and crediting it, so only a return the import skips may be credited by hand.
+    /// </summary>
+    internal procedure ReturnDocNotProcessedMsg(EcomSalesHeader: Record "NPR Ecom Sales Header"; HasLogEntry: Boolean): Text
+    var
+        SpfyEventLogEntry: Record "NPR Spfy Event Log Entry";
+        ShopifyStore: Record "NPR Spfy Store";
+        SpfyEcommerceOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
+        CheckEntryMsg: Label 'Shopify returns are processed from the %1, so Ecommerce document %2 does not create a sales document. Check the entry with %3 %2 there: the return may still have to be processed.', Comment = '%1 = Shopify Event Log table caption, %2 = Ecommerce document external no., which is the Shopify return id, %3 = Shopify ID field caption';
+        NoEntryMsg: Label 'Shopify returns are processed from the %1, which has no entry with %3 %2. If the return is not credited yet, set %4 on the %5 to before it was closed, so that the import logs it again. Credit it by hand only if it was closed before %6, or it may be credited twice. The import needs %7 and %8 to be on.', Comment = '%1 = Shopify Event Log table caption, %2 = Ecommerce document external no., which is the Shopify return id, %3 = Shopify ID field caption, %4 = Last Returns Imported At field caption, %5 = Shopify Store table caption, %6 = Get Returns Starting From field caption, %7 = Shopify Ecommerce Order Experience feature description, %8 = Sales Return Order Integration field caption';
+    begin
+        if HasLogEntry then
+            exit(StrSubstNo(CheckEntryMsg, SpfyEventLogEntry.TableCaption(), EcomSalesHeader."External No.", SpfyEventLogEntry.FieldCaption("Shopify ID")));
+        exit(StrSubstNo(NoEntryMsg, SpfyEventLogEntry.TableCaption(), EcomSalesHeader."External No.", SpfyEventLogEntry.FieldCaption("Shopify ID"), ShopifyStore.FieldCaption("Last Returns Imported At (FF)"), ShopifyStore.TableCaption(), ShopifyStore.FieldCaption("Get Returns Starting From"), SpfyEcommerceOrderExp.GetFeatureDescription(), ShopifyStore.FieldCaption("Sales Return Order Integration")));
+    end;
+
+    /// <summary>
+    /// A canceled Shopify return document can never be processed again, so a failed run must not turn it back to Error.
+    /// </summary>
+    internal procedure IsCanceledReturnDoc(EcomSalesHeader: Record "NPR Ecom Sales Header"): Boolean
+    begin
+        if not IsShopifyDocument(EcomSalesHeader) then
+            exit(false);
+        exit((EcomSalesHeader."Document Type" = EcomSalesHeader."Document Type"::"Return Order") and (EcomSalesHeader."Creation Status" = EcomSalesHeader."Creation Status"::Canceled));
     end;
 
     internal procedure MarkProcessedIfDocumentAlreadyExists(var SpfyEventLogEntry: Record "NPR Spfy Event Log Entry"): Boolean

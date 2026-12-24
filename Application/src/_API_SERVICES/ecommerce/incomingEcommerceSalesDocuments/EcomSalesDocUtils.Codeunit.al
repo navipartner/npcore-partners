@@ -155,7 +155,7 @@ codeunit 6248601 "NPR Ecom Sales Doc Utils"
         EcomSalesHeader."Process Retry Count" := 0;
     end;
 
-    local procedure ClearEcomSalesHeaderErrorProcessingFields(var EcomSalesHeader: Record "NPR Ecom Sales Header")
+    internal procedure ClearEcomSalesHeaderErrorProcessingFields(var EcomSalesHeader: Record "NPR Ecom Sales Header")
     begin
         EcomSalesHeader."Last Error Message" := '';
         EcomSalesHeader."Last Error Date" := 0D;
