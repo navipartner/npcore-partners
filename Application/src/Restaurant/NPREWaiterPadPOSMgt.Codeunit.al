@@ -16,19 +16,27 @@
         _MovedWaiterPadLineMap: Dictionary of [Text, Integer];
 
     procedure SplitWaiterPadLine(var FromWaiterPad: Record "NPR NPRE Waiter Pad"; var FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line"; MoveQty: Decimal; ToWaiterPad: Record "NPR NPRE Waiter Pad")
+    begin
+        if FromWaiterPadLine."Attached to Line No." <> 0 then
+            exit;
+        MoveWaiterPadLineGroup(FromWaiterPad, FromWaiterPadLine, MoveQty, ToWaiterPad);
+    end;
+
+    local procedure MoveWaiterPadLineGroup(FromWaiterPad: Record "NPR NPRE Waiter Pad"; var FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line"; MoveQty: Decimal; ToWaiterPad: Record "NPR NPRE Waiter Pad")
     var
         CommentsLeaveSource: Boolean;
+        MoveRatio: Decimal;
         ParentLineNo: Integer;
     begin
-        if MoveQty > FromWaiterPadLine.Quantity then
+        if Abs(MoveQty) > Abs(FromWaiterPadLine.Quantity) then
             MoveQty := FromWaiterPadLine.Quantity;
-        if MoveQty <= 0 then
-            exit;
-        if IsAttachedComment(FromWaiterPadLine) then
+        if MoveQty = 0 then
             exit;
         ParentLineNo := FromWaiterPadLine."Line No.";
+        MoveRatio := MoveQty / FromWaiterPadLine.Quantity;
 
         CommentsLeaveSource := MoveWaiterPadLine(FromWaiterPad, FromWaiterPadLine, MoveQty, ToWaiterPad);
+        MoveAttachedLines(FromWaiterPad, ParentLineNo, MoveRatio, ToWaiterPad);
         CarryAttachedComments(FromWaiterPad, ParentLineNo, ToWaiterPad, CommentsLeaveSource);
     end;
 
@@ -44,7 +52,7 @@
                 MoveAttachedComment(FromWaiterPadLine, ToWaiterPad, true);
             exit;
         end;
-        if OrderNotesMgt.IsOrderNote(FromWaiterPadLine) or (FromWaiterPadLine.Quantity <= 0) then
+        if OrderNotesMgt.IsOrderNote(FromWaiterPadLine) or (FromWaiterPadLine.Quantity = 0) then
             exit;
 
         MoveWaiterPadLine(FromWaiterPad, FromWaiterPadLine, FromWaiterPadLine.Quantity, ToWaiterPad);
@@ -72,9 +80,9 @@
             NewWaiterPadLine.Validate(Quantity, MoveQty);
 
             NewWaiterPadLine."Billed Quantity" := FromWaiterPadLine."Billed Quantity" - FromWaiterPadLine.Quantity + MoveQty;
-            if NewWaiterPadLine."Billed Quantity" < 0 then
+            if NewWaiterPadLine."Billed Quantity" * NewWaiterPadLine.Quantity < 0 then
                 NewWaiterPadLine."Billed Quantity" := 0;
-            if NewWaiterPadLine."Billed Quantity" > NewWaiterPadLine.Quantity then
+            if Abs(NewWaiterPadLine."Billed Quantity") > Abs(NewWaiterPadLine.Quantity) then
                 NewWaiterPadLine."Billed Quantity" := NewWaiterPadLine.Quantity;
             NewWaiterPadLine.Validate("Billed Quantity");
 
@@ -103,7 +111,7 @@
             FromWaiterPadLine."Amount Excl. VAT" := 0;
             FromWaiterPadLine."Discount Amount" := 0;
             FromWaiterPadLine.Modify();
-            CommentsLeaveSource := FromWaiterPadLine.Quantity <= FromWaiterPadLine."Billed Quantity";
+            CommentsLeaveSource := not HasQtyLeftToBill(FromWaiterPadLine);
         end;
     end;
 
@@ -184,6 +192,18 @@
     local procedure MovedWaiterPadLineKey(FromWaiterPadNo: Code[20]; FromLineNo: Integer; ToWaiterPadNo: Code[20]): Text
     begin
         exit(FromWaiterPadNo + '|' + Format(FromLineNo) + '|' + ToWaiterPadNo);
+    end;
+
+    local procedure MoveAttachedLines(FromWaiterPad: Record "NPR NPRE Waiter Pad"; ParentLineNo: Integer; MoveRatio: Decimal; ToWaiterPad: Record "NPR NPRE Waiter Pad")
+    var
+        AttachedLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        AttachedLine.SetRange("Waiter Pad No.", FromWaiterPad."No.");
+        AttachedLine.SetRange("Attached to Line No.", ParentLineNo);
+        if AttachedLine.FindSet(true) then
+            repeat
+                MoveWaiterPadLineGroup(FromWaiterPad, AttachedLine, Round(AttachedLine.Quantity * MoveRatio, 0.00001), ToWaiterPad);
+            until AttachedLine.Next() = 0;
     end;
 
     procedure MoveSaleFromPOSToWaiterPad(var SalePOS: Record "NPR POS Sale"; var WaiterPad: Record "NPR NPRE Waiter Pad"; CleanupSale: Boolean): Boolean

@@ -479,7 +479,7 @@ codeunit 85347 "NPR NPRE Kitchen Modif. Tests"
         RequestNo: BigInteger;
     begin
         // [SCENARIO] Splitting part of a dish onto another bill and merging it back leaves the kitchen request sourced from
-        // two lines of the same waiter pad, only one of which carries the add-on lines
+        // two lines of the same waiter pad, each carrying its share of the add-on line
         // [GIVEN] A dish of quantity 2 with an add-on line, sent to the kitchen
         Initialize();
         CreateDishItem(MainItem);
@@ -490,19 +490,17 @@ codeunit 85347 "NPR NPRE Kitchen Modif. Tests"
         SendWaiterPadToKitchen(WaiterPad);
         RequestNo := GetKitchenRequestNo(WaiterPad."No.", MainWaiterPadLine."Line No.");
 
-        // [GIVEN] Half of the dish and its add-on are split onto a second waiter pad, which is then merged back
+        // [GIVEN] Half of the dish, with half of its add-on, is split onto a second waiter pad, which is then merged back
         _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, SplitToWaiterPad);
         MainWaiterPadLine.Find();
         WaiterPadPOSMgt.SplitWaiterPadLine(WaiterPad, MainWaiterPadLine, 1, SplitToWaiterPad);
-        AddOnWaiterPadLine.Find();
-        WaiterPadPOSMgt.SplitWaiterPadLine(WaiterPad, AddOnWaiterPadLine, 1, SplitToWaiterPad);
         WaiterPadMgt.MergeWaiterPad(SplitToWaiterPad, WaiterPad);
 
         // [WHEN] The waiter pad is sent to the kitchen
         WaiterPad.Find();
         SendWaiterPadToKitchen(WaiterPad);
 
-        // [THEN] The kitchen still shows the add-on line, which is now justified by the second source line of the request
+        // [THEN] The kitchen still shows the add-on line as it was ordered
         _Assert.AreEqual(
             AddOnItem."No.", GetOnlyModifierItemNo(RequestNo),
             'A request sourced from two lines of the same waiter pad should not lose its add-on lines.');
@@ -534,12 +532,10 @@ codeunit 85347 "NPR NPRE Kitchen Modif. Tests"
         SendWaiterPadToKitchen(WaiterPad);
         RequestNo := GetKitchenRequestNo(WaiterPad."No.", MainWaiterPadLine."Line No.");
 
-        // [GIVEN] Half of the dish and half of its add-on are moved to a second bill
+        // [GIVEN] Half of the dish is moved to a second bill, taking half of its add-on along
         _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, SplitToWaiterPad);
         MainWaiterPadLine.Find();
         WaiterPadPOSMgt.SplitWaiterPadLine(WaiterPad, MainWaiterPadLine, 1, SplitToWaiterPad);
-        AddOnWaiterPadLine.Find();
-        WaiterPadPOSMgt.SplitWaiterPadLine(WaiterPad, AddOnWaiterPadLine, 1, SplitToWaiterPad);
 
         // [WHEN] The second bill is sent to the kitchen
         SplitToWaiterPad.Find();
@@ -601,6 +597,210 @@ codeunit 85347 "NPR NPRE Kitchen Modif. Tests"
         _Assert.AreEqual(
             MovedAddOnLine."Line No.", MovedSubAddOnLine."Attached to Line No.",
             'The add-on of the add-on should stay attached to it, whatever order the bill lists the chain in.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBillListsOnlyTheDish_BillMoved_AddOnFollowsItsDish()
+    var
+        AddOnItem: Record Item;
+        MainItem: Record Item;
+        MovedAddOnLine: Record "NPR NPRE Waiter Pad Line";
+        MovedMainLine: Record "NPR NPRE Waiter Pad Line";
+        AddOnWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        MainWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        SplitToWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadNo: Code[20];
+    begin
+        // [SCENARIO] The split bill dialog lists only dishes, so an add-on must follow its dish to the other bill
+        // [GIVEN] A waiter pad with a dish and its add-on line
+        Initialize();
+        CreateDishItem(MainItem);
+        CreateAddOnItem(AddOnItem);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, WaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", MainItem."No.", 1, 0, MainWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", AddOnItem."No.", 1, MainWaiterPadLine."Line No.", AddOnWaiterPadLine);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, SplitToWaiterPad);
+
+        // [WHEN] A bill listing only the dish is moved to the other waiter pad
+        WaiterPadNo := WaiterPad."No.";
+        SplitLinesToWaiterPad(WaiterPadNo, MainWaiterPadLine, SplitToWaiterPad);
+
+        // [THEN] The add-on line moved along and is attached to its dish on the target waiter pad
+        MovedMainLine.SetRange("Waiter Pad No.", SplitToWaiterPad."No.");
+        MovedMainLine.SetRange("No.", MainItem."No.");
+        MovedMainLine.FindFirst();
+        MovedAddOnLine.SetRange("Waiter Pad No.", SplitToWaiterPad."No.");
+        MovedAddOnLine.SetRange("No.", AddOnItem."No.");
+        MovedAddOnLine.FindFirst();
+        _Assert.AreEqual(
+            MovedMainLine."Line No.", MovedAddOnLine."Attached to Line No.",
+            'The add-on line should follow its dish when the bill lists only the dish.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBillDialogLists_AddOnSharedByThreeDishes_CaptionShowsQuantityPerDish()
+    var
+        AddOnItem: Record Item;
+        MainItem: Record Item;
+        AddOnWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        MainWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        SplitBill: Codeunit "NPR POSAction Split Bill-B";
+        BillCollection: JsonArray;
+        WPadLineCollection: JsonArray;
+        CaptionToken: JsonToken;
+        LineToken: JsonToken;
+        IncludeAllWPads: Option No,Yes,Ask;
+    begin
+        // [SCENARIO] An add-on shared by three dishes is listed with its quantity per dish, rounded to two decimals
+        // [GIVEN] A dish of quantity 3 with one add-on line of quantity 1
+        Initialize();
+        CreateDishItem(MainItem);
+        CreateAddOnItem(AddOnItem);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, WaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", MainItem."No.", 3, 0, MainWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", AddOnItem."No.", 1, MainWaiterPadLine."Line No.", AddOnWaiterPadLine);
+
+        // [WHEN] The split bill dialog content is generated
+        SplitBill.GenerateSplitBillContext(WaiterPad."No.", '', IncludeAllWPads, WPadLineCollection, BillCollection);
+
+        // [THEN] The dish caption carries one third of the add-on, not the whole quantity or five decimals
+        WPadLineCollection.Get(0, LineToken);
+        LineToken.AsObject().Get('caption', CaptionToken);
+        _Assert.AreEqual(
+            MainItem.Description + ' + 0.33x ' + AddOnItem.Description, CaptionToken.AsValue().AsText(),
+            'The caption should show the add-on quantity per dish, rounded to two decimals.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBillDialogLists_CommentsOnDishAndAddOn_CaptionShowsEachCommentAfterItsLine()
+    var
+        AddOnItem: Record Item;
+        MainItem: Record Item;
+        AddOnWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        CommentLine: Record "NPR NPRE Waiter Pad Line";
+        MainWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        SplitBill: Codeunit "NPR POSAction Split Bill-B";
+        BillCollection: JsonArray;
+        WPadLineCollection: JsonArray;
+        CaptionToken: JsonToken;
+        LineToken: JsonToken;
+        IncludeAllWPads: Option No,Yes,Ask;
+    begin
+        // [SCENARIO] A comment attached to a dish or to one of its add-ons is listed right after the line it belongs to
+        // [GIVEN] A dish with a comment, and an add-on with a comment of its own
+        Initialize();
+        CreateDishItem(MainItem);
+        CreateAddOnItem(AddOnItem);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, WaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", MainItem."No.", 1, 0, MainWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", AddOnItem."No.", 1, MainWaiterPadLine."Line No.", AddOnWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadAttachedComment(WaiterPad."No.", 'Well done', MainWaiterPadLine, CommentLine);
+        _LibraryRestaurant.AddWaiterPadAttachedComment(WaiterPad."No.", 'On the side', AddOnWaiterPadLine, CommentLine);
+
+        // [WHEN] The split bill dialog content is generated
+        SplitBill.GenerateSplitBillContext(WaiterPad."No.", '', IncludeAllWPads, WPadLineCollection, BillCollection);
+
+        // [THEN] Each comment follows its own line in the caption
+        WPadLineCollection.Get(0, LineToken);
+        LineToken.AsObject().Get('caption', CaptionToken);
+        _Assert.AreEqual(
+            MainItem.Description + ' (Well done) + ' + AddOnItem.Description + ' (On the side)', CaptionToken.AsValue().AsText(),
+            'The caption should list each comment right after the line it is attached to.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SplitBillMovesOneOfTwoDishes_NegativeAddOn_AddOnSplitsAlongAndStaysUnbilled()
+    var
+        AddOnItem: Record Item;
+        MainItem: Record Item;
+        AddOnWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        CommentLine: Record "NPR NPRE Waiter Pad Line";
+        MainWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        MovedAddOnLine: Record "NPR NPRE Waiter Pad Line";
+        MovedMainLine: Record "NPR NPRE Waiter Pad Line";
+        SplitToWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        BillLine: JsonObject;
+        BillLines: JsonArray;
+        WaiterPadNo: Code[20];
+    begin
+        // [SCENARIO] A "no ..." add-on has a negative quantity and must split along with its dish like any other add-on
+        // [GIVEN] Two dishes carrying a "no ..." add-on line of quantity -2
+        Initialize();
+        CreateDishItem(MainItem);
+        CreateAddOnItem(AddOnItem);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, WaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", MainItem."No.", 2, 0, MainWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", AddOnItem."No.", -2, MainWaiterPadLine."Line No.", AddOnWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadAttachedComment(WaiterPad."No.", 'Hold the shrooms', AddOnWaiterPadLine, CommentLine);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, SplitToWaiterPad);
+
+        // [WHEN] One of the two dishes is moved to the other waiter pad
+        BillLine.Add('key', MainWaiterPadLine.GetPosition());
+        BillLine.Add('qty', 1);
+        BillLines.Add(BillLine);
+        WaiterPadNo := WaiterPad."No.";
+        SplitBillToWaiterPad(WaiterPadNo, BillLines, SplitToWaiterPad);
+
+        // [THEN] Half of the add-on moved along, attached to the moved dish and not billed, and half stayed behind unbilled
+        MovedMainLine.SetRange("Waiter Pad No.", SplitToWaiterPad."No.");
+        MovedMainLine.SetRange("No.", MainItem."No.");
+        MovedMainLine.FindFirst();
+        MovedAddOnLine.SetRange("Waiter Pad No.", SplitToWaiterPad."No.");
+        MovedAddOnLine.SetRange("No.", AddOnItem."No.");
+        MovedAddOnLine.FindFirst();
+        _Assert.AreEqual(-1, MovedAddOnLine.Quantity, 'Half of the negative add-on should move with the dish.');
+        _Assert.AreEqual(MovedMainLine."Line No.", MovedAddOnLine."Attached to Line No.", 'The moved add-on should be attached to the moved dish.');
+        _Assert.AreEqual(0, MovedAddOnLine."Billed Quantity", 'The moved negative add-on should not count as billed.');
+        AddOnWaiterPadLine.Get(AddOnWaiterPadLine."Waiter Pad No.", AddOnWaiterPadLine."Line No.");
+        _Assert.AreEqual(-1, AddOnWaiterPadLine.Quantity, 'Half of the negative add-on should stay with the remaining dish.');
+        _Assert.AreEqual(0, AddOnWaiterPadLine."Billed Quantity", 'The remaining negative add-on should not count as billed.');
+        CommentLine.SetRecFilter();
+        _Assert.IsFalse(CommentLine.IsEmpty(), 'The comment should stay with the remaining negative add-on.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DishWithNegativeAddOnSplitAndMergedBack_AddOnReturnsWithItsDish()
+    var
+        AddOnItem: Record Item;
+        MainItem: Record Item;
+        AddOnWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        MainWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        WaiterPadLine: Record "NPR NPRE Waiter Pad Line";
+        SplitToWaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPad: Record "NPR NPRE Waiter Pad";
+        WaiterPadMgt: Codeunit "NPR NPRE Waiter Pad Mgt.";
+        WaiterPadPOSMgt: Codeunit "NPR NPRE Waiter Pad POS Mgt.";
+    begin
+        // [SCENARIO] A "no ..." add-on that left with its dish on a split comes back with it when the bills are merged again
+        // [GIVEN] Two dishes carrying a "no ..." add-on line of quantity -2, and one dish split onto a second waiter pad
+        Initialize();
+        CreateDishItem(MainItem);
+        CreateAddOnItem(AddOnItem);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, WaiterPad);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", MainItem."No.", 2, 0, MainWaiterPadLine);
+        _LibraryRestaurant.AddWaiterPadLine(WaiterPad."No.", AddOnItem."No.", -2, MainWaiterPadLine."Line No.", AddOnWaiterPadLine);
+        _LibraryRestaurant.CreateWaiterPadForSeating(_Seating.Code, SplitToWaiterPad);
+        WaiterPadPOSMgt.SplitWaiterPadLine(WaiterPad, MainWaiterPadLine, 1, SplitToWaiterPad);
+
+        // [WHEN] The second waiter pad is merged back into the first
+        WaiterPadMgt.MergeWaiterPad(SplitToWaiterPad, WaiterPad);
+
+        // [THEN] The second waiter pad keeps no lines, and the first holds the whole add-on again
+        WaiterPadLine.SetRange("Waiter Pad No.", SplitToWaiterPad."No.");
+        _Assert.IsTrue(WaiterPadLine.IsEmpty(), 'Nothing should stay behind on the merged waiter pad.');
+        WaiterPadLine.SetRange("Waiter Pad No.", WaiterPad."No.");
+        WaiterPadLine.SetRange("No.", AddOnItem."No.");
+        WaiterPadLine.CalcSums(Quantity);
+        _Assert.AreEqual(-2, WaiterPadLine.Quantity, 'The whole negative add-on should be back on the first waiter pad.');
     end;
 
     [Test]

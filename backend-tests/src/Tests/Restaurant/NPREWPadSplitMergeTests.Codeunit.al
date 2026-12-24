@@ -336,9 +336,8 @@ codeunit 85409 "NPR NPRE W/Pad SplitMergeTests"
         _LibraryRestaurant.AddWaiterPadAttachedComment(SourcePad."No.", 'extra hot', AddOnMLine, CommentLine);
         CreatePad(TargetPad);
 
-        // [WHEN] DISH and ADDON-M are split to the new bill
+        // [WHEN] DISH is split to the new bill
         AddBillLine(BillLines, DishLine, 1);
-        AddBillLine(BillLines, AddOnMLine, 1);
         SplitBill(SourcePad, BillLines, TargetPad);
 
         // [THEN] The new pad holds DISH, ADDON-M attached to it and "extra hot" attached to ADDON-M; nothing of the group is left
@@ -346,37 +345,6 @@ codeunit 85409 "NPR NPRE W/Pad SplitMergeTests"
         _Assert.AreEqual(
             'DISH 1; ADDON-M 1 > DISH [extra hot]', PadContent(TargetPad."No."),
             'S8.c: the new pad should hold DISH, ADDON-M attached to DISH and "extra hot" attached to ADDON-M.');
-    end;
-
-    [Test]
-    [TestPermissions(TestPermissions::Disabled)]
-    procedure SplitBill_DishMovedWithoutItsAddOn_TheAddOnAndItsCommentStay()
-    var
-        AddOnMLine: Record "NPR NPRE Waiter Pad Line";
-        CommentLine: Record "NPR NPRE Waiter Pad Line";
-        DishLine: Record "NPR NPRE Waiter Pad Line";
-        SourcePad: Record "NPR NPRE Waiter Pad";
-        TargetPad: Record "NPR NPRE Waiter Pad";
-        BillLines: JsonArray;
-    begin
-        // [SCENARIO] An add-on whose dish moved without it stays on the source pad as today, and its comment stays attached to it
-        // [GIVEN] A pad with DISH, ADDON-M attached to DISH and "extra hot" attached to ADDON-M, and a new bill
-        Initialize();
-        CreatePad(SourcePad);
-        AddRoleLine(SourcePad, 'DISH', 1, 0, true, DishLine);
-        AddRoleLine(SourcePad, 'ADDON-M', 1, DishLine."Line No.", false, AddOnMLine);
-        _LibraryRestaurant.AddWaiterPadAttachedComment(SourcePad."No.", 'extra hot', AddOnMLine, CommentLine);
-        CreatePad(TargetPad);
-
-        // [WHEN] Only DISH is split to the new bill
-        AddBillLine(BillLines, DishLine, 1);
-        SplitBill(SourcePad, BillLines, TargetPad);
-
-        // [THEN] ADDON-M and "extra hot" stay on the source pad, and the new pad holds DISH
-        _Assert.AreEqual(
-            'ADDON-M 1 > (missing) [extra hot]', PadContent(SourcePad."No."),
-            'S8.d: ADDON-M should stay on the source pad without its DISH, with "extra hot" still attached to it.');
-        _Assert.AreEqual('DISH 1', PadContent(TargetPad."No."), 'S8.d: the new pad should hold DISH 1.');
     end;
 
     [Test]

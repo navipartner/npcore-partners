@@ -125,17 +125,49 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
         Clear(WPadLineCollection);
         WaiterPadLine.SetRange("Waiter Pad No.", WaiterPadCode);
         WaiterPadLine.SetRange("Line Type", WaiterPadLine."Line Type"::Item);
+        WaiterPadLine.SetRange("Attached to Line No.", 0);
         if WaiterPadLine.FindSet() then
             repeat
                 if WaiterPadLine.Quantity - WaiterPadLine."Billed Quantity" > 0 then begin
                     Clear(WPadLineContent);
                     WPadLineContent.Add('key', WaiterPadLine.GetPosition(false));
                     WPadLineContent.Add('no', WaiterPadLine."No.");
-                    WPadLineContent.Add('caption', WaiterPadLine.Description + WaiterPadLine."Description 2");
+                    WPadLineContent.Add('caption', WaiterPadLine.Description + WaiterPadLine."Description 2" + CommentCaptions(WaiterPadLine) + AddOnCaptions(WaiterPadLine));
                     WPadLineContent.Add('qty', WaiterPadLine.Quantity - WaiterPadLine."Billed Quantity");
                     WPadLineCollection.Add(WPadLineContent);
                 end;
             until WaiterPadLine.Next() = 0;
+    end;
+
+    local procedure AddOnCaptions(WaiterPadLine: Record "NPR NPRE Waiter Pad Line") Captions: Text
+    var
+        AddOnLine: Record "NPR NPRE Waiter Pad Line";
+        QtyPerDish: Decimal;
+    begin
+        AddOnLine.SetRange("Waiter Pad No.", WaiterPadLine."Waiter Pad No.");
+        AddOnLine.SetRange("Attached to Line No.", WaiterPadLine."Line No.");
+        AddOnLine.SetFilter(Quantity, '<>0');
+        if AddOnLine.FindSet() then
+            repeat
+                QtyPerDish := Round(AddOnLine.Quantity / WaiterPadLine.Quantity, 0.01);
+                Captions += ' + ';
+                if QtyPerDish <> 1 then
+                    Captions += Format(QtyPerDish) + 'x ';
+                Captions += AddOnLine.Description + CommentCaptions(AddOnLine);
+            until AddOnLine.Next() = 0;
+    end;
+
+    local procedure CommentCaptions(WaiterPadLine: Record "NPR NPRE Waiter Pad Line") Captions: Text
+    var
+        CommentLine: Record "NPR NPRE Waiter Pad Line";
+    begin
+        CommentLine.SetRange("Waiter Pad No.", WaiterPadLine."Waiter Pad No.");
+        CommentLine.SetRange("Attached to Line No.", WaiterPadLine."Line No.");
+        CommentLine.SetRange("Line Type", CommentLine."Line Type"::Comment);
+        if CommentLine.FindSet() then
+            repeat
+                Captions += ' (' + CommentLine.Description + ')';
+            until CommentLine.Next() = 0;
     end;
 
     local procedure GetOtherWaiterPads(var BillCollection: JsonArray; var SeatingWPadLink: Record "NPR NPRE Seat.: WaiterPadLink")
@@ -179,7 +211,6 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
         CurrWaiterPad: Record "NPR NPRE Waiter Pad";
         FromWaiterPad: Record "NPR NPRE Waiter Pad";
         FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
-        TempAttachedBillLine: Record "NPR NPRE Waiter Pad Line" temporary;
         TempSourceNote: Record "NPR NPRE Waiter Pad Line" temporary;
         ToWaiterPad: Record "NPR NPRE Waiter Pad";
         JsonHelper: Codeunit "NPR Json Helper";
@@ -221,26 +252,9 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
                 if BillLines.AsArray().Count > 0 then begin
                     ToWaiterPad."No." := CopyStr(JsonHelper.GetJCode(Bill, 'id', true), 1, MaxStrLen(ToWaiterPad."No."));
                     FindWaiterPad(CurrWaiterPad, ToWaiterPad);
-                    //The bill lists main items and their add-on lines in whatever order the front end sends them. Move the main
-                    //items first, so an add-on that follows its main item onto this bill can be re-attached to it there.
                     foreach BillLine in BillLines.AsArray() do
                         if MoveBillLineToWaiterPad(BillLine, ToWaiterPad, TouchedFromWaiterPadList, TouchedToWaiterPadList, TargetSources) then
                             ChangesFound := true;
-
-                    //Then the add-on lines, in source line number order. Line numbers only ever grow, so an add-on applied to
-                    //another add-on is moved after the one it hangs off and can be re-attached to it.
-                    TempAttachedBillLine.Reset();
-                    TempAttachedBillLine.DeleteAll();
-                    foreach BillLine in BillLines.AsArray() do
-                        BufferAttachedBillLine(BillLine, ToWaiterPad, TempAttachedBillLine);
-                    if TempAttachedBillLine.FindSet() then
-                        repeat
-                            if FromWaiterPadLine.Get(TempAttachedBillLine."Waiter Pad No.", TempAttachedBillLine."Line No.") then
-                                if MoveWaiterPadLineToBill(
-                                    FromWaiterPadLine, TempAttachedBillLine.Quantity, ToWaiterPad, TouchedFromWaiterPadList, TouchedToWaiterPadList, TargetSources)
-                                then
-                                    ChangesFound := true;
-                        until TempAttachedBillLine.Next() = 0;
                 end;
 
         foreach TouchedWaiterPadNo in TouchedToWaiterPadList do begin
@@ -279,30 +293,6 @@ codeunit 6151362 "NPR POSAction Split Bill-B"
             exit(false);
 
         exit(MoveWaiterPadLineToBill(FromWaiterPadLine, MoveQty, ToWaiterPad, TouchedFromWaiterPadList, TouchedToWaiterPadList, TargetSources));
-    end;
-
-    local procedure BufferAttachedBillLine(BillLine: JsonToken; ToWaiterPad: Record "NPR NPRE Waiter Pad"; var TempAttachedBillLine: Record "NPR NPRE Waiter Pad Line" temporary)
-    var
-        FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line";
-        MoveQty: Decimal;
-    begin
-        if not ResolveBillLine(BillLine, ToWaiterPad, FromWaiterPadLine, MoveQty) then
-            exit;
-        //The main items have moved by now, and a fully moved one no longer exists on the source waiter pad
-        if not FromWaiterPadLine.Find() then
-            exit;
-        if FromWaiterPadLine."Attached to Line No." = 0 then
-            exit;
-
-        //A bill listing the same line twice moves the combined quantity, the way it did when both passes read the bill directly
-        if TempAttachedBillLine.Get(FromWaiterPadLine."Waiter Pad No.", FromWaiterPadLine."Line No.") then begin
-            TempAttachedBillLine.Quantity += MoveQty;
-            TempAttachedBillLine.Modify();
-        end else begin
-            TempAttachedBillLine := FromWaiterPadLine;
-            TempAttachedBillLine.Quantity := MoveQty;
-            TempAttachedBillLine.Insert();
-        end;
     end;
 
     local procedure ResolveBillLine(BillLine: JsonToken; ToWaiterPad: Record "NPR NPRE Waiter Pad"; var FromWaiterPadLine: Record "NPR NPRE Waiter Pad Line"; var MoveQty: Decimal): Boolean
