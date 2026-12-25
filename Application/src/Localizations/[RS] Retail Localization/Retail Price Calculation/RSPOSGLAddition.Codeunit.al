@@ -53,7 +53,7 @@
 
             InsertRetailValueEntries(RetailValueEntry, POSEntry, ReturnDocumentNo);
 
-            if (RetailValueEntry."Entry No." <> 0) and (RetailValueEntry."Cost Posted to G/L" <> 0) then begin
+            if RetailValueEntry."Entry No." <> 0 then begin
                 CreateAdditionalGLEntries(RetailValueEntry, RSRetailCalculationType::"Margin with VAT");
                 CreateAdditionalGLEntries(RetailValueEntry, RSRetailCalculationType::VAT);
                 CreateAdditionalGLEntries(RetailValueEntry, RSRetailCalculationType::Margin);
@@ -82,7 +82,6 @@
     var
         NivelationHeader: Record "NPR RS Nivelation Header";
         NivelationLines: Record "NPR RS Nivelation Lines";
-        VATSetup: Record "VAT Posting Setup";
         NivelationPost: Codeunit "NPR RS Nivelation Post";
         LineNo: Integer;
     begin
@@ -105,9 +104,10 @@
             NivelationLines.Quantity := TempNivelationSalesLines.Quantity;
             NivelationLines."Old Price" := PriceListLine."Unit Price";
             NivelationLines."Posting Date" := POSEntry."Posting Date";
-            NivelationLines.Validate("New Price", RSRLocalizationMgt.RoundAmountToCurrencyRounding((TempNivelationSalesLines."Amount Incl. VAT" / TempNivelationSalesLines.Quantity), TempNivelationSalesLines."Currency Code"));
-            if VATSetup.Get(PriceListLine."VAT Bus. Posting Gr. (Price)", TempNivelationSalesLines."VAT Prod. Posting Group") then
-                NivelationLines."VAT %" := VATSetup."VAT %";
+            if TempNivelationSalesLines.Quantity > 0 then
+                NivelationLines.SetNewValue(CalculateRetailValue(TempNivelationSalesLines))
+            else
+                NivelationLines.SetNewValue(-CalculateRetailValue(TempNivelationSalesLines));
             NivelationLines.Insert(true);
             LineNo += 10000;
         until TempNivelationSalesLines.Next() = 0;
@@ -117,9 +117,7 @@
 
     local procedure CheckIfNivelationNeeded()
     begin
-        if TempPOSEntrySalesLines."Line Discount %" = 0 then
-            exit;
-        if TempPOSEntrySalesLines."Amount Incl. VAT" = (PriceListLine."Unit Price" * TempPOSEntrySalesLines.Quantity) then
+        if Round(CalculateRetailValue(TempPOSEntrySalesLines)) = Round(PriceListLine."Unit Price" * Abs(TempPOSEntrySalesLines.Quantity)) then
             exit;
         TempNivelationSalesLines.Init();
         TempNivelationSalesLines.Copy(TempPOSEntrySalesLines);
@@ -340,18 +338,18 @@
 
         if (ReturnDocumentNo <> '') then begin
             InsertReturnAppliedValueEntryAdjust(StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, StdValueEntry, ReturnDocumentNo);
-            InsertRetailValueEntry(RetailValueEntry, StdValueEntry, StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, POSEntry, true);
+            InsertRetailValueEntry(RetailValueEntry, StdValueEntry, StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, true);
         end
         else begin
             InsertAppliedValueEntryAdj(StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, StdValueEntry);
-            InsertRetailValueEntry(RetailValueEntry, StdValueEntry, StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, POSEntry, TempPOSEntrySalesLines.Quantity < 0);
+            InsertRetailValueEntry(RetailValueEntry, StdValueEntry, StdCorrectionValueEntry, SumOfCOGSCostPerUnit, SumOfCOGSCostAmtAct, TempPOSEntrySalesLines.Quantity < 0);
         end;
     end;
 
-    local procedure InsertRetailValueEntry(var RetailValueEntry: Record "Value Entry"; StdValueEntry: Record "Value Entry"; StdCorrectionValueEntry: Record "Value Entry"; SumOfCOGSCostPerUnit: Decimal; SumOfCOGSCostAmtAct: Decimal; POSEntry: Record "NPR POS Entry"; IsReturnEntry: Boolean)
+    local procedure InsertRetailValueEntry(var RetailValueEntry: Record "Value Entry"; StdValueEntry: Record "Value Entry"; StdCorrectionValueEntry: Record "Value Entry"; SumOfCOGSCostPerUnit: Decimal; SumOfCOGSCostAmtAct: Decimal; IsReturnEntry: Boolean)
     var
         CalculationValueEntryDescLbl: Label 'Calculation';
-        DiscountPerUnit: Decimal;
+        RetailValue: Decimal;
         SumOfStdCostPerUnit: Decimal;
     begin
         Clear(RetailValueEntry);
@@ -362,19 +360,10 @@
         RSRLocalizationMgt.ResetValueEntryAmounts(RetailValueEntry);
 
         SumOfStdCostPerUnit := StdValueEntry."Cost per Unit" + SumOfCOGSCostPerUnit + StdCorrectionValueEntry."Cost per Unit";
-        DiscountPerUnit := Abs(TempPOSEntrySalesLines."Line Discount Amount Incl. VAT" / TempPOSEntrySalesLines.Quantity);
-        RetailValueEntry."Cost per Unit" := GetUnitPriceInclVAT(POSEntry) - SumOfStdCostPerUnit - DiscountPerUnit;
-        RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Cost per Unit", TempPOSEntrySalesLines."Currency Code");
-
-        if (PriceListLine."Unit Price" * TempPOSEntrySalesLines.Quantity) <> (StdValueEntry."Cost Amount (Actual)" + StdCorrectionValueEntry."Cost Amount (Actual)" + SumOfCOGSCostAmtAct) then begin
-            RetailValueEntry."Cost Amount (Actual)" := (GetUnitPriceInclVAT(POSEntry) * Abs(TempPOSEntrySalesLines.Quantity)) - SumOfCOGSCostAmtAct - Abs(TempPOSEntrySalesLines."Line Discount Amount Incl. VAT");
-            RetailValueEntry."Cost Amount (Actual)" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Cost Amount (Actual)", TempPOSEntrySalesLines."Currency Code");
-        end;
-
-        if Abs(PriceListLine."Unit Price" * TempPOSEntrySalesLines.Quantity) <> Abs(StdValueEntry."Sales Amount (Actual)") then begin
-            RetailValueEntry."Sales Amount (Actual)" := CalculateRSGLVATAmount(POSEntry);
-            RetailValueEntry."Sales Amount (Actual)" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Sales Amount (Actual)", TempPOSEntrySalesLines."Currency Code");
-        end;
+        RetailValue := CalculateRetailValue(TempPOSEntrySalesLines);
+        RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValue / Abs(TempPOSEntrySalesLines.Quantity) - SumOfStdCostPerUnit, TempPOSEntrySalesLines."Currency Code");
+        RetailValueEntry."Cost Amount (Actual)" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValue - SumOfCOGSCostAmtAct, TempPOSEntrySalesLines."Currency Code");
+        RetailValueEntry."Sales Amount (Actual)" := RSRLocalizationMgt.CalculateRetailVATAmount(PriceListLine, TempPOSEntrySalesLines."No.", RetailValue);
 
         if IsReturnEntry then
             RetailValueEntry."Sales Amount (Actual)" := -RetailValueEntry."Sales Amount (Actual)"
@@ -382,8 +371,10 @@
             RetailValueEntry."Cost Amount (Actual)" := -RetailValueEntry."Cost Amount (Actual)";
 
         RetailValueEntry."Cost Posted to G/L" := RetailValueEntry."Cost Amount (Actual)";
-        if (RetailValueEntry."Cost Amount (Actual)" = 0) and (RetailValueEntry."Sales Amount (Actual)" = 0) then
+        if (RetailValueEntry."Cost Amount (Actual)" = 0) and ((RetailValueEntry."Sales Amount (Actual)" = 0) or (Round(RetailValue) = Round(PriceListLine."Unit Price" * Abs(TempPOSEntrySalesLines.Quantity)))) then begin
+            Clear(RetailValueEntry);
             exit;
+        end;
 
         RetailValueEntry."Cost Amount (Non-Invtbl.)" := RetailValueEntry."Cost Amount (Actual)";
         RetailValueEntry."Cost Amount (Actual)" := 0;
@@ -394,14 +385,6 @@
         RetailValueEntry.Insert();
 
         RSRLocalizationMgt.InsertRetailCalculationValueEntryMappingEntry(RetailValueEntry);
-    end;
-
-    local procedure GetUnitPriceInclVAT(POSEntry: Record "NPR POS Entry"): Decimal
-    begin
-        if POSEntry."Prices Including VAT" then
-            exit(PriceListLine."Unit Price")
-        else
-            exit(PriceListLine."Unit Price" * (100 + TempPOSEntrySalesLines."VAT %") / 100);
     end;
 
     local procedure InsertAppliedValueEntryAdj(var StdCorrectionValueEntry: Record "Value Entry"; var SumOfCOGSCostPerUnit: Decimal; var SumOfCOGSCostAmtAct: Decimal; StdValueEntry: Record "Value Entry")
@@ -894,12 +877,12 @@
         end;
     end;
 
-    local procedure CalculateRSGLVATAmount(POSEntry: Record "NPR POS Entry"): Decimal
-    var
-        CalculatedLineAmount: Decimal;
+    local procedure CalculateRetailValue(POSEntrySalesLine: Record "NPR POS Entry Sales Line"): Decimal
     begin
-        CalculatedLineAmount := Abs((GetUnitPriceInclVAT(POSEntry) * Abs(TempPOSEntrySalesLines.Quantity)) - Abs(TempPOSEntrySalesLines."Line Discount Amount Incl. VAT"));
-        exit(CalculatedLineAmount * RSRLocalizationMgt.CalculateVATBreakDown(TempPOSEntrySalesLines."VAT Bus. Posting Group", TempPOSEntrySalesLines."VAT Prod. Posting Group"))
+        if POSEntrySalesLine."Line Discount %" = 0 then
+            exit(PriceListLine."Unit Price" * Abs(POSEntrySalesLine.Quantity));
+
+        exit(RSRLocalizationMgt.CalculateRetailValue(PriceListLine, POSEntrySalesLine."No.", Abs(POSEntrySalesLine.Quantity), Abs(POSEntrySalesLine."Amount Incl. VAT"), true, POSEntrySalesLine."VAT %", true, '', 0));
     end;
 
     #endregion

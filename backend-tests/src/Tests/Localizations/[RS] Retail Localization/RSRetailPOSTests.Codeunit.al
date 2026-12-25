@@ -154,6 +154,162 @@ codeunit 85267 "NPR RS Retail POS Tests"
         Assert.AreNearlyEqual(4000, Lib.GetGLAccountBalance(Lib.GlobalMarginAcc()) - MarginBefore, 0.01, 'RUC net reversed');
     end;
 
+    [Test]
+    procedure POSSale_DomesticCustomer_PricesExclVAT()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+    begin
+        // [SCENARIO] A customer set up with prices excluding VAT does not change the retail value that leaves stock
+        Lib.InitializeSetup();
+        VerifyRetailAccountsClearedWhenSoldOutOnPOS(Lib, Lib.DomesticVATBusPostGrp(), 1200, 0, 0, 0);
+    end;
+
+    [Test]
+    procedure POSSale_ZeroVATCustomer()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+    begin
+        // [SCENARIO] A POS sale to a 0% VAT customer reverses the full calculated VAT
+        Lib.InitializeSetup();
+        VerifyRetailAccountsClearedWhenSoldOutOnPOS(Lib, Lib.CreateCustomerVATBusPostGrp("Tax Calculation Type"::"Normal VAT", 0), 1000, 0, 0, 0);
+    end;
+
+    [Test]
+    [HandlerFunctions('POSMessageHandler')]
+    procedure POSSale_ZeroVATCustomer_LineDiscount()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+    begin
+        // [SCENARIO] A POS sale to a 0% VAT customer with 10% line discount: only the discount goes through a nivelation
+        Lib.InitializeSetup();
+        VerifyRetailAccountsClearedWhenSoldOutOnPOS(Lib, Lib.CreateCustomerVATBusPostGrp("Tax Calculation Type"::"Normal VAT", 0), 900, 10, -120, -20);
+    end;
+
+    [Test]
+    procedure POSSale_FractionalQuantity_CalcVATCleared()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+        Item: Record Item;
+        POSUnit: Record "NPR POS Unit";
+        POSStore: Record "NPR POS Store";
+        PaymentMethod: Code[10];
+        RetailLoc: Code[10];
+    begin
+        // [SCENARIO] 0.3 at 110.89 is 33.267. Purchase and POS sale take the calculated VAT from the same unrounded value
+        Lib.InitializeSetup();
+        Lib.ClearNivelationDocuments();
+        Lib.SetupRetailPOS(POSUnit, POSStore, PaymentMethod, RetailLoc);
+        Lib.CreateRetailItemForPOS(Item, 60, 110.89, POSUnit, POSStore, RetailLoc);
+        Lib.PostRetailPurchaseInvoice(Item."No.", RetailLoc, 0.3, 60);
+
+        Lib.SellRetailPOSItemAndPost(POSUnit, PaymentMethod, Item."No.", 0.3, 33.27, 0);
+
+        Lib.AssertRetailBalances(RetailLoc, 0, 0, 0);
+    end;
+
+    [Test]
+    procedure POSReturn_RetailPrice()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+    begin
+        // [SCENARIO] A return on POS puts the goods back at the full retail value
+        Lib.InitializeSetup();
+        VerifyPOSReturnRestoresRetailAccounts(Lib, 1200, 0);
+    end;
+
+    [Test]
+    [HandlerFunctions('POSMessageHandler')]
+    procedure POSReturn_LineDiscount()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+    begin
+        // [SCENARIO] A return on POS of goods sold with 10% line discount puts them back at the full retail value
+        Lib.InitializeSetup();
+        VerifyPOSReturnRestoresRetailAccounts(Lib, 1080, 10);
+    end;
+
+    [Test]
+    [HandlerFunctions('POSMessageHandler')]
+    procedure POSReturn_OfReceipt_LineDiscount()
+    var
+        Lib: Codeunit "NPR Library - RS Retail Loc.";
+        Item: Record Item;
+        POSEntry: Record "NPR POS Entry";
+        POSStore: Record "NPR POS Store";
+        POSUnit: Record "NPR POS Unit";
+        PaymentMethod: Code[10];
+        RetailLoc: Code[10];
+    begin
+        // [SCENARIO] A return of a receipt with 10% line discount puts the goods back at the full retail value
+        // [GIVEN] 1 pc at cost 600 / retail 1200 incl 20% VAT, sold on POS for 1080
+        Lib.InitializeSetup();
+        Lib.ClearNivelationDocuments();
+        Lib.SetupRetailPOS(POSUnit, POSStore, PaymentMethod, RetailLoc);
+        Lib.CreateRetailItemForPOS(Item, 600, 1200, POSUnit, POSStore, RetailLoc);
+        Lib.PostRetailPurchaseInvoice(Item."No.", RetailLoc, 1, 600);
+        Lib.SellRetailPOSItemAndPost(POSUnit, PaymentMethod, Item."No.", 1, 1080, 10);
+        Lib.AssertRetailBalances(RetailLoc, 0, 0, 0);
+
+        // [WHEN] The receipt is returned
+        POSEntry.SetRange("Entry Type", POSEntry."Entry Type"::"Direct Sale");
+        POSEntry.FindLast();
+        Lib.ReturnRetailPOSReceiptAndPost(POSUnit, PaymentMethod, POSEntry."Document No.", -1080);
+
+        // [THEN] The piece is back in stock at the full retail value and the nivelations cancel each other
+        Lib.AssertRetailBalances(RetailLoc, 1200, -200, -400);
+        Lib.AssertPostedNivelationSumIsZero();
+    end;
+
+    local procedure VerifyPOSReturnRestoresRetailAccounts(var Lib: Codeunit "NPR Library - RS Retail Loc."; Total: Decimal; DiscountPct: Decimal)
+    var
+        Item: Record Item;
+        POSUnit: Record "NPR POS Unit";
+        POSStore: Record "NPR POS Store";
+        PaymentMethod: Code[10];
+        RetailLoc: Code[10];
+    begin
+        // [GIVEN] 1 pc in retail stock at cost 600 / retail 1200 incl 20% VAT, which is then sold on POS
+        Lib.ClearNivelationDocuments();
+        Lib.SetupRetailPOS(POSUnit, POSStore, PaymentMethod, RetailLoc);
+        Lib.CreateRetailItemForPOS(Item, 600, 1200, POSUnit, POSStore, RetailLoc);
+        Lib.PostRetailPurchaseInvoice(Item."No.", RetailLoc, 1, 600);
+        Lib.SellRetailPOSItemAndPost(POSUnit, PaymentMethod, Item."No.", 1, Total, DiscountPct);
+        Lib.AssertRetailBalances(RetailLoc, 0, 0, 0);
+
+        // [WHEN] The piece is returned on POS on the same terms, without reference to the sale
+        Lib.SellRetailPOSItemAndPost(POSUnit, PaymentMethod, Item."No.", -1, -Total, DiscountPct);
+
+        // [THEN] The piece is back in stock at the full retail value and the nivelations cancel each other
+        Lib.AssertRetailBalances(RetailLoc, 1200, -200, -400);
+        Lib.AssertPostedNivelationSumIsZero();
+    end;
+
+    local procedure VerifyRetailAccountsClearedWhenSoldOutOnPOS(var Lib: Codeunit "NPR Library - RS Retail Loc."; CustomerVATBusPostGrp: Code[20]; TotalToPay: Decimal; DiscountPct: Decimal; ExpNivelationDifference: Decimal; ExpNivelationVAT: Decimal)
+    var
+        Customer: Record Customer;
+        Item: Record Item;
+        POSUnit: Record "NPR POS Unit";
+        POSStore: Record "NPR POS Store";
+        PaymentMethod: Code[10];
+        RetailLoc: Code[10];
+    begin
+        // [GIVEN] 1 pc in retail stock at cost 600 / retail 1200 incl 20% VAT and a customer with prices excluding VAT
+        Lib.ClearNivelationDocuments();
+        Lib.SetupRetailPOS(POSUnit, POSStore, PaymentMethod, RetailLoc);
+        Lib.UseCustomerPostingSetupOnPOS(POSStore);
+        Lib.AllowVATBusPostGrpOnPOS(CustomerVATBusPostGrp);
+        Lib.CreateRetailItemForPOS(Item, 600, 1200, POSUnit, POSStore, RetailLoc);
+        Lib.PostRetailPurchaseInvoice(Item."No.", RetailLoc, 1, 600);
+        Lib.CreateCustomerInVATGroup(Customer, CustomerVATBusPostGrp);
+
+        // [WHEN] The only piece is sold to that customer on POS
+        Lib.SellRetailPOSItemToCustomerAndPost(POSUnit, PaymentMethod, Customer."No.", Item."No.", 1, TotalToPay, DiscountPct);
+
+        // [THEN] No stock is left, so inventory, calculated VAT and calculated margin are back at zero
+        Lib.AssertRetailBalances(RetailLoc, 0, 0, 0);
+        Lib.AssertPostedNivelationValue(ExpNivelationDifference, ExpNivelationVAT);
+    end;
+
     [MessageHandler]
     procedure POSMessageHandler(Msg: Text[1024])
     begin

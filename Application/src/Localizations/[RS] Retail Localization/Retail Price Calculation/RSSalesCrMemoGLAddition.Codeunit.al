@@ -50,7 +50,7 @@
 
             InsertRetailValueEntries(RetailValueEntry, SalesCrMemoHeader);
 
-            if (RetailValueEntry."Entry No." <> 0) and (RetailValueEntry."Cost Amount (Actual)" <> 0) then begin
+            if RetailValueEntry."Entry No." <> 0 then begin
                 CreateAdditionalGLEntries(SalesCrMemoHeader, RetailValueEntry, RSRetailCalculationType::VAT);
                 CreateAdditionalGLEntries(SalesCrMemoHeader, RetailValueEntry, RSRetailCalculationType::Margin);
                 CreateAdditionalGLEntries(SalesCrMemoHeader, RetailValueEntry, RSRetailCalculationType::"Margin with VAT");
@@ -97,8 +97,7 @@
             NivelationLines.Validate("Item No.", TempNivSalesCrMemoLines."No.");
             NivelationLines."Old Price" := PriceListLine."Unit Price";
             NivelationLines.Quantity := -Abs(TempNivSalesCrMemoLines.Quantity);
-            NivelationLines.Validate("New Price", RSRLocalizationMgt.RoundAmountToCurrencyRounding((TempNivSalesCrMemoLines.GetLineAmountInclVAT() - TempNivSalesCrMemoLines."Inv. Discount Amount")
-                                                                                                    / TempNivSalesCrMemoLines.Quantity, SalesCrMemoHeader."Currency Code"));
+            NivelationLines.SetNewValue(-Abs(CalculateRetailValue(TempNivSalesCrMemoLines, SalesCrMemoHeader)));
             NivelationLines.Insert(true);
             LineNo += 10000;
         until TempNivSalesCrMemoLines.Next() = 0;
@@ -108,12 +107,8 @@
 
     local procedure CheckIfNivelationNeeded(SalesCrMemoHeader: Record "Sales Cr.Memo Header")
     begin
-        if SalesCrMemoHeader."Prices Including VAT" then begin
-            if TempSalesCrMemoLine.GetLineAmountInclVAT() - TempSalesCrMemoLine."Inv. Discount Amount" = (PriceListLine."Unit Price" * TempSalesCrMemoLine.Quantity) then
-                exit;
-        end else
-            if (TempSalesCrMemoLine.GetLineAmountExclVAT() - TempSalesCrMemoLine."Inv. Discount Amount") = (PriceListLine."Unit Price" * TempSalesCrMemoLine.Quantity) then
-                exit;
+        if Round(CalculateRetailValue(TempSalesCrMemoLine, SalesCrMemoHeader)) = Round(PriceListLine."Unit Price" * TempSalesCrMemoLine.Quantity) then
+            exit;
         TempNivSalesCrMemoLines.Init();
         TempNivSalesCrMemoLines.Copy(TempSalesCrMemoLine);
         TempNivSalesCrMemoLines.Insert();
@@ -137,7 +132,7 @@
         else
             GenJournalLine."VAT Reporting Date" := GLSetup.GetVATDate(GenJournalLine."Posting Date", GenJournalLine."Document Date");
 
-        ValidateNegativeGenJnlLineAmounts(GenJournalLine, RSRetailCalculationType, SalesCrMemoHeader, CalculationValueEntry);
+        ValidateNegativeGenJnlLineAmounts(GenJournalLine, RSRetailCalculationType, CalculationValueEntry);
 
         if GenJournalLine.Amount = 0 then
             exit;
@@ -154,7 +149,7 @@
                     GenJournalLine."Bill-to/Pay-to No." := GenJournalLine."Bal. Account No.";
             end;
 
-        CalculateNegativeGenJnlLineAmounts(GenJournalLine, RSRetailCalculationType, SalesCrMemoHeader, CalculationValueEntry);
+        CalculateNegativeGenJnlLineAmounts(GenJournalLine, RSRetailCalculationType, CalculationValueEntry);
 
         PostGLAcc(GenJournalLine, GLEntry);
 
@@ -653,7 +648,7 @@
     local procedure InsertRetailValueEntry(var RetailValueEntry: Record "Value Entry"; SalesCrMemoHeader: Record "Sales Cr.Memo Header"; StdValueEntry: Record "Value Entry"; StdCorrectionValueEntry: Record "Value Entry"; SumOfCOGSCostPerUnit: Decimal; SumOfCOGSCostAmtAct: Decimal)
     var
         CalculationValueEntryDescLbl: Label 'Calculation';
-        DiscountPerUnit: Decimal;
+        RetailValue: Decimal;
         SumOfStdCostPerUnit: Decimal;
     begin
         Clear(RetailValueEntry);
@@ -663,24 +658,20 @@
         RSRLocalizationMgt.ResetValueEntryAmounts(RetailValueEntry);
         RetailValueEntry.Description := CalculationValueEntryDescLbl;
 
-        DiscountPerUnit := Abs((TempSalesCrMemoLine."Line Discount Amount" / TempSalesCrMemoLine.Quantity) + (TempSalesCrMemoLine."Inv. Discount Amount" / TempSalesCrMemoLine.Quantity));
+        RetailValue := CalculateRetailValue(TempSalesCrMemoLine, SalesCrMemoHeader);
         SumOfStdCostPerUnit := StdValueEntry."Cost per Unit" + StdCorrectionValueEntry."Cost per Unit" + SumOfCOGSCostPerUnit;
-        RetailValueEntry."Cost per Unit" := PriceListLine."Unit Price" - SumOfStdCostPerUnit - DiscountPerUnit;
-        RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Cost per Unit", SalesCrMemoHeader."Currency Code");
+        RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValue / TempSalesCrMemoLine.Quantity - SumOfStdCostPerUnit, '');
 
-        if PriceListLine."Unit Price" * Abs(StdValueEntry."Invoiced Quantity") <> (StdValueEntry."Cost Amount (Actual)" + StdCorrectionValueEntry."Cost Amount (Actual)" + SumOfCOGSCostAmtAct) then begin
-            RetailValueEntry."Cost Amount (Actual)" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(
-                (PriceListLine."Unit Price" * Abs(StdValueEntry."Invoiced Quantity")) - SumOfCOGSCostAmtAct - Abs(TempSalesCrMemoLine."Line Discount Amount" + TempSalesCrMemoLine."Inv. Discount Amount"),
-                SalesCrMemoHeader."Currency Code");
-            if StdValueEntry."Item Ledger Entry Quantity" <> 0 then
-                RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Cost Amount (Actual)" / StdValueEntry."Item Ledger Entry Quantity", SalesCrMemoHeader."Currency Code");
-        end;
+        RetailValueEntry."Cost Amount (Actual)" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(RetailValue) - SumOfCOGSCostAmtAct, '');
+        if StdValueEntry."Item Ledger Entry Quantity" <> 0 then
+            RetailValueEntry."Cost per Unit" := RSRLocalizationMgt.RoundAmountToCurrencyRounding(RetailValueEntry."Cost Amount (Actual)" / StdValueEntry."Item Ledger Entry Quantity", '');
 
-        if PriceListLine."Unit Price" * Abs(StdValueEntry."Invoiced Quantity") <> StdValueEntry."Sales Amount (Actual)" then
-            RetailValueEntry."Sales Amount (Actual)" := -RSRLocalizationMgt.RoundAmountToCurrencyRounding(CalculateRSGLVATAmount(), SalesCrMemoHeader."Currency Code");
+        RetailValueEntry."Sales Amount (Actual)" := -RSRLocalizationMgt.CalculateRetailVATAmount(PriceListLine, TempSalesCrMemoLine."No.", RetailValue);
 
-        if (RetailValueEntry."Cost Amount (Actual)" = 0) and (RetailValueEntry."Sales Amount (Actual)" = 0) then
+        if (RetailValueEntry."Cost Amount (Actual)" = 0) and ((RetailValueEntry."Sales Amount (Actual)" = 0) or (Round(Abs(RetailValue)) = Round(PriceListLine."Unit Price" * Abs(TempSalesCrMemoLine.Quantity)))) then begin
+            Clear(RetailValueEntry);
             exit;
+        end;
 
         RetailValueEntry."Cost Posted to G/L" := RetailValueEntry."Cost Amount (Actual)";
         RetailValueEntry."Entry Type" := RetailValueEntry."Entry Type"::"NPR RS Retail Calculation";
@@ -708,18 +699,13 @@
         end;
     end;
 
-    local procedure ValidateNegativeGenJnlLineAmounts(var GenJournalLine: Record "Gen. Journal Line"; RSRetailCalculationType: Enum "NPR RS Retail Calculation Type"; SalesCrMemoHeader: Record "Sales Cr.Memo Header"; CalculationValueEntry: Record "Value Entry")
+    local procedure ValidateNegativeGenJnlLineAmounts(var GenJournalLine: Record "Gen. Journal Line"; RSRetailCalculationType: Enum "NPR RS Retail Calculation Type"; CalculationValueEntry: Record "Value Entry")
     begin
         case RSRetailCalculationType of
             RSRetailCalculationType::"Margin with VAT":
                 GenJournalLine.Validate("Credit Amount", -CalculationValueEntry."Cost Posted to G/L");
             RSRetailCalculationType::Margin:
-                begin
-                    if CalculationValueEntry."Cost Posted to G/L" <> 0 then
-                        GenJournalLine.Validate("Debit Amount", -((CalculationValueEntry."Cost Posted to G/L") - Abs(CalculationValueEntry."Sales Amount (Actual)")))
-                    else
-                        GenJournalLine.Validate("Debit Amount", -CalculateRSGLMarginNoVATAmount(SalesCrMemoHeader));
-                end;
+                GenJournalLine.Validate("Debit Amount", -((CalculationValueEntry."Cost Posted to G/L") - Abs(CalculationValueEntry."Sales Amount (Actual)")));
             RSRetailCalculationType::VAT:
                 GenJournalLine.Validate("Debit Amount", CalculationValueEntry."Sales Amount (Actual)");
             RSRetailCalculationType::"Standard Correction":
@@ -739,7 +725,7 @@
         end;
     end;
 
-    local procedure CalculateNegativeGenJnlLineAmounts(var GenJournalLine: Record "Gen. Journal Line"; RSRetailCalculationType: Enum "NPR RS Retail Calculation Type"; SalesCrMemoHeader: Record "Sales Cr.Memo Header"; CalculationValueEntry: Record "Value Entry")
+    local procedure CalculateNegativeGenJnlLineAmounts(var GenJournalLine: Record "Gen. Journal Line"; RSRetailCalculationType: Enum "NPR RS Retail Calculation Type"; CalculationValueEntry: Record "Value Entry")
     begin
         case RSRetailCalculationType of
             RSRetailCalculationType::"Margin with VAT":
@@ -749,11 +735,7 @@
                 end;
             RSRetailCalculationType::Margin:
                 begin
-                    if CalculationValueEntry."Cost Posted to G/L" <> 0 then
-                        GenJournalLine."Debit Amount" := -((CalculationValueEntry."Cost Posted to G/L") - Abs(CalculationValueEntry."Sales Amount (Actual)"))
-                    else
-                        GenJournalLine."Debit Amount" := -CalculateRSGLMarginNoVATAmount(SalesCrMemoHeader);
-
+                    GenJournalLine."Debit Amount" := -((CalculationValueEntry."Cost Posted to G/L") - Abs(CalculationValueEntry."Sales Amount (Actual)"));
                     GenJournalLine.Amount := GenJournalLine."Debit Amount";
                 end;
             RSRetailCalculationType::VAT:
@@ -780,57 +762,10 @@
         end;
     end;
 
-    local procedure CalculateSumOfAppliedRetailCostAmounts(SalesCrMemoHeader: Record "Sales Cr.Memo Header"): Decimal
-    var
-        StdValueEntry: Record "Value Entry";
-        StdItemLedgerEntry: Record "Item Ledger Entry";
-        TempApplItemLedgerEntry: Record "Item Ledger Entry" temporary;
-        AppliedValueEntry: Record "Value Entry";
-        RSRetValueEntryMapp: Record "NPR RS Ret. Value Entry Mapp.";
-        SumOfCostAmounts: Decimal;
+    local procedure CalculateRetailValue(SalesCrMemoLine: Record "Sales Cr.Memo Line"; SalesCrMemoHeader: Record "Sales Cr.Memo Header"): Decimal
     begin
-        StdValueEntry.SetLoadFields("Item Ledger Entry No.");
-        StdValueEntry.SetRange("Document No.", SalesCrMemoHeader."No.");
-        StdValueEntry.SetRange("Item No.", TempSalesCrMemoLine."No.");
-        StdValueEntry.SetRange("Location Code", TempSalesCrMemoLine."Location Code");
-        StdValueEntry.SetRange("Document Line No.", TempSalesCrMemoLine."Line No.");
-        if not StdValueEntry.FindFirst() then
-            exit(0);
-
-        if not StdItemLedgerEntry.Get(StdValueEntry."Item Ledger Entry No.") then
-            exit(0);
-
-        RSRLocalizationMgt.FindAppliedEntries(StdItemLedgerEntry, TempApplItemLedgerEntry);
-
-        if TempApplItemLedgerEntry.IsEmpty() then
-            exit(0);
-
-        AppliedValueEntry.SetLoadFields("Cost per Unit");
-        TempApplItemLedgerEntry.FindSet();
-        repeat
-            AppliedValueEntry.SetRange("Item Ledger Entry No.", TempApplItemLedgerEntry."Entry No.");
-            if AppliedValueEntry.FindSet() then
-                repeat
-                    if RSRetValueEntryMapp.Get(AppliedValueEntry."Entry No.") then
-                        if RSRetValueEntryMapp."Retail Calculation" then
-                            SumOfCostAmounts += AppliedValueEntry."Cost per Unit";
-                until AppliedValueEntry.Next() = 0;
-        until TempApplItemLedgerEntry.Next() = 0;
-
-        exit(SumOfCostAmounts * TempSalesCrMemoLine.Quantity)
-    end;
-
-    local procedure CalculateRSGLVATAmount(): Decimal
-    var
-        CalculatedLineAmount: Decimal;
-    begin
-        CalculatedLineAmount := TempSalesCrMemoLine.GetLineAmountInclVAT() - TempSalesCrMemoLine."Inv. Discount Amount";
-        exit(CalculatedLineAmount * RSRLocalizationMgt.CalculateVATBreakDown(TempSalesCrMemoLine."VAT Bus. Posting Group", TempSalesCrMemoLine."VAT Prod. Posting Group"));
-    end;
-
-    local procedure CalculateRSGLMarginNoVATAmount(SalesCrMemoHeader: Record "Sales Cr.Memo Header"): Decimal
-    begin
-        exit(CalculateSumOfAppliedRetailCostAmounts(SalesCrMemoHeader) - CalculateRSGLVATAmount());
+        exit(RSRLocalizationMgt.CalculateRetailValue(PriceListLine, SalesCrMemoLine."No.", SalesCrMemoLine.Quantity, SalesCrMemoLine."Line Amount" - SalesCrMemoLine."Inv. Discount Amount",
+            SalesCrMemoHeader."Prices Including VAT", SalesCrMemoLine."VAT %", (SalesCrMemoLine."Line Discount Amount" <> 0) or (SalesCrMemoLine."Inv. Discount Amount" <> 0), SalesCrMemoHeader."Currency Code", SalesCrMemoHeader."Currency Factor"));
     end;
 
     #endregion

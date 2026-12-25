@@ -209,65 +209,25 @@ codeunit 6151372 "NPR RS Niv. Post Entries"
     local procedure ValidateGenJournalLineAmounts(var GenJournalLine: Record "Gen. Journal Line"; PostedNivelationHeader: Record "NPR RS Posted Nivelation Hdr"; PostedNivelationLines: Record "NPR RS Posted Nivelation Lines"; RSGLEntryType: Option VAT,Margin,MarginNoVAT)
     begin
         case PostedNivelationHeader."Source Type" of
-            PostedNivelationHeader."Source Type"::"POS Entry":
-                ValidateGenJournalLinePOSEntryAmounts(GenJournalLine, PostedNivelationLines, RSGLEntryType);
-            PostedNivelationHeader."Source Type"::"Posted Sales Invoice":
-                ValidateGenJournalLineSalesInvoiceAmounts(GenJournalLine, PostedNivelationLines, RSGLEntryType);
+            PostedNivelationHeader."Source Type"::"POS Entry",
+            PostedNivelationHeader."Source Type"::"Posted Sales Invoice",
             PostedNivelationHeader."Source Type"::"Posted Sales Credit Memo":
-                ValidateGenJournalLineSalesCrMemoAmounts(GenJournalLine, PostedNivelationLines, RSGLEntryType);
+                ValidateGenJournalLineSalesDocumentAmounts(GenJournalLine, PostedNivelationLines, RSGLEntryType);
             PostedNivelationHeader."Source Type"::"Sales Price List":
                 ValidateGenJournalLineSalesPriceListAmounts(GenJournalLine, PostedNivelationLines, RSGLEntryType);
         end;
     end;
 
-    local procedure ValidateGenJournalLinePOSEntryAmounts(var GenJournalLine: Record "Gen. Journal Line"; PostedNivelationLines: Record "NPR RS Posted Nivelation Lines"; RSGLEntryType: Option VAT,Margin,MarginNoVAT)
-    begin
-        if PostedNivelationLines.Quantity > 0 then begin
-            case RSGLEntryType of
-                RSGLEntryType::Margin:
-                    GenJournalLine.Validate("Credit Amount", Abs(PostedNivelationLines."Value Difference"));
-                RSGLEntryType::MarginNoVAT:
-                    GenJournalLine.Validate("Debit Amount", RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Value Difference"), '') -
-                                                            RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Calculated VAT"), ''));
-                RSGLEntryType::VAT:
-                    GenJournalLine.Validate("Debit Amount", Abs(PostedNivelationLines."Calculated VAT"));
-            end;
-        end else begin
-            case RSGLEntryType of
-                RSGLEntryType::Margin:
-                    GenJournalLine.Validate("Credit Amount", -PostedNivelationLines."Value Difference");
-                RSGLEntryType::MarginNoVAT:
-                    GenJournalLine.Validate("Debit Amount", -(RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Value Difference"), '') -
-                                                                RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Calculated VAT"), '')));
-                RSGLEntryType::VAT:
-                    GenJournalLine.Validate("Debit Amount", -(PostedNivelationLines."Calculated VAT"));
-            end;
-        end;
-    end;
-
-    local procedure ValidateGenJournalLineSalesInvoiceAmounts(var GenJournalLine: Record "Gen. Journal Line"; PostedNivelationLines: Record "NPR RS Posted Nivelation Lines"; RSGLEntryType: Option VAT,Margin,MarginNoVAT)
-    begin
-        case RSGLEntryType of
-            RSGLEntryType::Margin:
-                GenJournalLine.Validate("Credit Amount", Abs(PostedNivelationLines."Value Difference"));
-            RSGLEntryType::MarginNoVAT:
-                GenJournalLine.Validate("Debit Amount", RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Value Difference"), '') -
-                                                        RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Calculated VAT"), ''));
-            RSGLEntryType::VAT:
-                GenJournalLine.Validate("Debit Amount", Abs(PostedNivelationLines."Calculated VAT"));
-        end;
-    end;
-
-    local procedure ValidateGenJournalLineSalesCrMemoAmounts(var GenJournalLine: Record "Gen. Journal Line"; PostedNivelationLines: Record "NPR RS Posted Nivelation Lines"; RSGLEntryType: Option VAT,Margin,MarginNoVAT)
+    local procedure ValidateGenJournalLineSalesDocumentAmounts(var GenJournalLine: Record "Gen. Journal Line"; PostedNivelationLines: Record "NPR RS Posted Nivelation Lines"; RSGLEntryType: Option VAT,Margin,MarginNoVAT)
     begin
         case RSGLEntryType of
             RSGLEntryType::Margin:
                 GenJournalLine.Validate("Credit Amount", -PostedNivelationLines."Value Difference");
             RSGLEntryType::MarginNoVAT:
-                GenJournalLine.Validate("Debit Amount", -(RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Value Difference"), '') -
-                                                            RSRLocalizationMgt.RoundAmountToCurrencyRounding(Abs(PostedNivelationLines."Calculated VAT"), '')));
+                GenJournalLine.Validate("Debit Amount", -(RSRLocalizationMgt.RoundAmountToCurrencyRounding(PostedNivelationLines."Value Difference", '') -
+                                                            RSRLocalizationMgt.RoundAmountToCurrencyRounding(PostedNivelationLines."Calculated VAT", '')));
             RSGLEntryType::VAT:
-                GenJournalLine.Validate("Debit Amount", -(PostedNivelationLines."Calculated VAT"));
+                GenJournalLine.Validate("Debit Amount", -PostedNivelationLines."Calculated VAT");
         end;
     end;
 

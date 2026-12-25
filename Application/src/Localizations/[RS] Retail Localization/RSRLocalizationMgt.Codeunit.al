@@ -74,7 +74,6 @@
     internal procedure GetPriceFromSalesPriceList(var SalesLine: Record "Sales Line"): Boolean
     var
         SalesHeader: Record "Sales Header";
-        PriceListHeader: Record "Price List Header";
         PriceListLine: Record "Price List Line";
     begin
         if not IsRSLocalizationActive() then
@@ -91,18 +90,8 @@
             exit(false);
 
         GetPriceListLine(PriceListLine, SalesLine."No.", SalesLine."Location Code", SalesHeader."Posting Date");
-        PriceListHeader.Get(PriceListLine."Price List Code");
 
-        case true of
-            PriceListHeader."Price Includes VAT" and SalesHeader."Prices Including VAT":
-                SalesLine.Validate("Unit Price", PriceListLine."Unit Price");
-            PriceListHeader."Price Includes VAT" and not SalesHeader."Prices Including VAT":
-                SalesLine.Validate("Unit Price", PriceListLine."Unit Price" - (PriceListLine."Unit Price" * CalculateSalesLineVATBreakDown(SalesLine)));
-            not PriceListHeader."Price Includes VAT" and SalesHeader."Prices Including VAT":
-                SalesLine.Validate("Unit Price", PriceListLine."Unit Price" + (PriceListLine."Unit Price" * CalculateSalesLineVATBreakDown(SalesLine)));
-            not PriceListHeader."Price Includes VAT" and not SalesHeader."Prices Including VAT":
-                SalesLine.Validate("Unit Price", PriceListLine."Unit Price");
-        end;
+        SalesLine.Validate("Unit Price", ConvertRetailPriceToSalesLinePrice(PriceListLine, SalesLine, SalesHeader));
 
         if SalesLine.Quantity = 0 then
             exit(true);
@@ -110,9 +99,84 @@
         exit(true)
     end;
 
-    local procedure CalculateSalesLineVATBreakDown(SalesLine: Record "Sales Line"): Decimal
+    local procedure ConvertRetailPriceToSalesLinePrice(PriceListLine: Record "Price List Line"; SalesLine: Record "Sales Line"; SalesHeader: Record "Sales Header"): Decimal
+    var
+        Currency: Record Currency;
+        UnitPrice: Decimal;
     begin
-        exit((100 * SalesLine."VAT %") / (100 + SalesLine."VAT %") / 100);
+        UnitPrice := PriceListLine."Unit Price";
+        if PriceListLine."Price Includes VAT" then
+            UnitPrice := UnitPrice / (1 + GetRetailVATPct(PriceListLine, SalesLine."No.") / 100);
+        if SalesHeader."Prices Including VAT" then
+            UnitPrice := UnitPrice * (1 + SalesLine."VAT %" / 100);
+        if SalesHeader."Currency Factor" <> 0 then
+            UnitPrice := UnitPrice * SalesHeader."Currency Factor";
+
+        Currency.Initialize(SalesHeader."Currency Code");
+        exit(Round(UnitPrice, Currency."Unit-Amount Rounding Precision"));
+    end;
+    #endregion
+
+    #region RS Retail Lcl. Mgt. - Retail Value Mgt.
+    internal procedure CalculateRetailValue(PriceListLine: Record "Price List Line"; ItemNo: Code[20]; Quantity: Decimal; LineAmount: Decimal; LineAmountInclVAT: Boolean; LineVATPct: Decimal; Discounted: Boolean; CurrencyCode: Code[10]; CurrencyFactor: Decimal): Decimal
+    var
+        Currency: Record Currency;
+        LCYCurrency: Record Currency;
+        ListValue: Decimal;
+        RetailValue: Decimal;
+        RetailVATPct: Decimal;
+        RoundingTolerance: Decimal;
+    begin
+        if PriceListLine."Price Includes VAT" then
+            RetailVATPct := GetRetailVATPct(PriceListLine, ItemNo);
+
+        RetailValue := LineAmount;
+        if not (LineAmountInclVAT and (LineVATPct = RetailVATPct)) then begin
+            if LineAmountInclVAT then
+                RetailValue := RetailValue / (1 + LineVATPct / 100);
+            RetailValue := RetailValue * (1 + RetailVATPct / 100);
+        end;
+        if CurrencyFactor <> 0 then
+            RetailValue := RetailValue / CurrencyFactor;
+        LCYCurrency.InitRoundingPrecision();
+        RetailValue := Round(RetailValue, LCYCurrency."Amount Rounding Precision");
+        if Discounted then
+            exit(RetailValue);
+
+        RoundingTolerance := LCYCurrency."Amount Rounding Precision" / 2;
+        if CurrencyFactor <> 0 then begin
+            Currency.Initialize(CurrencyCode);
+            RoundingTolerance += (Currency."Amount Rounding Precision" + Currency."Unit-Amount Rounding Precision" * Abs(Quantity) / 2 * (1 + RetailVATPct / 100)) / CurrencyFactor;
+        end else
+            if not (LineAmountInclVAT and (LineVATPct = RetailVATPct)) then
+                RoundingTolerance += LCYCurrency."Amount Rounding Precision" * (1 + Abs(Quantity) * (1 + RetailVATPct / 100)) / 2;
+
+        ListValue := PriceListLine."Unit Price" * Quantity;
+        if Abs(RetailValue - ListValue) <= RoundingTolerance then
+            exit(ListValue);
+        exit(RetailValue);
+    end;
+
+    internal procedure CalculateRetailVATAmount(PriceListLine: Record "Price List Line"; ItemNo: Code[20]; RetailValue: Decimal): Decimal
+    var
+        Item: Record Item;
+    begin
+        Item.SetLoadFields("VAT Prod. Posting Group");
+        Item.Get(ItemNo);
+        exit(Round(RetailValue * CalculateVATBreakDown(PriceListLine."VAT Bus. Posting Gr. (Price)", Item."VAT Prod. Posting Group")));
+    end;
+
+    local procedure GetRetailVATPct(PriceListLine: Record "Price List Line"; ItemNo: Code[20]): Decimal
+    var
+        Item: Record Item;
+        VATPostingSetup: Record "VAT Posting Setup";
+    begin
+        Item.SetLoadFields("VAT Prod. Posting Group");
+        Item.Get(ItemNo);
+        GetVATPostingSetup(VATPostingSetup, PriceListLine."VAT Bus. Posting Gr. (Price)", Item."VAT Prod. Posting Group");
+        if VATPostingSetup."VAT Calculation Type" = VATPostingSetup."VAT Calculation Type"::"Reverse Charge VAT" then
+            exit(0);
+        exit(VATPostingSetup."VAT %");
     end;
     #endregion
 
@@ -419,11 +483,17 @@
     internal procedure CalculateVATBreakDown(VATBusPostingGroup: Code[20]; VATProdPostingGroup: Code[20]): Decimal
     var
         VATPostingSetup: Record "VAT Posting Setup";
+    begin
+        GetVATPostingSetup(VATPostingSetup, VATBusPostingGroup, VATProdPostingGroup);
+        exit((100 * VATPostingSetup."VAT %") / (100 + VATPostingSetup."VAT %") / 100);
+    end;
+
+    local procedure GetVATPostingSetup(var VATPostingSetup: Record "VAT Posting Setup"; VATBusPostingGroup: Code[20]; VATProdPostingGroup: Code[20])
+    var
         VATPostingSetupNotFoundErr: Label '%1 has not been found for %2:%3, %4:%5', Comment = '%1 = VAT Posting Setup, %2 = VAT Bus. Post. Gr. Caption , %3 = VAT Bus. Post. Gr., %4 = VAT Prod. Post. Gr. Caption, %5 = VAT Prod. Post. Gr.';
     begin
         if not VATPostingSetup.Get(VATBusPostingGroup, VATProdPostingGroup) then
             Error(VATPostingSetupNotFoundErr, VATPostingSetup.TableCaption, VATPostingSetup.FieldCaption("VAT Bus. Posting Group"), VATBusPostingGroup, VATPostingSetup.FieldCaption("VAT Prod. Posting Group"), VATProdPostingGroup);
-        exit((100 * VATPostingSetup."VAT %") / (100 + VATPostingSetup."VAT %") / 100);
     end;
 
     internal procedure AddGLEntriesToGLRegister(DocumentNo: Code[20]; SourceCode: Code[10])
@@ -497,7 +567,7 @@
         if not PriceListHeader.FindSet() then
             Error(PriceListNotFoundErr, LocationCode);
 
-        PriceListLine.SetLoadFields("Unit Price", "VAT Bus. Posting Gr. (Price)", "VAT Prod. Posting Group");
+        PriceListLine.SetLoadFields("Unit Price", "Price Includes VAT", "VAT Bus. Posting Gr. (Price)", "VAT Prod. Posting Group");
         PriceListLine.SetRange("Asset No.", ItemNo);
         repeat
             PriceListLine.SetRange("Price List Code", PriceListHeader.Code);

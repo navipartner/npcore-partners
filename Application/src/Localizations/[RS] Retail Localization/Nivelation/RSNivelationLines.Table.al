@@ -257,6 +257,17 @@ table 6060000 "NPR RS Nivelation Lines"
         "VAT %" := VATSetup."VAT %";
     end;
 
+    internal procedure SetNewValue(NewValue: Decimal)
+    var
+        VATBreakDown: Decimal;
+    begin
+        Validate("New Price", Round(NewValue / Quantity));
+        VATBreakDown := "VAT %" / (100 + "VAT %");
+        "New Value" := NewValue;
+        "Value Difference" := "New Value" - Round("Old Value");
+        "Calculated VAT" := Round("New Value" * VATBreakDown) - Round("Old Value" * VATBreakDown);
+    end;
+
     local procedure CalcDifference()
     begin
         ResetValues();

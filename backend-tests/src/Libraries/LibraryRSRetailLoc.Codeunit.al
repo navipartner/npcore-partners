@@ -26,6 +26,9 @@
         _CountDocumentNoCounter: Integer;
         _CountDocumentNoPrefix: Code[12];
         _DocumentVariantCode: Code[10];
+        _CustomerCurrencyCode: Code[10];
+        _PriceListsExcludeVAT: Boolean;
+        _PriceListVATBusPostGrp: Code[20];
 
     #region Setup
     internal procedure InitializeSetup()
@@ -47,8 +50,10 @@
         if _Initialized then
             exit;
 
-        _STDVATRate := 20;
-        _REDVATRate := 10;
+        if _STDVATRate = 0 then
+            _STDVATRate := 20;
+        if _REDVATRate = 0 then
+            _REDVATRate := 10;
 
         LibraryERM.CreateVATBusinessPostingGroup(VATBusPostGrp);
         _VATBusPostGrp := VATBusPostGrp.Code;
@@ -107,6 +112,23 @@
         SalesReceivablesSetup.Modify();
 
         _Initialized := true;
+    end;
+
+    // Overrides the default 20%/10% rates. Call before InitializeSetup.
+    internal procedure SetVATRates(StandardRate: Decimal; ReducedRate: Decimal)
+    begin
+        _STDVATRate := StandardRate;
+        _REDVATRate := ReducedRate;
+    end;
+
+    // Call after InitializeSetup, which replaces a rate of 0 by the default rate.
+    internal procedure SetReducedVATRateToZero()
+    var
+        VATPostingSetup: Record "VAT Posting Setup";
+    begin
+        VATPostingSetup.Get(_VATBusPostGrp, _REDVATProdGrp);
+        VATPostingSetup.Validate("VAT %", 0);
+        VATPostingSetup.Modify(true);
     end;
 
     // Configures an Additional Reporting Currency the way a company that reports in a second currency has it.
@@ -257,14 +279,27 @@
         EnsureRetailPrice(Item."No.", LocationCode, RetailInclVAT);
     end;
 
+    internal procedure SetPriceListsIncludeVAT(IncludeVAT: Boolean)
+    begin
+        _PriceListsExcludeVAT := not IncludeVAT;
+    end;
+
+    // Retail price lists created afterwards use this VAT group instead of the domestic one.
+    internal procedure SetPriceListVATBusPostGrp(VATBusPostGrpCode: Code[20])
+    begin
+        _PriceListVATBusPostGrp := VATBusPostGrpCode;
+    end;
+
     internal procedure EnsureRetailPrice(ItemNo: Code[20]; LocationCode: Code[10]; RetailInclVAT: Decimal)
     var
         PriceListHeader: Record "Price List Header";
         PriceListLine: Record "Price List Line";
     begin
         LibraryPriceCalculation.CreatePriceHeader(PriceListHeader, Enum::"Price Type"::Sale, Enum::"Price Source Type"::"All Customers", '');
-        PriceListHeader.Validate("Price Includes VAT", true);
+        PriceListHeader.Validate("Price Includes VAT", not _PriceListsExcludeVAT);
         PriceListHeader.Validate("VAT Bus. Posting Gr. (Price)", _VATBusPostGrp);
+        if _PriceListVATBusPostGrp <> '' then
+            PriceListHeader.Validate("VAT Bus. Posting Gr. (Price)", _PriceListVATBusPostGrp);
         PriceListHeader."NPR Location Code" := LocationCode;
         PriceListHeader.Modify();
 
@@ -518,6 +553,97 @@
     #endregion
 
     #region Sales posting
+    // The VAT group used on the retail price lists, i.e. a customer who is charged the same VAT as the retail price contains.
+    internal procedure DomesticVATBusPostGrp(): Code[20]
+    begin
+        exit(_VATBusPostGrp);
+    end;
+
+    // A customer VAT group other than the price list's one, e.g. export (Normal VAT 0%) or reverse charge.
+    internal procedure CreateCustomerVATBusPostGrp(VATCalculationType: Enum "Tax Calculation Type"; Rate: Decimal): Code[20]
+    var
+        VATBusPostGrp: Record "VAT Business Posting Group";
+        VATPostingSetup: Record "VAT Posting Setup";
+        VATProdPostGrp: Code[20];
+    begin
+        LibraryERM.CreateVATBusinessPostingGroup(VATBusPostGrp);
+        foreach VATProdPostGrp in GetVATProdPostGrps() do begin
+            CreateVATPostingSetup(VATPostingSetup, VATBusPostGrp.Code, VATProdPostGrp, Rate);
+            VATPostingSetup.Validate("VAT Calculation Type", VATCalculationType);
+            VATPostingSetup.Validate("Reverse Chrg. VAT Acc.", LibraryERM.CreateGLAccountNo());
+            VATPostingSetup.Modify(true);
+        end;
+        exit(VATBusPostGrp.Code);
+    end;
+
+    local procedure GetVATProdPostGrps() VATProdPostGrps: List of [Code[20]]
+    begin
+        VATProdPostGrps.Add(_STDVATProdGrp);
+        VATProdPostGrps.Add(_REDVATProdGrp);
+    end;
+
+    // Unposted sales document with one item line and no location, priced by the standard price calculation.
+    internal procedure CreateSalesDocWithoutLocation(DocumentType: Enum "Sales Document Type"; var SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; ItemNo: Code[20]; Qty: Decimal; CustomerVATBusPostGrp: Code[20]; PricesInclVAT: Boolean)
+    var
+        Customer: Record Customer;
+        LibrarySales: Codeunit "Library - Sales";
+    begin
+        CreateCustomerInVATGroup(Customer, CustomerVATBusPostGrp);
+        LibrarySales.CreateSalesHeader(SalesHeader, DocumentType, Customer."No.");
+        SalesHeader.Validate("Location Code", '');
+        SalesHeader.Validate("Prices Including VAT", PricesInclVAT);
+        SalesHeader.Modify(true);
+        LibrarySales.CreateSalesLine(SalesLine, SalesHeader, SalesLine.Type::Item, ItemNo, Qty);
+    end;
+
+    // Customers created afterwards are invoiced in a new currency. The factor is the amount in that currency for 1 LCY.
+    internal procedure UseForeignCurrencyCustomers(CurrencyFactor: Decimal)
+    begin
+        _CustomerCurrencyCode := LibraryERM.CreateCurrencyWithExchangeRate(CalcDate('<-1Y>', WorkDate()), CurrencyFactor, CurrencyFactor);
+    end;
+
+    internal procedure CreateCustomerInVATGroup(var Customer: Record Customer; CustomerVATBusPostGrp: Code[20])
+    var
+        LibrarySales: Codeunit "Library - Sales";
+    begin
+        LibrarySales.CreateCustomer(Customer);
+        Customer.Validate("Gen. Bus. Posting Group", _GenBusPostGrp);
+        Customer.Validate("VAT Bus. Posting Group", CustomerVATBusPostGrp);
+        Customer.Validate("Currency Code", _CustomerCurrencyCode);
+        Customer.Modify(true);
+    end;
+
+    // Posts a one-line retail sales document at the given unit price and discounts.
+    internal procedure PostRetailSalesDoc(DocumentType: Enum "Sales Document Type"; ItemNo: Code[20]; LocationCode: Code[10]; Qty: Decimal; CustomerVATBusPostGrp: Code[20]; PricesInclVAT: Boolean; UnitPrice: Decimal; LineDiscountPct: Decimal; InvoiceDiscountAmount: Decimal) PostedNo: Code[20]
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        LibrarySales: Codeunit "Library - Sales";
+        SalesCalcDiscountByType: Codeunit "Sales - Calc Discount By Type";
+    begin
+        CreateSalesDocWithoutLocation(DocumentType, SalesHeader, SalesLine, ItemNo, Qty, CustomerVATBusPostGrp, PricesInclVAT);
+        SalesLine.Validate("Location Code", LocationCode);
+        SalesLine.Validate("Unit Price", UnitPrice);
+        SalesLine.Validate("Line Discount %", LineDiscountPct);
+        SalesLine.Modify(true);
+        if InvoiceDiscountAmount <> 0 then
+            SalesCalcDiscountByType.ApplyInvDiscBasedOnAmt(InvoiceDiscountAmount, SalesHeader);
+        PostedNo := LibrarySales.PostSalesDocument(SalesHeader, true, true);
+    end;
+
+    // Enters the location on the Sales Invoice page: the retail price is only picked up by the page trigger, not by the table.
+    internal procedure EnterLocationOnSalesInvoicePage(SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line"; LocationCode: Code[10])
+    var
+        SalesInvoice: TestPage "Sales Invoice";
+    begin
+        SalesInvoice.OpenEdit();
+        SalesInvoice.GoToRecord(SalesHeader);
+        SalesInvoice.SalesLines.First();
+        SalesInvoice.SalesLines."Location Code".SetValue(LocationCode);
+        SalesInvoice.Close();
+        SalesLine.Find();
+    end;
+
     internal procedure PostRetailSalesInvoice(ItemNo: Code[20]; LocationCode: Code[10]; Qty: Decimal; UnitPriceInclVAT: Decimal) PostedNo: Code[20]
     var
         SalesHeader: Record "Sales Header";
@@ -579,16 +705,13 @@
         POSSetup: Record "NPR POS Setup";
         POSPostingProfile: Record "NPR POS Posting Profile";
         POSPaymentMethod: Record "NPR POS Payment Method";
-        VATBusPostGrp: Record "VAT Business Posting Group";
         Location: Record Location;
     begin
         POSMasterData.CreatePOSSetup(POSSetup);
         POSMasterData.CreateDefaultPostingSetup(POSPostingProfile);
         // Align the profile to the RS VAT/Gen groups so the standard POS sale posts on the same 20% setup as the
         // razduzenje. The profile's "VAT Bus. Posting Group" only accepts groups not restricted on POS, so clear that flag.
-        VATBusPostGrp.Get(_VATBusPostGrp);
-        VATBusPostGrp."NPR Restricted on POS" := false;
-        VATBusPostGrp.Modify();
+        AllowVATBusPostGrpOnPOS(_VATBusPostGrp);
         // Assign directly (not Validate): the field's POS-restriction TableRelation otherwise silently drops the value.
         POSPostingProfile."VAT Bus. Posting Group" := _VATBusPostGrp;
         POSPostingProfile."Gen. Bus. Posting Group" := _GenBusPostGrp;
@@ -614,6 +737,25 @@
         // with inconsistent setups would break our run), and the receipt no. series does not advance between test
         // methods, so a lingering posted entry would clash as a "Duplicate Receipt Number".
         CleanPOSEntries();
+    end;
+
+    internal procedure AllowVATBusPostGrpOnPOS(VATBusPostGrpCode: Code[20])
+    var
+        VATBusPostGrp: Record "VAT Business Posting Group";
+    begin
+        VATBusPostGrp.Get(VATBusPostGrpCode);
+        VATBusPostGrp."NPR Restricted on POS" := false;
+        VATBusPostGrp.Modify();
+    end;
+
+    // POS sales take the VAT group of the customer instead of the one of the store.
+    internal procedure UseCustomerPostingSetupOnPOS(POSStore: Record "NPR POS Store")
+    var
+        POSPostingProfile: Record "NPR POS Posting Profile";
+    begin
+        POSPostingProfile.Get(POSStore."POS Posting Profile");
+        POSPostingProfile."Default POS Posting Setup" := POSPostingProfile."Default POS Posting Setup"::Customer;
+        POSPostingProfile.Modify();
     end;
 
     local procedure CleanPOSEntries()
@@ -650,21 +792,63 @@
     // Runs a full POS sale (start -> item line [optionally discounted] -> cash payment -> end) then posts inventory and G/L
     // through the POS posting job queues, which is when the RS POS addition fires and posts the razduzenje.
     internal procedure SellRetailPOSItemAndPost(POSUnit: Record "NPR POS Unit"; PaymentMethodCode: Code[10]; ItemNo: Code[20]; Qty: Decimal; TotalToPay: Decimal; DiscountPct: Decimal)
+    begin
+        SellRetailPOSItemToCustomerAndPost(POSUnit, PaymentMethodCode, '', ItemNo, Qty, TotalToPay, DiscountPct);
+    end;
+
+    internal procedure SellRetailPOSItemToCustomerAndPost(POSUnit: Record "NPR POS Unit"; PaymentMethodCode: Code[10]; CustomerNo: Code[20]; ItemNo: Code[20]; Qty: Decimal; TotalToPay: Decimal; DiscountPct: Decimal)
     var
+        SalePOS: Record "NPR POS Sale";
+        SaleLinePOS: Record "NPR POS Sale Line";
         POSMock: Codeunit "NPR Library - POS Mock";
         POSSession: Codeunit "NPR POS Session";
         POSSale: Codeunit "NPR POS Sale";
-        PostItemEntriesJQ: Codeunit "NPR POS Post Item Entries JQ";
-        PostGLEntriesJQ: Codeunit "NPR POS Post GL Entries JQ";
-        PostingLogEntryNoBefore: Integer;
     begin
         POSMock.InitializePOSSessionAndStartSale(POSSession, POSUnit, POSSale);
+        if CustomerNo <> '' then begin
+            POSSale.GetCurrentSale(SalePOS);
+            SalePOS.Validate("Customer No.", CustomerNo);
+            SalePOS.Modify(true);
+            POSSale.RefreshCurrent();
+        end;
         if DiscountPct = 0 then
             POSMock.CreateItemLine(POSSession, ItemNo, Qty)
         else
             POSMock.CreateItemLineWithDiscount(POSSession, ItemNo, Qty, DiscountPct);
-        POSMock.PayAndTryEndSaleAndStartNew(POSSession, PaymentMethodCode, TotalToPay, '', false);
+        SaleLinePOS.SetRange("No.", ItemNo);
+        SaleLinePOS.CalcSums("Amount Including VAT");
+        Assert.AreNearlyEqual(TotalToPay, SaleLinePOS."Amount Including VAT", 0.01, 'POS sale total');
+        Assert.IsTrue(POSMock.PayAndTryEndSaleAndStartNew(POSSession, PaymentMethodCode, TotalToPay, '', false), 'POS sale must end');
+        PostPOSEntries();
+    end;
 
+    // Returns a posted POS sale by its receipt number, which links the return to the original value entries.
+    internal procedure ReturnRetailPOSReceiptAndPost(POSUnit: Record "NPR POS Unit"; PaymentMethodCode: Code[10]; ReceiptNo: Code[20]; TotalToPay: Decimal)
+    var
+        POSRMALine: Record "NPR POS RMA Line";
+        ReturnReason: Record "Return Reason";
+        SalePOS: Record "NPR POS Sale";
+        POSActionRevDirSale: Codeunit "NPR POS Action: Rev.Dir.Sale B";
+        POSMock: Codeunit "NPR Library - POS Mock";
+        POSSale: Codeunit "NPR POS Sale";
+        POSSession: Codeunit "NPR POS Session";
+    begin
+        LibraryERM.CreateReturnReasonCode(ReturnReason);
+        POSMock.InitializePOSSessionAndStartSale(POSSession, POSUnit, POSSale);
+        POSSale.GetCurrentSale(SalePOS);
+        POSActionRevDirSale.ReverseSalesTicket(SalePOS, ReceiptNo, ReturnReason.Code, true);
+        Assert.IsTrue(POSMock.PayAndTryEndSaleAndStartNew(POSSession, PaymentMethodCode, TotalToPay, '', false), 'POS return must end');
+        POSRMALine.SetRange("Sales Ticket No.", ReceiptNo);
+        Assert.IsFalse(POSRMALine.IsEmpty(), 'The return must be linked to the receipt');
+        PostPOSEntries();
+    end;
+
+    local procedure PostPOSEntries()
+    var
+        PostItemEntriesJQ: Codeunit "NPR POS Post Item Entries JQ";
+        PostGLEntriesJQ: Codeunit "NPR POS Post GL Entries JQ";
+        PostingLogEntryNoBefore: Integer;
+    begin
         Commit();
         ClearPendingBillingQueue();
         PostingLogEntryNoBefore := LastPOSPostingLogEntryNo();
@@ -709,23 +893,30 @@
     #endregion
 
     #region Nivelation
+    // Nivelation posting commits, so prior committing tests can leave data behind that collides on the
+    // (rolled-back) no. series.
+    internal procedure ClearNivelationDocuments()
+    var
+        PostedNivHdr: Record "NPR RS Posted Nivelation Hdr";
+        PostedNivLines: Record "NPR RS Posted Nivelation Lines";
+        NivHdr: Record "NPR RS Nivelation Header";
+        NivLines: Record "NPR RS Nivelation Lines";
+    begin
+        NivHdr.DeleteAll();
+        NivLines.DeleteAll();
+        PostedNivHdr.DeleteAll();
+        PostedNivLines.DeleteAll();
+    end;
+
     internal procedure PostNivelationPriceChange(ItemNo: Code[20]; LocationCode: Code[10]; NewPriceInclVAT: Decimal) PostedNivNo: Code[20]
     var
         OldPriceListHeader: Record "Price List Header";
         NewPriceListHeader: Record "Price List Header";
         NewPriceListLine: Record "Price List Line";
         PostedNivHdr: Record "NPR RS Posted Nivelation Hdr";
-        PostedNivLines: Record "NPR RS Posted Nivelation Lines";
-        NivHdr: Record "NPR RS Nivelation Header";
-        NivLines: Record "NPR RS Nivelation Lines";
         ChangePriceNiv: Codeunit "NPR RS Change Price Nivelation";
     begin
-        // Nivelation posting commits, so prior committing tests can leave data behind that collides on the
-        // (rolled-back) no. series. Clear any leftover nivelation documents first.
-        NivHdr.DeleteAll();
-        NivLines.DeleteAll();
-        PostedNivHdr.DeleteAll();
-        PostedNivLines.DeleteAll();
+        ClearNivelationDocuments();
 
         // Close the existing (old) active price list at WorkDate so it becomes the "previous" list for the nivelation.
         OldPriceListHeader.SetRange(Status, OldPriceListHeader.Status::Active);
@@ -1573,6 +1764,27 @@
         exit(GLEntry.Amount);
     end;
 
+    // All posted nivelations together. Zero differences are not expected to be posted at all.
+    internal procedure AssertPostedNivelationValue(ExpDifference: Decimal; ExpCalcVAT: Decimal)
+    var
+        PostedNivLines: Record "NPR RS Posted Nivelation Lines";
+    begin
+        if ExpDifference = 0 then
+            Assert.AreEqual(0, PostedNivLines.Count(), 'No nivelation expected');
+        PostedNivLines.CalcSums("Value Difference", "Calculated VAT");
+        Assert.AreEqual(ExpDifference, PostedNivLines."Value Difference", 'Nivelation value difference');
+        Assert.AreEqual(ExpCalcVAT, PostedNivLines."Calculated VAT", 'Nivelation calculated VAT');
+    end;
+
+    internal procedure AssertPostedNivelationSumIsZero()
+    var
+        PostedNivLines: Record "NPR RS Posted Nivelation Lines";
+    begin
+        PostedNivLines.CalcSums("Value Difference", "Calculated VAT");
+        Assert.AreEqual(0, PostedNivLines."Value Difference", 'Sum of nivelation value differences');
+        Assert.AreEqual(0, PostedNivLines."Calculated VAT", 'Sum of nivelation calculated VAT');
+    end;
+
     internal procedure PostedNivelationCount(): Integer
     var
         PostedNivHdr: Record "NPR RS Posted Nivelation Hdr";
@@ -1583,6 +1795,17 @@
     internal procedure AssertGLAccountBalance(GLAccNo: Code[20]; Expected: Decimal; Msg: Text)
     begin
         Assert.AreNearlyEqual(Expected, GetGLAccountBalance(GLAccNo), 0.01, Msg);
+    end;
+
+    // Balances of retail inventory, calculated VAT and calculated margin. The two calculated accounts carry credit balances while goods are in stock.
+    internal procedure AssertRetailBalances(LocationCode: Code[10]; ExpInventory: Decimal; ExpCalcVAT: Decimal; ExpCalcMargin: Decimal)
+    var
+        BalancesTok: Label 'inventory %1, calc. VAT %2, calc. margin %3', Locked = true;
+    begin
+        Assert.AreEqual(
+            StrSubstNo(BalancesTok, ExpInventory, ExpCalcVAT, ExpCalcMargin),
+            StrSubstNo(BalancesTok, GetGLAccountBalance(RetailInvAcc(LocationCode)), GetGLAccountBalance(GlobalVATAcc()), GetGLAccountBalance(GlobalMarginAcc())),
+            'Retail account balances');
     end;
 
     // Asserts the document produced NO RS retail calculation ("G/L Calculation ...") entries at all.
