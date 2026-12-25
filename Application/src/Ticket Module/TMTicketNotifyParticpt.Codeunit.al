@@ -380,6 +380,7 @@
         PageAction: Action;
         TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
         TicketReservationRequest2: Record "NPR TM Ticket Reservation Req.";
+        TempAttributeValue: Record "NPR Attribute Value Set" temporary;
         DisplayTicketParticipant: Page "NPR TM Acquire Participant";
         TicketHolderInformation: Option NOT_REQUIRED,OPTIONAL,REQUIRED;
         AttributeManagement: Codeunit "NPR Attribute Management";
@@ -411,11 +412,16 @@
 
         // 2 contains the original
         TicketReservationRequest2.Get(TicketReservationRequest."Entry No.");
+        CopyAttributeValues(TicketReservationRequest2."Entry No.", TempAttributeValue);
         PageAction := DisplayTicketParticipant.RunModal();
 
+        if (PageAction <> Action::LookupOK) then begin
+            RestoreTicketParticipant(TicketReservationRequest2, TempAttributeValue);
+            exit(false);
+        end;
+
         // Pick up the change
-        if (PageAction = Action::LookupOK) then
-            TicketReservationRequest2.Get(TicketReservationRequest."Entry No.");
+        TicketReservationRequest2.Get(TicketReservationRequest."Entry No.");
 
         TicketReservationRequest.FindSet();
         repeat
@@ -429,7 +435,64 @@
 
         until (TicketReservationRequest.Next() = 0);
 
-        exit(PageAction = Action::LookupOK);
+        exit(true);
+    end;
+
+    local procedure CopyAttributeValues(RequestEntryNo: Integer; var TempAttributeValue: Record "NPR Attribute Value Set" temporary)
+    var
+        AttributeValue: Record "NPR Attribute Value Set";
+    begin
+        if (not FindAttributeValues(RequestEntryNo, AttributeValue)) then
+            exit;
+
+        repeat
+            TempAttributeValue := AttributeValue;
+            TempAttributeValue.Insert();
+        until (AttributeValue.Next() = 0);
+    end;
+
+    local procedure RestoreTicketParticipant(OriginalRequest: Record "NPR TM Ticket Reservation Req."; var TempOriginalAttributeValue: Record "NPR Attribute Value Set" temporary)
+    var
+        TicketReservationRequest: Record "NPR TM Ticket Reservation Req.";
+        AttributeValue: Record "NPR Attribute Value Set";
+    begin
+        if (TicketReservationRequest.Get(OriginalRequest."Entry No.")) then
+            if ((TicketReservationRequest."Notification Method" <> OriginalRequest."Notification Method") or
+                (TicketReservationRequest."Notification Address" <> OriginalRequest."Notification Address") or
+                (TicketReservationRequest.TicketHolderName <> OriginalRequest.TicketHolderName) or
+                (TicketReservationRequest.TicketHolderPreferredLanguage <> OriginalRequest.TicketHolderPreferredLanguage)) then begin
+                TicketReservationRequest."Notification Method" := OriginalRequest."Notification Method";
+                TicketReservationRequest."Notification Address" := OriginalRequest."Notification Address";
+                TicketReservationRequest.TicketHolderName := OriginalRequest.TicketHolderName;
+                TicketReservationRequest.TicketHolderPreferredLanguage := OriginalRequest.TicketHolderPreferredLanguage;
+                TicketReservationRequest.Modify();
+            end;
+
+        if (not FindAttributeValues(OriginalRequest."Entry No.", AttributeValue)) then
+            exit;
+
+        repeat
+            if (not TempOriginalAttributeValue.Get(AttributeValue."Attribute Set ID", AttributeValue."Attribute Code")) then
+                AttributeValue.Delete(true)
+            else
+                if ((AttributeValue."Text Value" <> TempOriginalAttributeValue."Text Value") or
+                    (AttributeValue."Datetime Value" <> TempOriginalAttributeValue."Datetime Value")) then begin
+                    AttributeValue.TransferFields(TempOriginalAttributeValue, false);
+                    AttributeValue.Modify();
+                end;
+        until (AttributeValue.Next() = 0);
+    end;
+
+    local procedure FindAttributeValues(RequestEntryNo: Integer; var AttributeValue: Record "NPR Attribute Value Set"): Boolean
+    var
+        AttributeManagement: Codeunit "NPR Attribute Management";
+        AttributeSetId: Integer;
+    begin
+        if (not AttributeManagement.GetAttributeSetID(Format(RequestEntryNo, 0, '<integer>'), Database::"NPR TM Ticket Reservation Req.", AttributeSetId)) then
+            exit(false);
+
+        AttributeValue.SetFilter("Attribute Set ID", '=%1', AttributeSetId);
+        exit(AttributeValue.FindSet());
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"NPR TM Ticket Management", 'OnDetailedTicketEvent', '', true, true)]

@@ -538,6 +538,73 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
         Assert.AreEqual(1, _HolderDialogCount, 'The holder dialog should open for a reservation with one ticket.');
     end;
 
+    [Test]
+    [HandlerFunctions('AcceptHolderChangeHandler,TypeHolderAndCancelHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CancelOnTicketHolderDialogLeavesEveryLineUnchanged()
+    var
+        FirstLine: Record "NPR TM Ticket Reservation Req.";
+        SecondLine: Record "NPR TM Ticket Reservation Req.";
+        Ticket: Record "NPR TM Ticket";
+    begin
+        // [SCENARIO] Two tickets of one reservation have different holders. The user opens the Ticket Holder dialog, types another holder and attributes, and selects Cancel. No line changes.
+
+        // [GIVEN] A reservation with two lines. Each line has its own holder and its own value for the first attribute
+        Ticket := CreateReservationWithOwnHolders('1', FirstLine, SecondLine);
+
+        // [GIVEN] The first line also has a date. It was saved in another time zone, so the dialog shows the day before
+        SaveDateInOtherTimeZone(FirstLine);
+
+        // [WHEN] The user types another holder, another value for the first attribute and the date that was saved, and selects Cancel
+        InvokeTicketHolderOnCard(Ticket);
+
+        // [THEN] Each line still has its own holder and attributes
+        AssertOwnHolders('1', '2026-12-24', FirstLine, SecondLine);
+    end;
+
+    [Test]
+    [HandlerFunctions('AcceptHolderChangeHandler,TypeHolderAndCloseHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ClosingTicketHolderDialogWithoutButtonPutsTypedHolderBack()
+    var
+        FirstLine: Record "NPR TM Ticket Reservation Req.";
+        SecondLine: Record "NPR TM Ticket Reservation Req.";
+        Ticket: Record "NPR TM Ticket";
+    begin
+        // [SCENARIO] The user types another holder in the Ticket Holder dialog and closes it with the X or with Esc. The page saves the typed holder on the first line when it closes. The first line gets its own holder back.
+
+        // [GIVEN] A reservation with two lines. Each line has its own holder. Only the second line has a value for the first attribute
+        Ticket := CreateReservationWithOwnHolders('', FirstLine, SecondLine);
+
+        // [WHEN] The user types another holder and a value for both attributes in the dialog, and closes it without a button
+        InvokeTicketHolderOnCard(Ticket);
+
+        // [THEN] Each line still has its own holder and attributes
+        AssertOwnHolders('', '', FirstLine, SecondLine);
+    end;
+
+    [Test]
+    [HandlerFunctions('AcceptHolderChangeHandler,TypeHolderAndConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure OkOnTicketHolderDialogCopiesTypedHolderToEveryLine()
+    var
+        FirstLine: Record "NPR TM Ticket Reservation Req.";
+        SecondLine: Record "NPR TM Ticket Reservation Req.";
+        Ticket: Record "NPR TM Ticket";
+    begin
+        // [SCENARIO] Two tickets of one reservation have different holders. The user opens the Ticket Holder dialog, types another holder and attributes, and selects OK. Every line gets them.
+
+        // [GIVEN] A reservation with two lines. Each line has its own holder and its own value for the first attribute, and no value for the second attribute
+        Ticket := CreateReservationWithOwnHolders('1', FirstLine, SecondLine);
+
+        // [WHEN] The user types another holder and a value for both attributes in the dialog, and selects OK
+        InvokeTicketHolderOnCard(Ticket);
+
+        // [THEN] Both lines have the typed holder and attributes
+        AssertHolder(FirstLine, 'Carla Clausen', FirstLine."Notification Method"::SMS, '+4512345678', 'ENU', '3', '2026-12-25');
+        AssertHolder(SecondLine, 'Carla Clausen', SecondLine."Notification Method"::SMS, '+4512345678', 'ENU', '3', '2026-12-25');
+    end;
+
     // Call this AFTER the arrange helpers, never before: they go through the ticket library's CreateMinimalSetup,
     // which fits the service time zone to the session clock and would fit this one away again. A test that switched
     // the zone first would still pass, having compared the session clock against itself and asserted nothing.
@@ -932,6 +999,127 @@ codeunit 85361 "NPR TM Ticket Notify Rem Test"
     procedure HolderDialogHandler(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
     begin
         _HolderDialogCount += 1;
+        AcquireParticipant.OK().Invoke();
+    end;
+
+    [Normal]
+    local procedure CreateReservationWithOwnHolders(FirstLineAttribute: Text[250]; var FirstLine: Record "NPR TM Ticket Reservation Req."; var SecondLine: Record "NPR TM Ticket Reservation Req.") Ticket: Record "NPR TM Ticket"
+    var
+        Attribute: Record "NPR Attribute";
+        LibTicket: Codeunit "NPR Library - Ticket Module";
+    begin
+        Attribute.Get(LibTicket.CreateAttribute('TM', 1, 'Companions'));
+        Attribute."Value Datatype" := Attribute."Value Datatype"::DT_INTEGER;
+        Attribute.Modify();
+        LibTicket.CreateAttributeTableLink(Attribute.Code, Database::"NPR TM Ticket Reservation Req.", 1);
+        Attribute.Get(LibTicket.CreateAttribute('TM', 2, 'Visit Date'));
+        Attribute."Value Datatype" := Attribute."Value Datatype"::DT_DATE;
+        Attribute.Modify();
+        LibTicket.CreateAttributeTableLink(Attribute.Code, Database::"NPR TM Ticket Reservation Req.", 2);
+
+        Ticket := CreateReservedTicket(2, 1);
+        FirstLine.Get(Ticket."Ticket Reservation Entry No.");
+        FirstLine.SetCurrentKey("Session Token ID");
+        FirstLine.SetFilter("Session Token ID", '=%1', FirstLine."Session Token ID");
+        FirstLine.FindFirst();
+        SecondLine.Copy(FirstLine);
+        SecondLine.FindLast();
+
+        SetHolder(FirstLine, 'Anna Andersen', 'anna@example.com', 'DAN', FirstLineAttribute);
+        SetHolder(SecondLine, 'Bo Berg', 'bo@example.com', 'DEU', '2');
+    end;
+
+    [Normal]
+    local procedure SetHolder(Line: Record "NPR TM Ticket Reservation Req."; HolderName: Text[100]; EMail: Text[100]; LanguageCode: Code[10]; FirstAttribute: Text[250])
+    var
+        AttributeManagement: Codeunit "NPR Attribute Management";
+    begin
+        Line.TicketHolderName := HolderName;
+        Line."Notification Method" := Line."Notification Method"::EMAIL;
+        Line."Notification Address" := EMail;
+        Line.TicketHolderPreferredLanguage := LanguageCode;
+        Line.Modify();
+
+        AttributeManagement.SetEntryAttributeValue(Database::"NPR TM Ticket Reservation Req.", 1, Line."Entry No.", FirstAttribute);
+    end;
+
+    [Normal]
+    local procedure SaveDateInOtherTimeZone(Line: Record "NPR TM Ticket Reservation Req.")
+    var
+        AttributeValue: Record "NPR Attribute Value Set";
+        AttributeManagement: Codeunit "NPR Attribute Management";
+        AttributeSetID: Integer;
+        DateText: Text[250];
+    begin
+        DateText := Format(20261225D);
+        AttributeManagement.SetEntryAttributeValue(Database::"NPR TM Ticket Reservation Req.", 2, Line."Entry No.", DateText);
+
+        AttributeManagement.GetAttributeSetID(Format(Line."Entry No.", 0, '<integer>'), Database::"NPR TM Ticket Reservation Req.", AttributeSetID);
+        AttributeValue.Get(AttributeSetID, 'TM-2');
+        AttributeValue."Datetime Value" := CreateDateTime(20261224D, 190000T);
+        AttributeValue.Modify();
+    end;
+
+    [Normal]
+    local procedure AssertOwnHolders(FirstLineAttribute: Text; FirstLineDate: Text; FirstLine: Record "NPR TM Ticket Reservation Req."; SecondLine: Record "NPR TM Ticket Reservation Req.")
+    begin
+        AssertHolder(SecondLine, 'Bo Berg', SecondLine."Notification Method"::EMAIL, 'bo@example.com', 'DEU', '2', '');
+        AssertHolder(FirstLine, 'Anna Andersen', FirstLine."Notification Method"::EMAIL, 'anna@example.com', 'DAN', FirstLineAttribute, FirstLineDate);
+    end;
+
+    [Normal]
+    local procedure AssertHolder(Line: Record "NPR TM Ticket Reservation Req."; HolderName: Text; NotificationMethod: Enum "NPR TM NotificationMethod"; NotificationAddress: Text; LanguageCode: Code[10]; FirstAttribute: Text; SecondAttribute: Text)
+    var
+        AttributeManagement: Codeunit "NPR Attribute Management";
+        Assert: Codeunit "Assert";
+        AttributeValue: array[40] of Text[250];
+        WrongValueLbl: Label 'Reservation line %1 has the wrong %2', Locked = true;
+    begin
+        Line.Get(Line."Entry No.");
+        AttributeManagement.GetEntryAttributeValue(AttributeValue, Database::"NPR TM Ticket Reservation Req.", Line."Entry No.");
+
+        Assert.AreEqual(HolderName, Line.TicketHolderName, StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'holder name'));
+        Assert.AreEqual(NotificationMethod, Line."Notification Method", StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'notification method'));
+        Assert.AreEqual(NotificationAddress, Line."Notification Address", StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'notification address'));
+        Assert.AreEqual(LanguageCode, Line.TicketHolderPreferredLanguage, StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'language'));
+        Assert.AreEqual(FirstAttribute, AttributeValue[1], StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'first attribute'));
+        Assert.AreEqual(SecondAttribute, AttributeValue[2], StrSubstNo(WrongValueLbl, Line."Ext. Line Reference No.", 'second attribute'));
+    end;
+
+    [Normal]
+    local procedure TypeHolder(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
+    begin
+        AcquireParticipant.TicketHolderName.SetValue('Carla Clausen');
+        AcquireParticipant."Notification Method".SetValue("NPR TM NotificationMethod"::SMS);
+        AcquireParticipant."Notification Address".SetValue('+4512345678');
+        AcquireParticipant.TicketHolderPreferredLang.SetValue('ENU');
+        AcquireParticipant.NPRAttrTextArray_01.SetValue('3');
+        AcquireParticipant.NPRAttrTextArray_02.SetValue(Format(20261225D));
+    end;
+
+    [ConfirmHandler]
+    procedure AcceptHolderChangeHandler(Question: Text[1024]; var Reply: Boolean)
+    begin
+        Reply := true;
+    end;
+
+    [ModalPageHandler]
+    procedure TypeHolderAndCancelHandler(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
+    begin
+        TypeHolder(AcquireParticipant);
+        AcquireParticipant.Cancel().Invoke();
+    end;
+
+    [ModalPageHandler]
+    procedure TypeHolderAndCloseHandler(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
+    begin
+        TypeHolder(AcquireParticipant);
+    end;
+
+    [ModalPageHandler]
+    procedure TypeHolderAndConfirmHandler(var AcquireParticipant: TestPage "NPR TM Acquire Participant")
+    begin
+        TypeHolder(AcquireParticipant);
         AcquireParticipant.OK().Invoke();
     end;
 
