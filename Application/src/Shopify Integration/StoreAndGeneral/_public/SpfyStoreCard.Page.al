@@ -44,6 +44,25 @@ page 6184704 "NPR Spfy Store Card"
                     Style = Unfavorable;
                     StyleExpr = _InvalidCurrencyCode;
                 }
+                field("Check Webhook Signatures"; Rec."Check Webhook Signatures")
+                {
+                    ToolTip = 'Specifies whether the NaviPartner Shopify webhook handler checks that every notification for this store really comes from Shopify, before it passes the notification on to Business Central. Shopify signs each notification with the client secret of the Shopify app that the store is connected with, and a notification without the right signature is refused. The setting can only be turned on when the webhook handler holds the client secret of that app. Once every webhook subscription of the store has its address with the check, Business Central also refuses every notification for the store that the webhook handler did not verify: see the field Webhook Signatures Enforced From.';
+                    ApplicationArea = NPRShopify;
+                    Importance = Additional;
+                    Visible = _SignatureCheckOffered;
+
+                    trigger OnValidate()
+                    begin
+                        CurrPage.Update(false);
+                    end;
+                }
+                field("Signatures Enforced From"; Rec."Signatures Enforced From")
+                {
+                    ToolTip = 'Specifies from when Business Central refuses every notification for this store whose signature the NaviPartner Shopify webhook handler did not verify. The time is set a day after every webhook subscription of the store got its address with the signature check, so that notifications which Shopify still sends to the earlier address are not lost. It is empty while the check is off, and while a subscription still waits for its new address.';
+                    ApplicationArea = NPRShopify;
+                    Importance = Additional;
+                    Visible = _SignatureCheckOffered;
+                }
             }
             group(ItemListIntegrationArea)
             {
@@ -149,12 +168,12 @@ page 6184704 "NPR Spfy Store Card"
                 group(ItemWebhooks)
                 {
                     Caption = 'Item Webhooks';
-                    Visible = _HasAzureADConnection;
+                    Visible = _WebhooksSupported;
 
                     field(AutoSyncItemChanges; _AutoSyncItemChanges)
                     {
                         Caption = 'Auto Sync Item Changes from Shopify';
-                        ToolTip = 'Specifies whether product changes made directly in Shopify should be automatically synced to Business Central. Note that this option is only available in BC SaaS environments.';
+                        ToolTip = 'Specifies whether product changes made directly in Shopify should be automatically synced to Business Central.';
                         ApplicationArea = NPRShopify;
                         Enabled = (_AutoSetAsShopifyItem = _AutoUpdateItemInfo);
 
@@ -168,7 +187,7 @@ page 6184704 "NPR Spfy Store Card"
                     field(AutoSetAsShopifyItem; _AutoSetAsShopifyItem)
                     {
                         Caption = 'Auto Enable Item Integration';
-                        ToolTip = 'Specifies whether the system should automatically mark/unmark items as Shopify items in Business Central when related products are created/deleted in Shopify. Note that this option is only available in BC SaaS environments.';
+                        ToolTip = 'Specifies whether the system should automatically mark/unmark items as Shopify items in Business Central when related products are created/deleted in Shopify.';
                         ApplicationArea = NPRShopify;
                         Importance = Additional;
                         Visible = false;
@@ -181,7 +200,7 @@ page 6184704 "NPR Spfy Store Card"
                     field(AutoUpdateItems; _AutoUpdateItemInfo)
                     {
                         Caption = 'Auto Sync Item Info';
-                        ToolTip = 'Specifies whether to automatically update item information in Business Central when related product information is changed in Shopify. Note that this option is only available in BC SaaS environments.';
+                        ToolTip = 'Specifies whether to automatically update item information in Business Central when related product information is changed in Shopify.';
                         ApplicationArea = NPRShopify;
                         Importance = Additional;
                         Visible = false;
@@ -420,10 +439,10 @@ page 6184704 "NPR Spfy Store Card"
                     {
                         Caption = 'Customer Webhooks';
                         ShowCaption = false;
-                        Visible = _HasAzureADConnection;
+                        Visible = _WebhooksSupported;
                         field("Auto Update Cust. from Shopify"; Rec."Auto Update Cust. from Shopify")
                         {
-                            ToolTip = 'Specifies whether to automatically update customer information in Business Central when related customer information is changed in Shopify. Note that this option is only available in BC SaaS environments.';
+                            ToolTip = 'Specifies whether to automatically update customer information in Business Central when related customer information is changed in Shopify.';
                             ApplicationArea = NPRShopify;
                             Importance = Additional;
                             Enabled = _SalesOrderIntegrationIsEnabled;
@@ -790,7 +809,7 @@ page 6184704 "NPR Spfy Store Card"
                 ToolTip = 'View the webhook subscriptions Shopify holds for this store next to the ones Business Central registered, and see which of them do not match.';
                 ApplicationArea = NPRShopify;
                 Image = CheckList;
-                Visible = _HasAzureADConnection;
+                Visible = _WebhooksSupported;
 
                 trigger OnAction()
                 var
@@ -819,12 +838,15 @@ page 6184704 "NPR Spfy Store Card"
     trigger OnOpenPage()
     var
         AzureADTenant: Codeunit "Azure AD Tenant";
+        SpfyWebhookWorker: Codeunit "NPR Spfy Webhook Worker";
 #if not (BC18 or BC19 or BC20 or BC21 or BC22)
         ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
 #endif
     begin
         PreparexDataSet();
-        _HasAzureADConnection := AzureADTenant.GetAadTenantId() <> '';
+        _WebhooksSupported := (AzureADTenant.GetAadTenantId() <> '') or SpfyWebhookWorker.IsOnPrem();
+        _SignatureCheckOffered := SpfyWebhookWorker.OffersSignatureCheck();
+        _SpfyIntegrationMgt.NotifyWhenWebhookHandlerAppIsMissing();
 #if not (BC18 or BC19 or BC20 or BC21 or BC22)
         _EcomFeatureEnabled := ShopifyEcommOrderExp.IsFeatureEnabled();
 #endif
@@ -982,7 +1004,7 @@ page 6184704 "NPR Spfy Store Card"
 #if not (BC18 or BC19 or BC20)        
         _BCCustomerTransactionsEnabled: Boolean;
 #endif
-        _HasAzureADConnection: Boolean;
+        _WebhooksSupported: Boolean;
 #if not (BC18 or BC19 or BC20 or BC21 or BC22)
         _EcomFeatureEnabled: Boolean;
 #endif
@@ -990,6 +1012,7 @@ page 6184704 "NPR Spfy Store Card"
         _InventoryIntegrationIsEnabled: Boolean;
         _ItemListIntegrationIsEnabled: Boolean;
         _SalesOrderIntegrationIsEnabled: Boolean;
+        _SignatureCheckOffered: Boolean;
         _TestShopifyConnectionLbl: Label 'Test connection and retrieve store data from Shopify';
 }
 #endif

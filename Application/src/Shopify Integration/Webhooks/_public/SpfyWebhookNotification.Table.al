@@ -96,6 +96,7 @@ table 6150883 "NPR Spfy Webhook Notification"
         }
         key(BtShopifyEventID; "Event ID") { }
         key(ByStatus; Status) { }
+        key(ByWebhookID; "Webhook ID") { }
     }
 
     internal procedure SetAFRawPayload(NewPayload: Text)
@@ -183,11 +184,24 @@ table 6150883 "NPR Spfy Webhook Notification"
     var
         ShopifyStore: Record "NPR Spfy Store";
     begin
-        TestField("Shop Domain");
-        ShopifyStore.SetFilter("Shopify Url", StrSubstNo('@*%1*', "Shop Domain"));
-        ShopifyStore.SetRange(Enabled, true);
+        FilterStore(ShopifyStore);
         ShopifyStore.FindFirst();
         exit(ShopifyStore.Code);
+    end;
+
+    /// <summary>
+    /// Filters the stores down to the ones that the notification can be for: the enabled stores of the shop that the notification names.
+    /// The first of them is the store that the notification is processed for.
+    /// The host of the store's address must start with the shop: the name of one shop can end the name of another ("brand" and "dk-brand"),
+    /// and a notification for the one is not for the store of the other.
+    /// </summary>
+    internal procedure FilterStore(var ShopifyStore: Record "NPR Spfy Store")
+    var
+        HostFilterTok: Label '@*//%1*', Locked = true;
+    begin
+        TestField("Shop Domain");
+        ShopifyStore.SetFilter("Shopify Url", StrSubstNo(HostFilterTok, "Shop Domain"));
+        ShopifyStore.SetRange(Enabled, true);
     end;
 }
 #endif

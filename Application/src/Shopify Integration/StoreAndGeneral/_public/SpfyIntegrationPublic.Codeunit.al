@@ -208,6 +208,13 @@ codeunit 6184805 "NPR Spfy Integration Public"
     /// topic), the BC webservice that receives webhook callbacks is registered, and the webhook-processing
     /// job queue entry is ensured. On Enable=false, the subscription is removed from Shopify, the
     /// webservice is unregistered if no other subscriptions remain, and the JQ entry is cancelled.
+    /// The call commits. On Enable=true it can also commit before the subscription is created: when the
+    /// webservice does not exist yet, it is published and committed first, because a test notification is sent
+    /// to the new address before Shopify gets it. What the caller wrote before the call is then committed even
+    /// when the subscription cannot be created, so call this before you write anything of your own.
+    /// An error is raised when the webhook cannot be turned on (no webhook address can be had, the test
+    /// notification does not get through, or the webhook handler app is not registered in a sandbox), and when
+    /// it cannot be turned off because the Shopify webhook service cannot say where the existing subscriptions deliver to.
     /// </summary>
     /// <param name="ShopifyStoreCode">Shopify store at which to register/remove the subscription.</param>
     /// <param name="Topic">The webhook topic (e.g. orders/create, customers/update).</param>

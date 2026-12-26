@@ -20,7 +20,7 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
             {
                 field(Status; Rec.Status)
                 {
-                    ToolTip = 'Specifies whether the subscription Shopify holds and the one Business Central registered match. OK: both agree and Shopify delivers to this company. Missing in Shopify: Business Central registered it but Shopify no longer has it. Address Mismatch: Shopify delivers to a different address than Business Central registered. Delivers Elsewhere: both agree, but the address belongs to another environment or company. Not Registered in This Company: Shopify has it but this company did not register it. Not Checked: Shopify could not be reached.';
+                    ToolTip = 'Specifies whether the subscription Shopify holds and the one Business Central registered match. OK: both agree and Shopify delivers to this company. Missing in Shopify: Business Central registered it but Shopify no longer has it. Address Mismatch: Shopify delivers to a different address than Business Central registered. Delivers Elsewhere: both agree, but the address belongs to another environment or company. Not Registered in This Company: Shopify has it but this company did not register it. Not Checked: Shopify could not be reached, or the Shopify webhook service could not be asked where the subscription delivers to.';
                     ApplicationArea = NPRShopify;
                     StyleExpr = _StatusStyle;
                 }
@@ -31,12 +31,12 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
                 }
                 field("Destination Environment"; Rec."Destination Environment")
                 {
-                    ToolTip = 'Specifies the Business Central environment the subscription delivers notifications to, read from its address.';
+                    ToolTip = 'Specifies the Business Central environment the subscription delivers notifications to, as its address or the Shopify webhook service says.';
                     ApplicationArea = NPRShopify;
                 }
                 field("Destination Company"; Rec."Destination Company")
                 {
-                    ToolTip = 'Specifies the Business Central company the subscription delivers notifications to, read from its address.';
+                    ToolTip = 'Specifies the Business Central company the subscription delivers notifications to, as its address or the Shopify webhook service says.';
                     ApplicationArea = NPRShopify;
                 }
                 field(Details; Rec.Details)
@@ -78,7 +78,7 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
                 }
                 field("Destination Tenant ID"; Rec."Destination Tenant ID")
                 {
-                    ToolTip = 'Specifies the Microsoft Entra tenant the subscription delivers notifications to, read from its address.';
+                    ToolTip = 'Specifies the Microsoft Entra tenant the subscription delivers notifications to, as its address or the Shopify webhook service says.';
                     ApplicationArea = NPRShopify;
                     Visible = false;
                 }
@@ -140,20 +140,42 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
                     CurrPage.Update(false);
                 end;
             }
+            action(MoveToService)
+            {
+                Caption = 'Move to Webhook Service';
+                ToolTip = 'Changes the address of this company''s subscriptions in Shopify to the address of the Shopify webhook service. The subscriptions are changed in place, so no notification is lost on the way. A job does the same on its own; use this action when you do not want to wait for it.';
+                ApplicationArea = NPRShopify;
+                Image = ChangeTo;
+                Visible = _ServiceInUse;
+
+                trigger OnAction()
+                var
+                    SpfyWebhookSubscrCheck: Codeunit "NPR Spfy Webhook Subscr. Check";
+                begin
+                    Message(SpfyWebhookSubscrCheck.MoveToService(_ShopifyStoreCode));
+                    LoadSubscriptions();
+                    CurrPage.Update(false);
+                end;
+            }
         }
         area(Promoted)
         {
             actionref(Refresh_Promoted; Refresh) { }
             actionref(DeleteInShopify_Promoted; DeleteInShopify) { }
+            actionref(MoveToService_Promoted; MoveToService) { }
         }
     }
 
     trigger OnOpenPage()
     var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        SpfyWebhookWorker: Codeunit "NPR Spfy Webhook Worker";
         CaptionWithStoreTok: Label '%1 - %2', Locked = true;
     begin
+        _ServiceInUse := SpfyWebhookWorker.IsAvailable();
         CurrPage.Caption(StrSubstNo(CaptionWithStoreTok, CurrPage.Caption(), _ShopifyStoreCode));
         LoadSubscriptions();
+        SpfyIntegrationMgt.NotifyWhenWebhookHandlerAppIsMissing();
     end;
 
     trigger OnAfterGetRecord()
@@ -164,8 +186,10 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
     var
         _ShopifyErrorNotification: Notification;
         _AttentionNotification: Notification;
+        _ServiceNotification: Notification;
         _ShopifyStoreCode: Code[20];
         _StatusStyle: Text;
+        _ServiceInUse: Boolean;
 
     internal procedure SetShopifyStore(ShopifyStoreCode: Code[20])
     begin
@@ -175,7 +199,9 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
     local procedure LoadSubscriptions()
     var
         SpfyWebhookSubscrCheck: Codeunit "NPR Spfy Webhook Subscr. Check";
+        SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover";
         ShopifyErrorText: Text;
+        ServiceText: Text;
         ShopifyNotReadMsg: Label 'Shopify could not be reached, so only the subscriptions Business Central registered are listed, and they were not checked. Shopify returned: %1', Comment = '%1 - Error message';
         RepairableMsg: Label '%1 subscriptions for this company can be repaired by turning the related webhook setting on the Shopify Store card off and on again.', Comment = '%1 - Number of subscriptions';
         ForeignRecordsMsg: Label '%1 subscriptions that this company has a record of deliver to another environment or company. Turning the setting off and on only drops those records; use Delete in Shopify only if that environment or company no longer exists.', Comment = '%1 - Number of subscriptions';
@@ -185,6 +211,7 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
     begin
         if _ShopifyErrorNotification.Recall() then;
         if _AttentionNotification.Recall() then;
+        if _ServiceNotification.Recall() then;
 
         if not SpfyWebhookSubscrCheck.CompareWithShopify(_ShopifyStoreCode, Rec, ShopifyErrorText) then begin
             _ShopifyErrorNotification.Id := CreateGuid();
@@ -192,6 +219,16 @@ page 6150991 "NPR Spfy Webhook Subscriptions"
             _ShopifyErrorNotification.Message := StrSubstNo(ShopifyNotReadMsg, ShopifyErrorText);
             _ShopifyErrorNotification.Send();
             exit;
+        end;
+
+        ServiceText := SpfyWebhookSubscrCheck.ServiceErrorText();
+        if ServiceText = '' then
+            ServiceText := SpfyWHServiceMover.NotMovedText(_ShopifyStoreCode);
+        if ServiceText <> '' then begin
+            _ServiceNotification.Id := CreateGuid();
+            _ServiceNotification.Scope := NotificationScope::LocalScope;
+            _ServiceNotification.Message := ServiceText;
+            _ServiceNotification.Send();
         end;
 
         SpfyWebhookSubscrCheck.CountNeedingAttention(Rec, RepairableByToggle, ForeignRecords);

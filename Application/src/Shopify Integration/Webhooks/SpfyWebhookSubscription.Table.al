@@ -13,6 +13,16 @@ table 6150886 "NPR Spfy Webhook Subscription"
             DataClassification = CustomerContent;
             AutoIncrement = true;
         }
+        field(2; "Service Address Checked At"; DateTime)
+        {
+            Caption = 'Service Address Checked At';
+            DataClassification = CustomerContent;
+        }
+        field(3; "Service Address Error"; Text[1024])
+        {
+            Caption = 'Service Address Error';
+            DataClassification = CustomerContent;
+        }
         field(10; "Webhook ID"; Text[50])
         {
             Caption = 'Webhook ID';

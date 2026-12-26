@@ -279,7 +279,7 @@ page 6184553 "NPR Spfy Integration Setup"
                     action("Register Webhook Handler App")
                     {
                         Caption = 'Register Webhook Handler App';
-                        ToolTip = 'Running this action will register the NaviPartner Shopify webhook handler Entra app and ask for an admin consent. The action must be run by a user who is both a Microsoft Entra ID administrator and a BC administrator. You won’t be able to use Shopify webhooks until this action is completed.';
+                        ToolTip = 'Running this action will register the NaviPartner Shopify webhook handler Entra app and ask for an admin consent. A sandbox registers the app that the webhook handler for sandboxes signs in with, a production environment the one for production. The action must be run by a user who is both a Microsoft Entra ID administrator and a BC administrator. You won’t be able to use Shopify webhooks until this action is completed.';
                         ApplicationArea = NPRShopify;
                         Image = Setup;
 
@@ -288,8 +288,46 @@ page 6184553 "NPR Spfy Integration Setup"
                             SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
                         begin
                             SpfyIntegrationMgt.RegisterWebhookHandlingAzureEntraApp();
+                            SpfyIntegrationMgt.NotifyWhenWebhookHandlerAppIsMissing();
                         end;
                     }
+                }
+                action(SetWebhookHandlerSignIn)
+                {
+                    Caption = 'Set Webhook Handler Sign-in';
+                    ToolTip = 'Running this action asks for the address of this Business Central server and for the user and password that the NaviPartner Shopify webhook handler signs in with, and gets the webhook address of this company. You won’t be able to use Shopify webhooks on a Business Central server until this action is completed. Run it again when the user or the password changes. When the address of the server changes, run it again and then turn the webhooks of each store off and on: the existing subscriptions keep the earlier address.';
+                    ApplicationArea = NPRShopify;
+                    Image = Setup;
+                    Visible = _IsOnPrem;
+
+                    trigger OnAction()
+                    var
+                        SpfyWHOnPremInput: Report "NPR Spfy WH OnPrem Input";
+                        SpfyWebhookMgt: Codeunit "NPR Spfy Webhook Mgt.";
+                        SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover";
+                        EarlierServerAddress: Text;
+                        ErrorText: Text;
+                        AllMoved: Boolean;
+                        ServerAddressChanged: Boolean;
+                        SignInSetMsg: Label 'The Shopify webhook handler now signs in to this Business Central server with the user you gave, and this company has its webhook address.';
+                        ServerAddressChangedMsg: Label 'The sign-in was saved, and this company has a webhook address for the new address of the server. The existing webhook subscriptions of this company were left as they are: Shopify still delivers them to the earlier address (%1), and another server may be using them. To get subscriptions with the new address, turn the webhooks of each store off and on again. The earlier subscriptions can then be deleted with the action "Webhook Subscriptions" on the Shopify Store card.', Comment = '%1 - Earlier address of the server';
+                        NotAllMovedMsg: Label 'The sign-in was saved, but not every existing webhook subscription of this company has the new address yet. Those keep the earlier sign-in for now, and the change is tried again every hour. The following error occurred: %1', Comment = '%1 - Error message';
+                    begin
+                        if SpfyWHOnPremInput.RunRequestPage() = '' then
+                            exit;
+                        EarlierServerAddress := SpfyWebhookMgt.SetOnPremSignIn(SpfyWHOnPremInput.GetBcBaseUrl(), SpfyWHOnPremInput.GetUserName(), SpfyWHOnPremInput.GetPassword());
+                        Commit();
+                        AllMoved := SpfyWHServiceMover.MoveAllStores(ErrorText);
+                        ServerAddressChanged := (EarlierServerAddress <> '') and SpfyWebhookMgt.HasOnPremSubscriptionsAtAnotherAddress();
+                        if not AllMoved then
+                            Message(NotAllMovedMsg, ErrorText);
+                        // What to do about the subscriptions of the earlier server address is said whether or not the others could be moved: nothing moves those.
+                        if ServerAddressChanged then
+                            Message(ServerAddressChangedMsg, EarlierServerAddress)
+                        else
+                            if AllMoved then
+                                Message(SignInSetMsg);
+                    end;
                 }
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
                 action(ConfigureOrderImportJQ)
@@ -433,6 +471,8 @@ page 6184553 "NPR Spfy Integration Setup"
     trigger OnOpenPage()
     var
         AzureADTenant: Codeunit "Azure AD Tenant";
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+        SpfyWebhookWorker: Codeunit "NPR Spfy Webhook Worker";
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         ShopifyEcommOrderExp: Codeunit "NPR Spfy Ecommerce Order Exp";
 #endif
@@ -444,7 +484,9 @@ page 6184553 "NPR Spfy Integration Setup"
         end;
         PreparexDataSet();
         HasAzureADConnection := AzureADTenant.GetAadTenantId() <> '';
+        _IsOnPrem := SpfyWebhookWorker.IsOnPrem();
         NotifyOfTaskListResiduals();
+        SpfyIntegrationMgt.NotifyWhenWebhookHandlerAppIsMissing();
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         _EcomOrderExpFeatureEnabled := ShopifyEcommOrderExp.IsFeatureEnabled();
 #endif
@@ -558,6 +600,7 @@ page 6184553 "NPR Spfy Integration Setup"
         _ShowTaskListMigrationUI: Boolean;
         _ShowProcessorOnHoldWarning: Boolean;
         _ProcessorOnHoldWarningTxt: Text;
+        _IsOnPrem: Boolean;
 #if not BC18 and not BC19 and not BC20 and not BC21 and not BC22
         _EcomOrderExpFeatureEnabled: Boolean;
 #endif

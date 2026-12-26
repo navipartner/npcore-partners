@@ -5,10 +5,17 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
 
     var
         _SpfyWebhookMgt: Codeunit "NPR Spfy Webhook Mgt.";
+        _ServiceErrorText: Text;
 
     internal procedure SetGraphQLClient(GraphQLClient: Interface "NPR Spfy IGraphQL Client")
     begin
         _SpfyWebhookMgt.SetGraphQLClient(GraphQLClient);
+    end;
+
+    /// <summary>Replaces the client for the Shopify webhook service, so that the calls to it can be tested against a mock.</summary>
+    internal procedure SetWebhookWorker(var WebhookWorker: Codeunit "NPR Spfy Webhook Worker")
+    begin
+        _SpfyWebhookMgt.SetWebhookWorker(WebhookWorker);
     end;
 
     /// <summary>Overrides the tenant, environment and company that count as "this company". Defaults to the current session.</summary>
@@ -20,6 +27,7 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
     /// <summary>
     /// Lists the store's webhook subscriptions held by Shopify next to the ones this company recorded, one buffer line per subscription.
     /// Returns false when Shopify could not be read: the company's records are then listed as Not Checked and ShopifyErrorText holds the reason.
+    /// A subscription whose destination the Shopify webhook service could not be asked about is listed as Not Checked too; ServiceErrorText() then holds the reason.
     /// </summary>
     internal procedure CompareWithShopify(ShopifyStoreCode: Code[20]; var WebhookSubscrBuffer: Record "NPR Spfy WH Subscr. Buffer"; var ShopifyErrorText: Text): Boolean
     var
@@ -37,6 +45,7 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
         ShopifyWebhookById: Dictionary of [Text, JsonToken];
         ShopifyWebhookIds: List of [Text];
         MatchedWebhookIds: List of [Text];
+        Addresses: List of [Text];
         WebhookId: Text;
     begin
         if not WebhookSubscrBuffer.IsTemporary() then
@@ -44,6 +53,7 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
         WebhookSubscrBuffer.Reset();
         WebhookSubscrBuffer.DeleteAll();
         ShopifyErrorText := '';
+        _ServiceErrorText := '';
 
         ShopifyRead := _SpfyWebhookMgt.GetAllWebhookSubscriptionNodes(ShopifyStoreCode, WebhookSubscriptionNodes);
         if ShopifyRead then begin
@@ -52,12 +62,21 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
                 if (WebhookId <> '') and not ShopifyWebhookById.ContainsKey(WebhookId) then begin
                     ShopifyWebhookById.Add(WebhookId, ShopifyWebhook);
                     ShopifyWebhookIds.Add(WebhookId);
+                    Addresses.Add(JsonHelper.GetJText(ShopifyWebhook, 'uri', false));
                 end;
             end;
         end else
             ShopifyErrorText := GetLastErrorText();
 
         SpfyWebhookSubscription.SetRange("Store Code", ShopifyStoreCode);
+        if SpfyWebhookSubscription.FindSet() then
+            repeat
+                Addresses.Add(SpfyWebhookSubscription.Address);
+            until SpfyWebhookSubscription.Next() = 0;
+        // All addresses are asked about at once, so that the list does not cost one call to the service per line.
+        if not _SpfyWebhookMgt.LoadDestinations(Addresses) then
+            _ServiceErrorText := _SpfyWebhookMgt.DestinationNotKnownErrorText();
+
         if SpfyWebhookSubscription.FindSet() then
             repeat
                 InitLine(ShopifyStoreCode, WebhookSubscrBuffer);
@@ -75,13 +94,16 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
                         if not MatchedWebhookIds.Contains(SpfyWebhookSubscription."Webhook ID") then
                             MatchedWebhookIds.Add(SpfyWebhookSubscription."Webhook ID");
                         SetShopifyFields(WebhookSubscrBuffer, ShopifyWebhook);
-                        if JsonHelper.GetJText(ShopifyWebhook, 'uri', false) <> SpfyWebhookSubscription.Address then
-                            SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Address Mismatch")
-                        else
-                            if WebhookSubscrBuffer."Delivers to This Company" then
-                                SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::OK)
+                        case true of
+                            WebhookSubscrBuffer."Destination Not Known":
+                                SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Not Checked");
+                            JsonHelper.GetJText(ShopifyWebhook, 'uri', false) <> SpfyWebhookSubscription.Address:
+                                SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Address Mismatch");
+                            WebhookSubscrBuffer."Delivers to This Company":
+                                SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::OK);
                             else
                                 SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Delivers Elsewhere");
+                        end;
                     end;
                 WebhookSubscrBuffer.Insert();
             until SpfyWebhookSubscription.Next() = 0;
@@ -93,11 +115,20 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
                 WebhookSubscrBuffer."Webhook ID" := CopyStr(WebhookId, 1, MaxStrLen(WebhookSubscrBuffer."Webhook ID"));
                 WebhookSubscrBuffer.Topic := CopyStr(ShopifyTopicName(JsonHelper.GetJText(ShopifyWebhook, 'topic', false)), 1, MaxStrLen(WebhookSubscrBuffer.Topic));
                 SetShopifyFields(WebhookSubscrBuffer, ShopifyWebhook);
-                SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Not Registered");
+                if WebhookSubscrBuffer."Destination Not Known" then
+                    SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Not Checked")
+                else
+                    SetStatus(WebhookSubscrBuffer, WebhookSubscrBuffer.Status::"Not Registered");
                 WebhookSubscrBuffer.Insert();
             end;
 
         if WebhookSubscrBuffer.FindFirst() then;
+    end;
+
+    /// <summary>Why the Shopify webhook service could not be asked where subscriptions deliver to during the last comparison, or an empty text.</summary>
+    internal procedure ServiceErrorText(): Text
+    begin
+        exit(_ServiceErrorText);
     end;
 
     local procedure InitLine(ShopifyStoreCode: Code[20]; var WebhookSubscrBuffer: Record "NPR Spfy WH Subscr. Buffer")
@@ -132,12 +163,18 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
         TenantId: Text;
         EnvironmentName: Text;
         DestinationCompanyName: Text;
+        CouldNotAsk: Boolean;
     begin
-        _SpfyWebhookMgt.ParseNotificationUrl(NotificationUrl, TenantId, EnvironmentName, DestinationCompanyName);
+        _SpfyWebhookMgt.ResolveDestination(NotificationUrl, TenantId, EnvironmentName, DestinationCompanyName, CouldNotAsk);
         WebhookSubscrBuffer."Destination Tenant ID" := CopyStr(TenantId, 1, MaxStrLen(WebhookSubscrBuffer."Destination Tenant ID"));
         WebhookSubscrBuffer."Destination Environment" := CopyStr(EnvironmentName, 1, MaxStrLen(WebhookSubscrBuffer."Destination Environment"));
         WebhookSubscrBuffer."Destination Company" := CopyStr(DestinationCompanyName, 1, MaxStrLen(WebhookSubscrBuffer."Destination Company"));
-        WebhookSubscrBuffer."Delivers to This Company" := _SpfyWebhookMgt.IsCurrentDestination(TenantId, EnvironmentName, DestinationCompanyName);
+        WebhookSubscrBuffer."Destination Not Known" := CouldNotAsk;
+        WebhookSubscrBuffer."Delivers to This Company" := not CouldNotAsk and _SpfyWebhookMgt.IsCurrentDestination(TenantId, EnvironmentName, DestinationCompanyName);
+        // An address of the service that this environment does not use cannot be asked about. The line then says what kind of environment it delivers to,
+        // so that nobody takes the subscription of a production environment for a leftover.
+        if (EnvironmentName = '') and not CouldNotAsk then
+            WebhookSubscrBuffer."Destination Environment" := CopyStr(_SpfyWebhookMgt.OtherServiceDestinationText(NotificationUrl), 1, MaxStrLen(WebhookSubscrBuffer."Destination Environment"));
     end;
 
     /// <summary>
@@ -168,9 +205,12 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
     internal procedure CheckCanDeleteInShopify(var SelectedLines: Record "NPR Spfy WH Subscr. Buffer")
     var
         NotDeletableErr: Label 'Subscription %1 cannot be deleted here, because it is not a Shopify subscription that delivers to another environment or company. Use the related webhook setting on the Shopify Store card for this company''s own subscriptions.', Comment = '%1 - Shopify webhook subscription ID';
+        DestinationNotKnownErr: Label 'Subscription %1 cannot be deleted now, because the Shopify webhook service could not be asked where it delivers to. Refresh the list and try again.', Comment = '%1 - Shopify webhook subscription ID';
     begin
         if SelectedLines.FindSet() then
             repeat
+                if SelectedLines."Exists in Shopify" and SelectedLines."Destination Not Known" then
+                    Error(DestinationNotKnownErr, SelectedLines."Webhook ID");
                 if not SelectedLines.CanDeleteInShopify() then
                     Error(NotDeletableErr, SelectedLines."Webhook ID");
             until SelectedLines.Next() = 0;
@@ -181,11 +221,18 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
     var
         Destination: Text;
         Seen: List of [Text];
+        DestinationTok: Label '%1 / %2', Locked = true;
     begin
         if SelectedLines.FindSet() then
             repeat
-                // The masked address still carries the path and company, so it parses like the original.
-                Destination := _SpfyWebhookMgt.DescribeDestination(SelectedLines."Address in Shopify");
+                case true of
+                    SelectedLines."Destination Company" <> '':
+                        Destination := StrSubstNo(DestinationTok, SelectedLines."Destination Environment", SelectedLines."Destination Company");
+                    SelectedLines."Destination Environment" <> '':
+                        Destination := StrSubstNo(DestinationTok, SelectedLines."Destination Environment", SelectedLines."Address in Shopify");
+                    else
+                        Destination := SelectedLines."Address in Shopify";
+                end;
                 if not Seen.Contains(Destination) then begin
                     Seen.Add(Destination);
                     if Destinations <> '' then
@@ -223,9 +270,34 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
         exit(GraphQLTopicName);
     end;
 
+    /// <summary>
+    /// Moves the store's subscriptions of this company to the address of the Shopify webhook service now, without waiting for the job that does it.
+    /// Returns what to tell the user. When Shopify holds no subscription of the store that delivers to this company, there was nothing to move,
+    /// and that is not the same as "everything is on the service": this company may have records of subscriptions that are gone from Shopify.
+    /// </summary>
+    internal procedure MoveToService(ShopifyStoreCode: Code[20]): Text
+    var
+        ErrorText: Text;
+        DeliveringHereCount: Integer;
+        MovedCount: Integer;
+        NothingToMoveMsg: Label 'All subscriptions that Shopify holds for this company already deliver through the Shopify webhook service.';
+        NoneInShopifyMsg: Label 'Shopify holds no subscription of this store that delivers to this company, so there was nothing to move. A subscription with the status Missing in Shopify is registered again by turning the related webhook setting on the Shopify Store card off and on again.';
+        MovedMsg: Label '%1 subscription(s) were moved to the Shopify webhook service.', Comment = '%1 - Number of subscriptions';
+        NotAllMovedMsg: Label '%1 subscription(s) were moved to the Shopify webhook service. The others keep their address and keep delivering to it. The following error occurred: %2', Comment = '%1 - Number of subscriptions, %2 - Error message';
+    begin
+        if not _SpfyWebhookMgt.MoveSubscriptionsToService(ShopifyStoreCode, MovedCount, DeliveringHereCount, ErrorText) then
+            exit(StrSubstNo(NotAllMovedMsg, MovedCount, ErrorText));
+        if MovedCount > 0 then
+            exit(StrSubstNo(MovedMsg, MovedCount));
+        if DeliveringHereCount = 0 then
+            exit(NoneInShopifyMsg);
+        exit(NothingToMoveMsg);
+    end;
+
     local procedure SetStatus(var WebhookSubscrBuffer: Record "NPR Spfy WH Subscr. Buffer"; Status: Enum "NPR Spfy WH Subscr. Status")
     var
         NotCheckedTxt: Label 'Shopify could not be reached, so this subscription was not checked.', MaxLength = 250;
+        DestinationNotKnownTxt: Label 'The Shopify webhook service could not be asked where this subscription delivers to, so it was not checked. Refresh the list to try again.', MaxLength = 250;
         OKTxt: Label 'Shopify and Business Central agree, and Shopify delivers the notifications to this company.', MaxLength = 250;
         MissingInShopifyTxt: Label 'Business Central registered this subscription, but Shopify no longer has it. Turning the related webhook setting off and on again registers a new one.', MaxLength = 250;
         AddressMismatchHereTxt: Label 'Shopify delivers to a different address than Business Central registered. Turning the related webhook setting off and on again repairs it.', MaxLength = 250;
@@ -237,7 +309,10 @@ codeunit 6184565 "NPR Spfy Webhook Subscr. Check"
         WebhookSubscrBuffer.Status := Status;
         case Status of
             Status::"Not Checked":
-                WebhookSubscrBuffer.Details := NotCheckedTxt;
+                if WebhookSubscrBuffer."Destination Not Known" and WebhookSubscrBuffer."Exists in Shopify" then
+                    WebhookSubscrBuffer.Details := DestinationNotKnownTxt
+                else
+                    WebhookSubscrBuffer.Details := NotCheckedTxt;
             Status::OK:
                 WebhookSubscrBuffer.Details := OKTxt;
             Status::"Missing in Shopify":

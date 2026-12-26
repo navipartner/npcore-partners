@@ -830,17 +830,89 @@ codeunit 6184810 "NPR Spfy Integration Mgt."
     internal procedure RegisterWebhookHandlingAzureEntraApp()
     var
         AADApplicationMgt: Codeunit "NPR AAD Application Mgt.";
+        SpfyWebhookWorker: Codeunit "NPR Spfy Webhook Worker";
+        SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover";
         ClientId: Guid;
         PermissionSets: List of [Code[20]];
         ErrorTxt: Text;
-        ClientIdLbl: Label '{cc658235-645e-4fd3-a254-2f777077579a}', Locked = true;
+        ResultText: Text;
     begin
-        //Register NaviPartner Shopify Entra application and try to grant permissions
-        Evaluate(ClientId, ClientIdLbl);
+        //Register the NaviPartner Shopify Entra application of this environment (production and sandboxes have one each) and try to grant permissions
+        ClientId := SpfyWebhookWorker.HandlerAppClientId();
         PermissionSets.Add('NPR Spfy Webhook');
-        AADApplicationMgt.RegisterAzureADApplication(ClientId, 'Shopify Webhooks', PermissionSets);
+        AADApplicationMgt.RegisterAzureADApplication(ClientId, SpfyWebhookWorker.HandlerAppDisplayName(), PermissionSets);
         if not AADApplicationMgt.TryGrantConsentToApp(ClientId, 'common', ErrorTxt) then
             Error(ErrorTxt);
+        Commit();
+        // The service signs in to a Business Central server with a user and a password, so the app changes nothing for the subscriptions there.
+        if SpfyWebhookWorker.IsOnPrem() then
+            exit;
+        ResultText := MoveWebhookSubscriptionsAfterAppRegistration(SpfyWHServiceMover);
+        if ResultText <> '' then
+            Message(ResultText);
+    end;
+
+    /// <summary>
+    /// Moves the webhook subscriptions of this company to the Shopify webhook service right after the app that the service signs in with was registered,
+    /// so that nobody has to wait for the job. Returns what to tell the user, or an empty text when this company has no webhook subscriptions.
+    /// A store that the Shopify integration is not enabled for is left alone, as the job leaves it, and the user is told so.
+    /// </summary>
+    internal procedure MoveWebhookSubscriptionsAfterAppRegistration(var SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover") ResultText: Text
+    var
+        SpfyWebhookSubscription: Record "NPR Spfy Webhook Subscription";
+        ErrorText: Text;
+        StoresLeftAlone: Integer;
+        MovedMsg: Label 'The webhook handler app is registered, and the webhook subscriptions that Shopify holds for this company deliver through the Shopify webhook service. You can check them with the action "Webhook Subscriptions" on the Shopify Store card.';
+        MovedWhereInUseMsg: Label 'The webhook handler app is registered, and the webhook subscriptions that Shopify holds for this company deliver through the Shopify webhook service where the Shopify integration is enabled for the store. You can check them with the action "Webhook Subscriptions" on the Shopify Store card.';
+        NotAllMovedMsg: Label 'The webhook handler app is registered, but not every webhook subscription of this company delivers through the Shopify webhook service yet. Those keep delivering to their current address, and the change is tried again every hour. The following error occurred: %1', Comment = '%1 - Error message';
+        StoresLeftAloneMsg: Label 'The webhook subscriptions of %1 store(s) were left as they are, because the Shopify integration is not enabled for those stores. They are moved after it is enabled.', Comment = '%1 - Number of stores';
+    begin
+        if SpfyWebhookSubscription.IsEmpty() then
+            exit('');
+        case true of
+            not SpfyWHServiceMover.MoveAllStores(ErrorText, StoresLeftAlone):
+                ResultText := StrSubstNo(NotAllMovedMsg, ErrorText);
+            StoresLeftAlone = 0:
+                ResultText := MovedMsg;
+            else
+                ResultText := MovedWhereInUseMsg;
+        end;
+        if StoresLeftAlone > 0 then
+            ResultText += ' ' + StrSubstNo(StoresLeftAloneMsg, StoresLeftAlone);
+    end;
+
+    /// <summary>
+    /// Tells the user of a sandbox that uses Shopify webhooks when the app that the Shopify webhook service signs in with is not registered in it, with an action that registers it.
+    /// The pages on which someone would look for missing webhooks call this when they open.
+    /// </summary>
+    internal procedure NotifyWhenWebhookHandlerAppIsMissing()
+    var
+        SpfyWebhookSubscription: Record "NPR Spfy Webhook Subscription";
+        SpfyWebhookWorker: Codeunit "NPR Spfy Webhook Worker";
+        HandlerAppNotification: Notification;
+        NotificationId: Guid;
+        MissingText: Text;
+        NotificationIdTok: Label '{7a1f5d2c-3b0e-4c8a-9e56-0d4f2b6a9c31}', Locked = true;
+        RegisterAppLbl: Label 'Register';
+    begin
+        Evaluate(NotificationId, NotificationIdTok);
+        HandlerAppNotification.Id := NotificationId;
+        if HandlerAppNotification.Recall() then;
+        if SpfyWebhookSubscription.IsEmpty() then
+            exit;
+        MissingText := SpfyWebhookWorker.HandlerAppMissingText();
+        if MissingText = '' then
+            exit;
+        HandlerAppNotification.Message := MissingText;
+        HandlerAppNotification.Scope := NotificationScope::LocalScope;
+        HandlerAppNotification.AddAction(RegisterAppLbl, Codeunit::"NPR Spfy Integration Mgt.", 'RegisterWebhookHandlerAppFromNotification');
+        HandlerAppNotification.Send();
+    end;
+
+    internal procedure RegisterWebhookHandlerAppFromNotification(HandlerAppNotification: Notification)
+    begin
+        RegisterWebhookHandlingAzureEntraApp();
+        if HandlerAppNotification.Recall() then;
     end;
     #endregion
 

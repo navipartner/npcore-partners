@@ -33,7 +33,7 @@ table 6060069 "NPR Spfy WH Subscr. Buffer"
             Caption = 'Webhook ID';
             DataClassification = CustomerContent;
         }
-        field(13; "Destination Environment"; Text[100])
+        field(13; "Destination Environment"; Text[250])
         {
             Caption = 'Destination Environment';
             DataClassification = CustomerContent;
@@ -88,6 +88,11 @@ table 6060069 "NPR Spfy WH Subscr. Buffer"
             Caption = 'Exists in Shopify';
             DataClassification = CustomerContent;
         }
+        field(24; "Destination Not Known"; Boolean)
+        {
+            Caption = 'Destination Not Known';
+            DataClassification = CustomerContent;
+        }
     }
     keys
     {
@@ -129,9 +134,10 @@ table 6060069 "NPR Spfy WH Subscr. Buffer"
         end;
     end;
 
+    /// <summary>Only a subscription that is known to deliver elsewhere can be deleted here. One whose destination could not be asked about may be this company's own.</summary>
     internal procedure CanDeleteInShopify(): Boolean
     begin
-        exit("Exists in Shopify" and not "Delivers to This Company");
+        exit("Exists in Shopify" and not "Delivers to This Company" and not "Destination Not Known");
     end;
 
     internal procedure StatusStyleExpr(): Text

@@ -11,6 +11,7 @@ codeunit 6184953 "NPR Spfy Webhook Processor JQ"
         RecRef: RecordRef;
     begin
         SelectLatestVersion();
+        MoveSubscriptionsToWebhookService();
         if Format(Rec."Record ID to Process") <> '' then
             if Rec."Record ID to Process".TableNo() = Database::"NPR Spfy Webhook Notification" then begin
                 RecRef.Get(Rec."Record ID to Process");
@@ -19,6 +20,30 @@ codeunit 6184953 "NPR Spfy Webhook Processor JQ"
             end;
         SpfyWebhookNotification.SetRange(Status, SpfyWebhookNotification.Status::New, SpfyWebhookNotification.Status::Error);
         SpfyWebhookNotifHandler.ProcessWebhookNotifications(SpfyWebhookNotification, false);
+    end;
+
+    local procedure MoveSubscriptionsToWebhookService()
+    var
+        SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover";
+    begin
+        RunMover(SpfyWHServiceMover);
+    end;
+
+    /// <summary>
+    /// Runs the move of the subscriptions as a call of its own, so that a failure there never keeps the notifications from being processed.
+    /// An error that ends it goes to Sentry when it is a programming bug, and onto the records of the store that was being moved.
+    /// </summary>
+    internal procedure RunMover(var SpfyWHServiceMover: Codeunit "NPR Spfy WH Service Mover")
+    var
+        ErrorText: Text;
+    begin
+        if SpfyWHServiceMover.Run() then
+            exit;
+        ErrorText := GetLastErrorText();
+        SpfyWHServiceMover.ReportErrorOfEndedRunIfProgrammingBug();
+        // Noting the error is a call of its own as well: what ended the move can end the noting too.
+        SpfyWHServiceMover.SetErrorOfEndedRun(ErrorText);
+        if SpfyWHServiceMover.Run() then;
     end;
 
     internal procedure RegisterShopifyWebhookNotificationProcessingJQ(Enable: Boolean)

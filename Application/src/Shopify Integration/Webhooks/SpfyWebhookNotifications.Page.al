@@ -191,5 +191,12 @@ page 6184707 "NPR Spfy Webhook Notifications"
             }
         }
     }
+
+    trigger OnOpenPage()
+    var
+        SpfyIntegrationMgt: Codeunit "NPR Spfy Integration Mgt.";
+    begin
+        SpfyIntegrationMgt.NotifyWhenWebhookHandlerAppIsMissing();
+    end;
 }
 #endif

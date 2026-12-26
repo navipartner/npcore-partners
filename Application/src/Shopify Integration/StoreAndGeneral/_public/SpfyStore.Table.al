@@ -588,9 +588,21 @@ table 6150810 "NPR Spfy Store"
             var
                 SpfyItemWebhookHandler: Codeunit "NPR Spfy Item Webhook Handler";
                 IncludeFields: List of [Text];
+                TopicsToTurnOff: List of [Enum "NPR Spfy Webhook Topic"];
             begin
                 TestField(Code);
                 TestField(Enabled);
+                // Before the Modify(): this commits when it has to publish the web service of the webhooks.
+                if "Auto Set as Shopify Item" then
+                    _SpfyWebhookMgt.PrepareToTurnWebhooksOn()
+                else begin
+                    // Before the Modify() as well: each webhook that is turned off below is committed, so a webhook that cannot be turned off is found before the first one.
+                    TopicsToTurnOff.Add(Enum::"NPR Spfy Webhook Topic"::"products/create");
+                    TopicsToTurnOff.Add(Enum::"NPR Spfy Webhook Topic"::"products/delete");
+                    if not "Auto Update Items from Shopify" then
+                        TopicsToTurnOff.Add(Enum::"NPR Spfy Webhook Topic"::"products/update");
+                    _SpfyWebhookMgt.CheckWebhooksCanBeTurnedOff(Code, TopicsToTurnOff);
+                end;
                 Modify();
                 if "Auto Set as Shopify Item" then
                     IncludeFields := SpfyItemWebhookHandler.WebhookSubscriptionFields();
@@ -611,6 +623,9 @@ table 6150810 "NPR Spfy Store"
             begin
                 TestField(Code);
                 TestField(Enabled);
+                // Before the Modify(): this commits when it has to publish the web service of the webhooks.
+                if "Auto Update Items from Shopify" then
+                    _SpfyWebhookMgt.PrepareToTurnWebhooksOn();
                 Modify();
                 if not "Auto Set as Shopify Item" then
                     _SpfyWebhookMgt.ToggleWebhook(Code, Enum::"NPR Spfy Webhook Topic"::"products/update", SpfyItemWebhookHandler.WebhookSubscriptionFields(), "Auto Update Items from Shopify");
@@ -650,6 +665,9 @@ table 6150810 "NPR Spfy Store"
             begin
                 TestField(Code);
                 TestField(Enabled);
+                // Before the Modify(): this commits when it has to publish the web service of the webhooks.
+                if "Auto Update Cust. from Shopify" then
+                    _SpfyWebhookMgt.PrepareToTurnWebhooksOn();
                 Modify();
 
                 if GuiAllowed() then
@@ -664,6 +682,25 @@ table 6150810 "NPR Spfy Store"
             Caption = 'Customer Updated Webhook Exists';
             FieldClass = FlowField;
             CalcFormula = exist("NPR Spfy Webhook Subscription" where("Store Code" = field(Code), Topic = const("customers/update")));
+            Editable = false;
+        }
+        field(16; "Check Webhook Signatures"; Boolean)
+        {
+            Caption = 'Check Webhook Signatures';
+            DataClassification = CustomerContent;
+
+            trigger OnValidate()
+            begin
+                TestField(Code);
+                if "Check Webhook Signatures" then
+                    TestField(Enabled);
+                _SpfyWebhookMgt.ApplySignatureCheck(Rec);
+            end;
+        }
+        field(17; "Signatures Enforced From"; DateTime)
+        {
+            Caption = 'Webhook Signatures Enforced From';
+            DataClassification = CustomerContent;
             Editable = false;
         }
         field(600; "Customer No. (Price)"; Code[20])

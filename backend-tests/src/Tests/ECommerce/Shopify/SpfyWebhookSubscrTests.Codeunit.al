@@ -724,7 +724,11 @@ codeunit 85570 "NPR Spfy Webhook Subscr. Tests"
     end;
 
     local procedure InitMgt(var SpfyWebhookMgt: Codeunit "NPR Spfy Webhook Mgt."; var MockClient: Codeunit "NPR Spfy Mock GraphQL Client")
+    var
+        WebhookWorker: Codeunit "NPR Spfy Webhook Worker";
     begin
+        InitWorker(WebhookWorker);
+        SpfyWebhookMgt.SetWebhookWorker(WebhookWorker);
         SpfyWebhookMgt.SetGraphQLClient(MockClient);
         SpfyWebhookMgt.SetCurrentDestination(_TenantIdLbl, _ThisEnvironmentLbl, _ThisCompanyLbl);
     end;
@@ -748,8 +752,22 @@ codeunit 85570 "NPR Spfy Webhook Subscr. Tests"
         exit('{"data":{"webhookSubscriptionDelete":{"deletedWebhookSubscriptionId":"gid://shopify/WebhookSubscription/1","userErrors":[]}}}');
     end;
 
-    local procedure InitCheck(var SpfyWebhookSubscrCheck: Codeunit "NPR Spfy Webhook Subscr. Check"; var MockClient: Codeunit "NPR Spfy Mock GraphQL Client")
+    local procedure InitWorker(var WebhookWorker: Codeunit "NPR Spfy Webhook Worker")
+    var
+        MockService: Codeunit "NPR Spfy Mock WH Worker Http";
     begin
+        // The addresses in these tests are the ones of the Azure Function, which tell their destination themselves. The Shopify webhook service is a mock that is never needed for them.
+        WebhookWorker.SetHttp(MockService);
+        WebhookWorker.SetOnPrem(false);
+        WebhookWorker.SetAvailable(true);
+    end;
+
+    local procedure InitCheck(var SpfyWebhookSubscrCheck: Codeunit "NPR Spfy Webhook Subscr. Check"; var MockClient: Codeunit "NPR Spfy Mock GraphQL Client")
+    var
+        WebhookWorker: Codeunit "NPR Spfy Webhook Worker";
+    begin
+        InitWorker(WebhookWorker);
+        SpfyWebhookSubscrCheck.SetWebhookWorker(WebhookWorker);
         SpfyWebhookSubscrCheck.SetGraphQLClient(MockClient);
         SpfyWebhookSubscrCheck.SetCurrentDestination(_TenantIdLbl, _ThisEnvironmentLbl, _ThisCompanyLbl);
     end;
