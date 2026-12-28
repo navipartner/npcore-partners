@@ -11,12 +11,14 @@ codeunit 6184524 "NPR SAF-T XML Helper"
         XMLDoc: XmlDocument;
         CurrXMLElement: array[100] of XmlElement;
         SavedXMLElement: XmlElement;
+        _InvalidXMLCharacters: Text;
 
     internal procedure Initialize()
     begin
         Clear(XMLDoc);
         Clear(CurrXMLElement);
         Depth := 0;
+        SetInvalidXMLCharacters();
         SetNamespace(SAFTNameSpaceTxt);
         CreateRootWithNamespace('auditfile');
     end;
@@ -52,6 +54,14 @@ codeunit 6184524 "NPR SAF-T XML Helper"
         if NodeText = '' then
             exit;
         InsertXMLNode(NewXMLElement, Name, NodeText);
+    end;
+
+    internal procedure AppendMandatoryXMLNode(Name: Text; NodeText: Text)
+    begin
+        PrepareNodeTextForXML(NodeText);
+        if NodeText = '' then
+            NodeText := 'NotAvailable';
+        AppendXMLNode(Name, NodeText);
     end;
 
     internal procedure AppendToSavedXMLNode(Name: Text; NodeText: Text)
@@ -132,13 +142,28 @@ codeunit 6184524 "NPR SAF-T XML Helper"
     end;
 
     local procedure PrepareNodeTextForXML(var RawXmlText: Text)
-    var
-        XMLDOMManagement: Codeunit "XML DOM Management";
     begin
 #if BC17
         ClearUTF8BOMSymbols(RawXmlText);
 #endif
-        RawXmlText := XMLDOMManagement.XMLEscape(RawXmlText);
+        RawXmlText := DelChr(RawXmlText, '=', _InvalidXMLCharacters);
+    end;
+
+    local procedure SetInvalidXMLCharacters()
+    var
+        InvalidCharacter: Char;
+        CharacterCode: Integer;
+    begin
+        _InvalidXMLCharacters := '';
+        for CharacterCode := 1 to 31 do
+            if not (CharacterCode in [9, 10, 13]) then begin
+                InvalidCharacter := CharacterCode;
+                _InvalidXMLCharacters += InvalidCharacter;
+            end;
+        for CharacterCode := 65534 to 65535 do begin
+            InvalidCharacter := CharacterCode;
+            _InvalidXMLCharacters += InvalidCharacter;
+        end;
     end;
 
 #if BC17

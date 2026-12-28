@@ -96,6 +96,9 @@ codeunit 6184504 "NPR SAF-T Cash Export Mgt."
         if not SAFTExportLine.FindSet() then
             exit;
 
+        if not PrepareForRestart(SAFTExportLine) then
+            exit;
+
         repeat
             SAFTExportLine.SetRange(ID, SAFTExportLine.ID);
             repeat
@@ -292,11 +295,32 @@ codeunit 6184504 "NPR SAF-T Cash Export Mgt."
         Commit();
     end;
 
+    local procedure ConfirmUnsignedSales(Warnings: List of [Text]; UnsignedSaleCount: Integer): Boolean
+    var
+        TypeHelper: Codeunit "Type Helper";
+        Warning: Text;
+        WarningList: Text;
+        ExportUnsignedSalesQst: Label 'The SAF-T file will contain sales without a digital signature:%1%2%1Do you want to export it anyway?', Comment = '%1 = line break, %2 = list of sales';
+        MoreWarningsLbl: Label '...and %1 more.', Comment = '%1 = number of sales not listed';
+    begin
+        if UnsignedSaleCount = 0 then
+            exit(true);
+
+        foreach Warning in Warnings do
+            WarningList += Warning + TypeHelper.LFSeparator();
+        if UnsignedSaleCount > Warnings.Count() then
+            WarningList += StrSubstNo(MoreWarningsLbl, UnsignedSaleCount - Warnings.Count()) + TypeHelper.LFSeparator();
+
+        exit(HandleConfirm(StrSubstNo(ExportUnsignedSalesQst, TypeHelper.LFSeparator(), WarningList)));
+    end;
+
     local procedure PrepareForExport(var SAFTExportHeader: Record "NPR SAF-T Cash Export Header"): Boolean
     var
         ErrorMessageHandler: Codeunit "Error Message Handler";
         ErrorMessageManagement: Codeunit "Error Message Management";
         SAFTExportCheck: Codeunit "NPR SAF-T Cash Export Check";
+        Warnings: List of [Text];
+        UnsignedSaleCount: Integer;
     begin
         ErrorMessageManagement.Activate(ErrorMessageHandler);
         SAFTExportCheck.Run(SAFTExportHeader);
@@ -304,6 +328,10 @@ codeunit 6184504 "NPR SAF-T Cash Export Mgt."
             ErrorMessageHandler.ShowErrors();
             exit(false);
         end;
+
+        SAFTExportCheck.GetUnsignedSaleWarnings(SAFTExportHeader."Starting Date", SAFTExportHeader."Ending Date", MaxListedWarnings(), Warnings, UnsignedSaleCount);
+        if not ConfirmUnsignedSales(Warnings, UnsignedSaleCount) then
+            exit(false);
 
         if SAFTExportHeader.Status = SAFTExportHeader.Status::"In Progress" then
             if HandleConfirm(StrSubstNo('%1%2', ExportIsInProgressMsg, CancelExportIsInProgressQst)) then
@@ -326,6 +354,31 @@ codeunit 6184504 "NPR SAF-T Cash Export Mgt."
                 exit(false);
 
         exit(true)
+    end;
+
+    local procedure PrepareForRestart(var SAFTExportLine: Record "NPR SAF-T Cash Export Line"): Boolean
+    var
+        CompanyInformation: Record "Company Information";
+        SelectedSAFTExportLine: Record "NPR SAF-T Cash Export Line";
+        SAFTExportCheck: Codeunit "NPR SAF-T Cash Export Check";
+        Warnings: List of [Text];
+        UnsignedSaleCount: Integer;
+    begin
+        CompanyInformation.Get();
+        CompanyInformation.TestField("VAT Registration No.");
+
+        SelectedSAFTExportLine.Copy(SAFTExportLine);
+        if SelectedSAFTExportLine.FindSet() then
+            repeat
+                if not SelectedSAFTExportLine."Master Data" then
+                    SAFTExportCheck.GetUnsignedSaleWarnings(SelectedSAFTExportLine."Starting Date", SelectedSAFTExportLine."Ending Date", MaxListedWarnings(), Warnings, UnsignedSaleCount);
+            until SelectedSAFTExportLine.Next() = 0;
+        exit(ConfirmUnsignedSales(Warnings, UnsignedSaleCount));
+    end;
+
+    local procedure MaxListedWarnings(): Integer
+    begin
+        exit(10);
     end;
 
     local procedure CreateExportLines(SAFTExportHeader: Record "NPR SAF-T Cash Export Header")
@@ -362,7 +415,7 @@ codeunit 6184504 "NPR SAF-T Cash Export Mgt."
         repeat
             StopExportEntriesByPeriod := EndingDate >= SAFTExportHeader."Ending Date";
             if CalcDate(ShiftDateFormula, EndingDate) >= SAFTExportHeader."Ending Date" then
-                EndingDate := ClosingDate(EndingDate);
+                EndingDate := ClosingDate(SAFTExportHeader."Ending Date");
 
             POSEntry.SetRange("Entry Date", StartingDate, EndingDate);
             if not POSEntry.IsEmpty() then

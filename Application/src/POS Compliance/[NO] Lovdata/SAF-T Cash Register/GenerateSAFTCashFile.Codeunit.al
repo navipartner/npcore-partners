@@ -67,7 +67,7 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
 
         SAFTXMLHelper.AppendXMLNode('softwareCompanyName', MicrosoftLbl);
         SAFTXMLHelper.AppendXMLNode('auditfileVersion', '1.0');
-        SAFTXMLHelper.AppendXMLNode('eaderComment', SAFTExportHeader."Header Comment");
+        SAFTXMLHelper.AppendXMLNode('headerComment', SAFTExportHeader."Header Comment");
         SAFTXMLHelper.AppendXMLNode('userID', CopyStr(UserId(), 1, 35));
 
         ExportAuditFileSender();
@@ -93,18 +93,18 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         SAFTXMLHelper.AddNewXMLNode('auditfileSender', '');
 
         SAFTXMLHelper.AppendXMLNode('companyIdent', Vendor."VAT Registration No.");
-        SAFTXMLHelper.AppendXMLNode('companyName', CombineWithSpace(Vendor.Name, Vendor."Name 2", 100));
+        SAFTXMLHelper.AppendMandatoryXMLNode('companyName', CombineWithSpace(Vendor.Name, Vendor."Name 2", 100));
 
         if Vendor."VAT Registration No." <> '' then begin
             SAFTXMLHelper.AppendXMLNode('taxRegistrationCountry', GetCountryISOCode(Vendor."Country/Region Code"));
             SAFTXMLHelper.AppendXMLNode('taxRegIdent', FormatVATRegNo(Vendor."VAT Registration No."));
         end;
 
-        ExportAddress(
-            'streetAddress', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
+        ExportStreetAddress(
+            CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
             Vendor.City, Vendor."Post Code", Vendor.County, GetCountryISOCode(Vendor."Country/Region Code"));
-        ExportAddress(
-            'postalAddress', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
+        ExportPostalAddress(
+            'additionalAddressDetail', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
             Vendor.City, Vendor."Post Code", Vendor.County, GetCountryISOCode(Vendor."Country/Region Code"));
 
         SAFTXMLHelper.FinalizeXMLNode();
@@ -122,16 +122,16 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
 
         SAFTXMLHelper.AddNewXMLNode('company', '');
 
-        SAFTXMLHelper.AppendXMLNode('companyIdent', CompanyInformation."VAT Registration No.");
-        SAFTXMLHelper.AppendXMLNode('companyName', CombineWithSpace(CompanyInformation.Name, CompanyInformation."Name 2", 100));
+        SAFTXMLHelper.AppendMandatoryXMLNode('companyIdent', CompanyInformation."VAT Registration No.");
+        SAFTXMLHelper.AppendMandatoryXMLNode('companyName', CombineWithSpace(CompanyInformation.Name, CompanyInformation."Name 2", 100));
         SAFTXMLHelper.AppendXMLNode('taxRegistrationCountry', GetCountryISOCode(CompanyInformation."Country/Region Code"));
         SAFTXMLHelper.AppendXMLNode('taxRegIdent', FormatVATRegNo(CompanyInformation."VAT Registration No."));
 
-        ExportAddress(
-            'streetAddress', CombineWithSpace(CompanyInformation.Address, CompanyInformation."Address 2", 0),
+        ExportStreetAddress(
+            CombineWithSpace(CompanyInformation.Address, CompanyInformation."Address 2", 0),
             CompanyInformation.City, CompanyInformation."Post Code", CompanyInformation.County, GetCountryISOCode(CompanyInformation."Country/Region Code"));
-        ExportAddress(
-            'postalAddress', CombineWithSpace(CompanyInformation.Address, CompanyInformation."Address 2", 0),
+        ExportPostalAddress(
+            'additionalAddressDetails', CombineWithSpace(CompanyInformation.Address, CompanyInformation."Address 2", 0),
             CompanyInformation.City, CompanyInformation."Post Code", CompanyInformation.County, GetCountryISOCode(CompanyInformation."Country/Region Code"));
 
         if SAFTExportLine."Master Data" then begin
@@ -152,16 +152,24 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         SAFTXMLHelper.FinalizeXMLNode();
     end;
 
-    local procedure ExportAddress(AddressType: Text; StreetName: Text; City: Text; PostalCode: Text; County: Text; Country: Text)
+    local procedure ExportStreetAddress(StreetName: Text; City: Text; PostalCode: Text; County: Text; Country: Text)
+    begin
+        ExportAddress('streetAddress', 'additionalAddressDetails', StreetName, City, PostalCode, County, Country);
+    end;
+
+    local procedure ExportPostalAddress(AdditionalAddressElementName: Text; StreetName: Text; City: Text; PostalCode: Text; County: Text; Country: Text)
+    begin
+        if (City = '') or (PostalCode = '') then
+            exit;
+        ExportAddress('postalAddress', AdditionalAddressElementName, StreetName, City, PostalCode, County, Country);
+    end;
+
+    local procedure ExportAddress(AddressType: Text; AdditionalAddressElementName: Text; StreetName: Text; City: Text; PostalCode: Text; County: Text; Country: Text)
     begin
         SAFTXMLHelper.AddNewXMLNode(AddressType, '');
 
         SAFTXMLHelper.AppendXMLNode('streetname', CopyStr(StreetName, 1, 100));
-
-        if AddressType = 'postalAddress' then
-            SAFTXMLHelper.AppendXMLNode('additionalAddressDetail', CopyStr(StreetName, 101, 100))
-        else
-            SAFTXMLHelper.AppendXMLNode('additionalAddressDetails', CopyStr(StreetName, 101, 100));
+        SAFTXMLHelper.AppendXMLNode(AdditionalAddressElementName, CopyStr(StreetName, 101, 100));
 
         SAFTXMLHelper.AppendXMLNode('city', City);
         SAFTXMLHelper.AppendXMLNode('postalCode', PostalCode);
@@ -218,7 +226,7 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         else
             SAFTXMLHelper.AppendXMLNode('custSupID', Customer."VAT Registration No.");
 
-        SAFTXMLHelper.AppendXMLNode('custSupName', CombineWithSpace(Customer.Name, Customer."Name 2", 100));
+        SAFTXMLHelper.AppendMandatoryXMLNode('custSupName', CombineWithSpace(Customer.Name, Customer."Name 2", 100));
         SAFTXMLHelper.AppendXMLNode('custSupType', 'Customer');
         SAFTXMLHelper.AppendXMLNode('contact', CopyStr(Customer.Contact, 1, 50));
         SAFTXMLHelper.AppendXMLNode('telephone', Customer."Phone No.");
@@ -228,11 +236,11 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         SAFTXMLHelper.AppendXMLNode('taxRegistrationCountry', GetCountryISOCode(Customer."Country/Region Code"));
         SAFTXMLHelper.AppendXMLNode('taxRegIdent', FormatVATRegNo(Customer."VAT Registration No."));
 
-        ExportAddress(
-            'streetAddress', CombineWithSpace(Customer.Address, Customer."Address 2", 0),
+        ExportStreetAddress(
+            CombineWithSpace(Customer.Address, Customer."Address 2", 0),
             Customer.City, Customer."Post Code", Customer.County, GetCountryISOCode(Customer."Country/Region Code"));
-        ExportAddress(
-            'postalAddress', CombineWithSpace(Customer.Address, Customer."Address 2", 0),
+        ExportPostalAddress(
+            'additionalAddressDetails', CombineWithSpace(Customer.Address, Customer."Address 2", 0),
             Customer.City, Customer."Post Code", Customer.County, GetCountryISOCode(Customer."Country/Region Code"));
 
         SAFTXMLHelper.FinalizeXMLNode();
@@ -247,7 +255,7 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         else
             SAFTXMLHelper.AppendXMLNode('custSupID', Vendor."VAT Registration No.");
 
-        SAFTXMLHelper.AppendXMLNode('custSupName', CombineWithSpace(Vendor.Name, Vendor."Name 2", 100));
+        SAFTXMLHelper.AppendMandatoryXMLNode('custSupName', CombineWithSpace(Vendor.Name, Vendor."Name 2", 100));
         SAFTXMLHelper.AppendXMLNode('custSupType', 'Supplier');
         SAFTXMLHelper.AppendXMLNode('contact', CopyStr(Vendor.Contact, 1, 50));
         SAFTXMLHelper.AppendXMLNode('telephone', Vendor."Phone No.");
@@ -257,11 +265,11 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
         SAFTXMLHelper.AppendXMLNode('taxRegistrationCountry', GetCountryISOCode(Vendor."Country/Region Code"));
         SAFTXMLHelper.AppendXMLNode('taxRegIdent', FormatVATRegNo(Vendor."VAT Registration No."));
 
-        ExportAddress(
-            'streetAddress', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
+        ExportStreetAddress(
+            CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
             Vendor.City, Vendor."Post Code", Vendor.County, GetCountryISOCode(Vendor."Country/Region Code"));
-        ExportAddress(
-            'postalAddress', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
+        ExportPostalAddress(
+            'additionalAddressDetails', CombineWithSpace(Vendor.Address, Vendor."Address 2", 0),
             Vendor.City, Vendor."Post Code", Vendor.County, GetCountryISOCode(Vendor."Country/Region Code"));
 
         SAFTXMLHelper.FinalizeXMLNode();
@@ -291,7 +299,7 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
 
             SAFTXMLHelper.AddNewXMLNode('ledgerAccount', '');
             SAFTXMLHelper.AppendXMLNode('accID', GLAccount."No.");
-            SAFTXMLHelper.AppendXMLNode('accDesc', GLAccount.Name);
+            SAFTXMLHelper.AppendMandatoryXMLNode('accDesc', GLAccount.Name);
 
             SAFTXMLHelper.FinalizeXMLNode();
         until GLAccount.Next() = 0;
@@ -379,6 +387,9 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
     var
         Employee: Record Employee;
         Salesperson: Record "Salesperson/Purchaser";
+#if not (BC17 or BC18 or BC19)
+        EntryCreatedAt: DateTime;
+#endif
         ExportingSalespeopleTxt: Label 'Exporting Salesperson/Purchaser to employees XML element...';
     begin
         if not Salesperson.FindSet() then
@@ -399,23 +410,31 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
 
             Employee.SetRange("Salespers./Purch. Code", Salesperson.Code);
             if not Employee.FindFirst() then
-                Employee.Init();
+                Clear(Employee);
 
             SAFTXMLHelper.AddNewXMLNode('employee', '');
 
-            SAFTXMLHelper.AppendXMLNode('emplID', Salesperson.Code);
+            SAFTXMLHelper.AppendXMLNode('empID', Salesperson.Code);
 #if BC17 or BC18 or BC19
             SAFTXMLHelper.AppendXMLNode('dateOfEntry', FormatDate(Employee."Employment Date"));
-#else
-            SAFTXMLHelper.AppendXMLNode('dateOfEntry', FormatDate(DT2Date(Employee.SystemCreatedAt)));
-#endif
             SAFTXMLHelper.AppendXMLNode('timeOfEntry', '08:00:00');
-            SAFTXMLHelper.AppendXMLNode('firstName', Employee."First Name");
+#else
+            EntryCreatedAt := Employee.SystemCreatedAt;
+            if EntryCreatedAt = 0DT then
+                EntryCreatedAt := Salesperson.SystemCreatedAt;
+            SAFTXMLHelper.AppendXMLNode('dateOfEntry', FormatDateOfEntry(EntryCreatedAt));
+            SAFTXMLHelper.AppendXMLNode('timeOfEntry', FormatTimeOfEntry(EntryCreatedAt));
+#endif
+            if (Employee."Last Name" <> '') or (StrPos(' ' + LowerCase(Salesperson.Name) + ' ', ' ' + LowerCase(Employee."First Name") + ' ') = 0) then
+                SAFTXMLHelper.AppendXMLNode('firstName', Employee."First Name");
 
             if Employee."Last Name" <> '' then
                 SAFTXMLHelper.AppendXMLNode('surName', Employee."Last Name")
             else
-                SAFTXMLHelper.AppendXMLNode('firstName', Salesperson.Name);
+                if Salesperson.Name <> '' then
+                    SAFTXMLHelper.AppendXMLNode('surName', Salesperson.Name)
+                else
+                    SAFTXMLHelper.AppendXMLNode('surName', Salesperson.Code);
 
             SAFTXMLHelper.FinalizeXMLNode();
         until Salesperson.Next() = 0;
@@ -447,8 +466,8 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
             SAFTXMLHelper.AddNewXMLNode('article', '');
 
             SAFTXMLHelper.AppendXMLNode('artID', Item."No.");
-            SAFTXMLHelper.AppendXMLNode('dateOfEntry', FormatDate(DT2Date(Item.SystemCreatedAt)));
-            SAFTXMLHelper.AppendXMLNode('artDesc', CombineWithSpace(Item.Description, Item."Description 2", 0));
+            SAFTXMLHelper.AppendXMLNode('dateOfEntry', FormatDateOfEntry(Item.SystemCreatedAt));
+            SAFTXMLHelper.AppendMandatoryXMLNode('artDesc', CombineWithSpace(Item.Description, Item."Description 2", 0));
 
             SAFTXMLHelper.FinalizeXMLNode();
         until Item.Next() = 0;
@@ -504,8 +523,8 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
 
                     SAFTXMLHelper.AppendXMLNode('name', CombineWithSpace(POSStore.Name, POSStore."Name 2", 100));
 
-                    ExportAddress(
-                        'streetAddress', CombineWithSpace(POSStore.Address, POSStore."Address 2", 0),
+                    ExportStreetAddress(
+                        CombineWithSpace(POSStore.Address, POSStore."Address 2", 0),
                         POSStore.City, POSStore."Post Code", POSStore.County, GetCountryISOCode(POSStore."Country/Region Code"));
 
                     repeat
@@ -559,20 +578,27 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
                                     SAFTXMLHelper.AppendXMLNode('transDate', FormatDate(POSEntry."Entry Date"));
                                     SAFTXMLHelper.AppendXMLNode('transTime', Format(POSEntry."Starting Time", 0, 9));
 
+                                    Clear(Signature);
+                                    POSAuditLog.SetRange("Log Timestamp");
+                                    POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::DIRECT_SALE_END);
                                     POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
                                     if POSAuditLog.FindFirst() then begin
                                         Clear(InStream);
-                                        Clear(Signature);
                                         POSAuditLog.CalcFields("Electronic Signature");
                                         if POSAuditLog."Electronic Signature".HasValue() then begin
                                             POSAuditLog."Electronic Signature".CreateInStream(InStream);
                                             while (not InStream.EOS) do
                                                 InStream.Read(Signature);
                                         end;
-                                        SAFTXMLHelper.AppendXMLNode('signature', Signature);
                                     end;
 
-                                    SAFTXMLHelper.AppendXMLNode('keyVersion', '1');
+                                    if Signature <> '' then begin
+                                        SAFTXMLHelper.AppendXMLNode('signature', Signature);
+                                        SAFTXMLHelper.AppendXMLNode('keyVersion', '1');
+                                    end else begin
+                                        SAFTXMLHelper.AppendXMLNode('signature', 'NA');
+                                        SAFTXMLHelper.AppendXMLNode('keyVersion', 'NA');
+                                    end;
 
                                     SAFTXMLHelper.FinalizeXMLNode();
                                 until POSEntry.Next() = 0;
@@ -644,6 +670,22 @@ codeunit 6059782 "NPR Generate SAF-T Cash File"
     local procedure FormatDate(DateToFormat: Date): Text
     begin
         exit(Format(DateToFormat, 0, 9));
+    end;
+
+    internal procedure FormatDateOfEntry(CreatedAt: DateTime): Text
+    begin
+        if CreatedAt = 0DT then
+            exit('0001-01-01');
+
+        exit(FormatDate(DT2Date(CreatedAt)));
+    end;
+
+    internal procedure FormatTimeOfEntry(CreatedAt: DateTime): Text
+    begin
+        if CreatedAt = 0DT then
+            exit('00:00:00');
+
+        exit(Format(DT2Time(CreatedAt), 0, 9));
     end;
 
     local procedure FormatAmount(AmountToFormat: Decimal): Text
