@@ -640,7 +640,7 @@
 
         if (Ticket.FindSet()) then begin
             repeat
-                if (not TicketRequestManager.CreateAndSendETicket(Rec."No.", ReasonText)) then
+                if (not TicketRequestManager.CreateAndSendETicket(Ticket."No.", ReasonText)) then
                     Error(ReasonText);
             until (Ticket.Next() = 0);
         end;
