@@ -269,6 +269,7 @@ export async function executePosAction({
   popup: popupOpt,
   hwc: hwcOpt,
   featureMode = getFeatureMode(),
+  methodName = 'main',
 }) {
   const src = scriptSource ?? loadPosActionScript(actionName);
   const context = { ...initialContext };
@@ -430,7 +431,7 @@ const state = {
   customList
 };
 ${src}
-return await main(state);
+return await ${methodName}(state);
 `;
 
   const fn = new AsyncFunction(

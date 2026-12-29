@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   executePosAction,
   bcResponse,
@@ -212,5 +212,78 @@ describe(`POS Action: ITEM (POSActionInsertItem.js) [features=${getFeatureMode()
     });
 
     expect(stepsSkipped).toEqual(['addSalesLine']);
+  });
+});
+
+describe('POS Action: ITEM getButtonCaption', () => {
+  const getCaptions = async (respondInNewSessionHandler, itemIdentifierType = 0) =>
+    (
+      await executePosAction({
+        actionName: 'ITEM',
+        methodName: 'getButtonCaption',
+        parameters: { itemNo: '1000', itemIdentifierType },
+        context: { currentCaptions: { caption: 'Bicycle', secondCaption: '#CURRPRICE#' } },
+        respondInNewSessionHandler,
+      })
+    ).returnValue;
+
+  beforeEach(() => {
+    globalThis.window = globalThis;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete globalThis.window;
+    delete globalThis.__itemButtonCaptionCache;
+  });
+
+  it('shows the price when the lookup succeeds', async () => {
+    const captions = await getCaptions(async () => ({
+      currentItemPrice: '25.00',
+      nextUpdateTime: '2999-01-01T00:00:00Z',
+    }));
+
+    expect(captions).toEqual({ caption: 'Bicycle', secondCaption: '25.00' });
+  });
+
+  it.each([
+    ['no response', async () => null],
+    ['item not found', async () => ({})],
+    [
+      'request error',
+      async () => {
+        throw new Error('network');
+      },
+    ],
+  ])('drops the placeholder when the lookup fails without a known price: %s', async (_name, handler) => {
+    expect(await getCaptions(handler)).toEqual({ caption: 'Bicycle', secondCaption: '' });
+  });
+
+  it('asks BC again only after the price has expired', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2026-01-01T10:00:00Z');
+    let lookups = 0;
+    const handler = async () => {
+      lookups += 1;
+      return { currentItemPrice: `${lookups}.00`, nextUpdateTime: '2026-01-01T18:00:00Z' };
+    };
+
+    expect(await getCaptions(handler)).toEqual({ caption: 'Bicycle', secondCaption: '1.00' });
+    vi.setSystemTime('2026-01-01T17:59:59Z');
+    expect(await getCaptions(handler)).toEqual({ caption: 'Bicycle', secondCaption: '1.00' });
+    vi.setSystemTime('2026-01-01T18:00:00Z');
+    expect(await getCaptions(handler)).toEqual({ caption: 'Bicycle', secondCaption: '2.00' });
+
+    expect(lookups).toBe(2);
+  });
+
+  it('keeps the last known price when the lookup fails', async () => {
+    globalThis.__itemButtonCaptionCache = {
+      '0:1000': { currentItemPrice: '25.00', nextCaptionUpdateTime: '2000-01-01T00:00:00Z' },
+    };
+
+    expect(await getCaptions(async () => null)).toEqual({ caption: 'Bicycle', secondCaption: '25.00' });
+    // Same identifier, different identifier type: another product, so its price must not be reused.
+    expect(await getCaptions(async () => null, 1)).toEqual({ caption: 'Bicycle', secondCaption: '' });
   });
 });

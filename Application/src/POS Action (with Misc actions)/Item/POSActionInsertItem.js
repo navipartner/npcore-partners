@@ -134,7 +134,7 @@ const getButtonCaption = async ({ workflow, context }) => {
     }
 
     let cache = window.__itemButtonCaptionCache || {};
-    const cacheKey = workflow.scope.parameters.itemNo;
+    const cacheKey = captionCacheKey(workflow);
     if (!cache[cacheKey]) {
       cache[cacheKey] = {};
     }
@@ -152,13 +152,13 @@ const getButtonCaption = async ({ workflow, context }) => {
 
     const response = await workflow.respondInNewSession("getCaption");
     if (!response) {
-      return context.currentCaptions;
+      return fallbackCaptions(workflow, context.currentCaptions);
     }
 
     const { currentItemPrice, nextUpdateTime } = response;
 
     if (!nextUpdateTime) {
-      return context.currentCaptions;
+      return fallbackCaptions(workflow, context.currentCaptions);
     }
     cache[cacheKey].nextCaptionUpdateTime = nextUpdateTime;
     cache[cacheKey].currentItemPrice = currentItemPrice;
@@ -170,9 +170,23 @@ const getButtonCaption = async ({ workflow, context }) => {
     return newCaptions;
   } catch (error) {
     console.error(error);
-    return context.currentCaptions;
+    return fallbackCaptions(workflow, context.currentCaptions);
   }
 };
+
+// Last known price, or no price at all: the cashier must never see the raw placeholder.
+function fallbackCaptions(workflow, captions) {
+  const lastKnownPrice =
+    window.__itemButtonCaptionCache?.[captionCacheKey(workflow)]
+      ?.currentItemPrice;
+  return replaceDynamicCaptions(lastKnownPrice ?? "", { ...captions });
+}
+
+// The same identifier can be an item no. on one button and a barcode on another.
+function captionCacheKey(workflow) {
+  const { itemNo, itemIdentifierType } = workflow.scope.parameters;
+  return `${itemIdentifierType ?? 0}:${itemNo}`;
+}
 
 function getDynamicCaptionTypes(captions) {
   return (
@@ -183,7 +197,7 @@ function getDynamicCaptionTypes(captions) {
 }
 
 function replaceDynamicCaptions(currentItemPrice, captions) {
-  if (currentItemPrice) {
+  if (currentItemPrice != null) {
     captions.caption = captions.caption?.replace(
       DYNAMIC_CAPTION_CURR_PRICE,
       currentItemPrice
