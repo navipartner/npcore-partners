@@ -790,15 +790,6 @@ codeunit 6151548 "NPR NO Audit Mgt."
     end;
 #endif
 
-    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR NO Fiscalization Setup", 'R')]
-    internal procedure IsNOFiscalActive(): Boolean
-    var
-        NOFiscalSetup: Record "NPR NO Fiscalization Setup";
-    begin
-        if NOFiscalSetup.Get() then
-            exit(NOFiscalSetup."Enable NO Fiscal");
-    end;
-
     internal procedure IsNOAuditEnabled(POSAuditProfileCode: Code[20]): Boolean
     var
         POSAuditProfile: Record "NPR POS Audit Profile";
@@ -840,27 +831,23 @@ codeunit 6151548 "NPR NO Audit Mgt."
         NOFiscalizationSetup.RunModal();
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR NO POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         NOPOSAuditLogAuxInfo: Record "NPR NO POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - NO POS Audit Log Aux. Info table caption';
     begin
-        if not IsNOFiscalActive() then
-            exit;
-
         NOPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not NOPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, NOPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR NO POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         NOPOSAuditLogAuxInfo: Record "NPR NO POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - NO POS Audit Log Aux. Info table caption';
     begin
-        if not IsNOAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         NOPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not NOPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", NOPOSAuditLogAuxInfo.TableCaption());

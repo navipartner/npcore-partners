@@ -500,14 +500,12 @@ codeunit 6151610 "NPR BG SIS Audit Mgt."
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, BGSISPOSAuditLogAux.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR BG SIS POS Audit Log Aux.", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         BGSISPOSAuditLogAux: Record "NPR BG SIS POS Audit Log Aux.";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for calculating the seal.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - BG POS SIS Audit Log Aux. table caption';
     begin
-        if not IsBGSISAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         BGSISPOSAuditLogAux.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not BGSISPOSAuditLogAux.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", BGSISPOSAuditLogAux.TableCaption());

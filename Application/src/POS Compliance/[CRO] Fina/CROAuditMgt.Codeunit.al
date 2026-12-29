@@ -873,27 +873,23 @@ codeunit 6151547 "NPR CRO Audit Mgt."
         exit(true);
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR CRO POS Aud. Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         CROPOSAuditLogAuxInfo: Record "NPR CRO POS Aud. Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - CRO POS Audit Log Aux. Info table caption';
     begin
-        if not IsCROFiscalActive() then
-            exit;
-
         CROPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not CROPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, CROPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR CRO POS Aud. Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         CROPOSAuditLogAuxInfo: Record "NPR CRO POS Aud. Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - CRO POS Audit Log Aux. Info table caption';
     begin
-        if not IsCROAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         CROPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not CROPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", CROPOSAuditLogAuxInfo.TableCaption());

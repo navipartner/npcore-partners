@@ -435,14 +435,12 @@ codeunit 6184647 "NPR IT Audit Mgt."
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, ITPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR IT POS Audit Log Aux Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         ITPOSAuditLogAuxInfo: Record "NPR IT POS Audit Log Aux Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - IT POS Audit Log Aux. Info table caption';
     begin
-        if not IsITAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         ITPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not ITPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", ITPOSAuditLogAuxInfo.TableCaption());

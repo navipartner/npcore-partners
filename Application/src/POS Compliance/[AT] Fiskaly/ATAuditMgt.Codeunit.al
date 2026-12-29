@@ -596,19 +596,19 @@ codeunit 6184848 "NPR AT Audit Mgt."
         ATFiscalizationSetup.RunModal();
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR AT POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         ATPOSAuditLogAuxInfo: Record "NPR AT POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - AT POS Audit Log Aux. Info table caption';
     begin
-        if not IsATFiscalizationEnabled() then
-            exit;
-
         ATPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not ATPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, ATPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR AT POS Audit Log Aux. Info", 'R')]
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR AT Cash Register", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         ATCashRegister: Record "NPR AT Cash Register";
@@ -616,9 +616,6 @@ codeunit 6184848 "NPR AT Audit Mgt."
         CannotRename2Err: Label 'You cannot rename %1 %2 since there is at least one related %3 created at Fiskaly and it can cause data discrepancy.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - AT Cash Register table caption';
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - AT POS Audit Log Aux. Info table caption';
     begin
-        if not IsATAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         ATPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not ATPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", ATPOSAuditLogAuxInfo.TableCaption());

@@ -890,28 +890,24 @@
         ErrorOnRenameOfPOSUnitIfAlreadyUsed(xRec);
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR DE Establishment", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         DEEstablishment: Record "NPR DE Establishment";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - DE Establishment table caption';
     begin
-        if not IsFiscalizationEnabled() then
-            exit;
-
         DEEstablishment.SetRange("POS Store Code", OldPOSStore.Code);
         DEEstablishment.SetRange(Created, true);
         if not DEEstablishment.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, DEEstablishment.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR DE POS Unit Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         DETSSClient: Record "NPR DE POS Unit Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - DE POS Unit Aux. Info table caption';
     begin
-        if not IsAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         DETSSClient.SetRange("POS Unit No.", OldPOSUnit."No.");
         DETSSClient.SetFilter("Fiskaly Client State", '<>%1', DETSSClient."Fiskaly Client State"::Unknown);
         if not DETSSClient.IsEmpty() then

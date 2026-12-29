@@ -597,19 +597,19 @@ codeunit 6184866 "NPR ES Audit Mgt."
         ESFiscalisationSetup.RunModal();
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR ES POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         ESPOSAuditLogAuxInfo: Record "NPR ES POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - ES POS Audit Log Aux. Info table caption';
     begin
-        if not IsESFiscalizationEnabled() then
-            exit;
-
         ESPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not ESPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, ESPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR ES POS Audit Log Aux. Info", 'R')]
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR ES Client", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         ESClient: Record "NPR ES Client";
@@ -617,9 +617,6 @@ codeunit 6184866 "NPR ES Audit Mgt."
         CannotRename2Err: Label 'You cannot rename %1 %2 since there is at least one related %3 created at Fiskaly and it can cause data discrepancy.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - ES Client table caption';
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for fiscalization.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - ES POS Audit Log Aux. Info table caption';
     begin
-        if not IsESAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         ESPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not ESPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", ESPOSAuditLogAuxInfo.TableCaption());

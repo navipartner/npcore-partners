@@ -987,27 +987,23 @@ codeunit 6059942 "NPR RS Audit Mgt."
             until POSSaleLine.Next() = 0;
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR RS POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         RSPOSAuditLogAuxInfo: Record "NPR RS POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - RS POS Audit Log Aux. Info table caption';
     begin
-        if not IsRSFiscalActive() then
-            exit;
-
         RSPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not RSPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, RSPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR RS POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         RSPOSAuditLogAuxInfo: Record "NPR RS POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - RS POS Audit Log Aux. Info table caption';
     begin
-        if not IsRSAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         RSPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not RSPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", RSPOSAuditLogAuxInfo.TableCaption());

@@ -858,27 +858,23 @@ codeunit 6184669 "NPR DK Audit Mgt."
         DKFiscalizationSetup.RunModal();
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR DK POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         DKPOSAuditLogAuxInfo: Record "NPR DK POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - DK POS Audit Log Aux. Info table caption';
     begin
-        if not IsDKFiscalActive() then
-            exit;
-
         DKPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not DKPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, DKPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR DK POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         DKPOSAuditLogAuxInfo: Record "NPR DK POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for digital signature.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - DK POS Audit Log Aux. Info table caption';
     begin
-        if not IsDKAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         DKPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not DKPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", DKPOSAuditLogAuxInfo.TableCaption());

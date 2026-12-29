@@ -763,27 +763,23 @@ codeunit 6151546 "NPR SI Audit Mgt."
         SIFiscalizationSetup.RunModal();
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR SI POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSStoreIfAlreadyUsed(OldPOSStore: Record "NPR POS Store")
     var
         SIPOSAuditLogAuxInfo: Record "NPR SI POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for calculating the seal.', Comment = '%1 - POS Store table caption, %2 - POS Store Code value, %3 - SI POS Audit Log Aux. Info table caption';
     begin
-        if not IsSIFiscalActive() then
-            exit;
-
         SIPOSAuditLogAuxInfo.SetRange("POS Store Code", OldPOSStore.Code);
         if not SIPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSStore.TableCaption(), OldPOSStore.Code, SIPOSAuditLogAuxInfo.TableCaption());
     end;
 
+    [InherentPermissions(PermissionObjectType::TableData, Database::"NPR SI POS Audit Log Aux. Info", 'R')]
     local procedure ErrorOnRenameOfPOSUnitIfAlreadyUsed(OldPOSUnit: Record "NPR POS Unit")
     var
         SIPOSAuditLogAuxInfo: Record "NPR SI POS Audit Log Aux. Info";
         CannotRenameErr: Label 'You cannot rename %1 %2 since there is at least one related %3 record and it can cause data discrepancy since it is being used for calculating the seal.', Comment = '%1 - POS Unit table caption, %2 - POS Unit No. value, %3 - SI POS Audit Log Aux. Info table caption';
     begin
-        if not IsSIAuditEnabled(OldPOSUnit."POS Audit Profile") then
-            exit;
-
         SIPOSAuditLogAuxInfo.SetRange("POS Unit No.", OldPOSUnit."No.");
         if not SIPOSAuditLogAuxInfo.IsEmpty() then
             Error(CannotRenameErr, OldPOSUnit.TableCaption(), OldPOSUnit."No.", SIPOSAuditLogAuxInfo.TableCaption());
