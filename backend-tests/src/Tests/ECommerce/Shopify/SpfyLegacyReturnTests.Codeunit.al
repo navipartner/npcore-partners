@@ -6728,8 +6728,8 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         Commit();
 
         // [THEN] The first return was reported and the second, failing at the same site, was folded into it
-        _Assert.IsTrue(SentryCapture.Contains('1047'), 'The first return of the missing store must be reported.');
-        _Assert.IsFalse(SentryCapture.Contains('1048'), 'The second return fails on the same bug at the same site, so it must not be reported again.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '1047'), 'The first return of the missing store must be reported once.');
+        _Assert.AreEqual(0, SentryCapture.CountTag('shopify.return_id', '1048'), 'The second return fails on the same bug at the same site, so it must not be reported again.');
     end;
 
     [Test]
@@ -11845,6 +11845,6 @@ codeunit 85483 "NPR Spfy Legacy Return Tests"
         _Assert.AreEqual(0, QueueRow."Retry Count", 'A posted return starts with a reset retry count.');
 
         // [THEN] The failure after the posting is reported to Sentry for the return
-        _Assert.IsTrue(SentryCapture.Contains('1179'), 'A programming bug after the posting must still reach Sentry.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '1179'), 'A programming bug after the posting must still reach Sentry, once.');
     end;
 }

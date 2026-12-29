@@ -3157,7 +3157,7 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         LogEntry.Get(LogEntry."Entry No.");
         _Assert.AreEqual(LogEntry."Processing Status"::Error, LogEntry."Processing Status", 'The entry must have failed: ' + LogEntry."Last Error Message");
         _Assert.AreEqual(SpfyIntegrationMgt.GetMaxDocRetryCount() + 2, LogEntry."Process Retry Count", 'All three passes must have attempted the entry.');
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5866'), 'The refund must be reported once, on the job''s last attempt.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '5866'), 'The refund must be reported once, on the job''s last attempt.');
     end;
 
     [Test]
@@ -4661,10 +4661,10 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         _Assert.IsTrue(SpfyEventLogMgt.MaxRetryLimitReached(LogEntry), 'The failure must use the last retry.');
 
         // [THEN] One Sentry payload carries the return id tag with the refund id
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5861'), 'The failure must be reported once, tagged with the refund id.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '5861'), 'The failure must be reported once, tagged with the refund id.');
 
         // [THEN] The payload also carries the store tag
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.store_code', StoreCode), 'The failure must be tagged with the store.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.store_code', StoreCode), 'The failure must be tagged with the store.');
     end;
 
     [Test]
@@ -4709,8 +4709,8 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         _Assert.IsTrue(StrPos(SecondEntry."Last Error Message", 'than were ordered. This is a programming bug.') > 0, 'The second entry must fail on the programming bug: ' + SecondEntry."Last Error Message");
 
         // [THEN] The first refund was reported and the second, failing at the same site, was folded into it
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5862'), 'The first refund must be reported once.');
-        _Assert.AreEqual(0, SentryCapture.Count('shopify.return_id', '5863'), 'The second refund fails on the same bug at the same site, so it must not be reported again.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '5862'), 'The first refund must be reported once.');
+        _Assert.AreEqual(0, SentryCapture.CountTag('shopify.return_id', '5863'), 'The second refund fails on the same bug at the same site, so it must not be reported again.');
     end;
 
     [Test]
@@ -4751,8 +4751,8 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         SentryCapture.Stop();
 
         // [THEN] Each refund was reported once
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5864'), 'The first refund must be reported once.');
-        _Assert.AreEqual(1, SentryCapture.Count('shopify.return_id', '5865'), 'A new pass must report the same error site again.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '5864'), 'The first refund must be reported once.');
+        _Assert.AreEqual(1, SentryCapture.CountTag('shopify.return_id', '5865'), 'A new pass must report the same error site again.');
     end;
 
     [Test]
@@ -5983,7 +5983,7 @@ codeunit 85593 "NPR Spfy Ecom Return Tests"
         SentryCapture.Start();
         ProcessEntry(LogEntry, MockClient);
         SentryCapture.Stop();
-        ReportCount := SentryCapture.Count('shopify.return_id', '5868');
+        ReportCount := SentryCapture.CountTag('shopify.return_id', '5868');
 
         // The setting is restored before asserting, so a failure does not leak into later tests.
         SpfyIntegrationSetup.Get();

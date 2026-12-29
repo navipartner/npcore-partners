@@ -33,6 +33,7 @@ codeunit 85494 "NPR Library - Sentry Capture"
         exit(false);
     end;
 
+    /// <summary>Counts the payloads that contain both texts anywhere. A short value such as an id can also occur by chance inside a random event, trace or span id, so use CountTag to check a tag's value.</summary>
     procedure Count(Needle: Text; SecondNeedle: Text): Integer
     var
         Payload: Text;
@@ -42,6 +43,22 @@ codeunit 85494 "NPR Library - Sentry Capture"
             if Payload.Contains(Needle) and Payload.Contains(SecondNeedle) then
                 Matches += 1;
         exit(Matches);
+    end;
+
+    /// <summary>Counts the payloads whose own tag TagKey has the value TagValue.</summary>
+    procedure CountTag(TagKey: Text; TagValue: Text) Matches: Integer
+    var
+        Payload: Text;
+        EventJson: JsonObject;
+        Tags: JsonObject;
+    begin
+        foreach Payload in _Payloads do begin
+            EventJson.ReadFrom(Payload);
+            Tags := EventJson.GetObject('tags');
+            if Tags.Contains(TagKey) then
+                if Tags.GetText(TagKey) = TagValue then
+                    Matches += 1;
+        end;
     end;
 
     procedure HasExceptionFrames(WarningKind: Text; ThrowingProcedure: Text): Boolean
