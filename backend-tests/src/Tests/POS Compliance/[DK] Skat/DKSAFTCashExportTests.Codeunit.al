@@ -12,6 +12,7 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         _ConfirmReplies: List of [Boolean];
         _ExpectedConfirmQuestions: List of [Text];
         _LastMessage: Text;
+        _DeleteExportQstTxt: Label 'Do you want to delete the export entry?', Locked = true;
         _GenerateImmediatelyQstTxt: Label 'did not schedule the SAF-T file generation', Locked = true;
         _RestartCompletedExportQstTxt: Label 'restart the export to get a new SAF-T file', Locked = true;
         _SAFTNamespaceTxt: Label 'urn:StandardAuditFile-Taxation-CashRegister:DK', Locked = true;
@@ -193,6 +194,120 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
 
         // [THEN] No file is available
         _Assert.ExpectedError('No SAF-T file has been generated.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DecliningToDeleteAnExportInProgressKeepsTheExportAndItsTask()
+    var
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+    begin
+        // [SCENARIO] Declining the deletion of an export that is in progress leaves the header, its line and its scheduled task untouched.
+        Initialize();
+
+        // [GIVEN] An export in progress with a scheduled background task
+        CreateExportInProgress(SAFTExportHeader, SAFTExportLine);
+
+        // [WHEN] The export is deleted and the user declines the confirmation
+        EnqueueConfirm(_DeleteExportQstTxt, false);
+        asserterror SAFTExportHeader.Delete(true);
+
+        // [THEN] The deletion stops without an error message
+        _Assert.AreEqual('', GetLastErrorText(), 'Declining the deletion must not show an error.');
+        AssertAllConfirmsRaised();
+
+        // [THEN] The header, the line and the task are kept
+        _Assert.IsTrue(SAFTExportHeader.Find(), 'The export header must be kept.');
+        _Assert.AreEqual(SAFTExportHeader.Status::"In Progress", SAFTExportHeader.Status, 'The export must stay in progress.');
+        _Assert.IsTrue(SAFTExportLine.Find(), 'The export line must be kept.');
+        _Assert.AreEqual(SAFTExportLine.Status::"In Progress", SAFTExportLine.Status, 'The export line must stay in progress.');
+        _Assert.IsTrue(TaskScheduler.TaskExists(SAFTExportLine."Task ID"), 'The scheduled task must be kept.');
+
+        // [CLEANUP]
+        TaskScheduler.CancelTask(SAFTExportLine."Task ID");
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DecliningToDeleteACompletedExportKeepsTheExportAndItsFile()
+    var
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+    begin
+        // [SCENARIO] Declining the deletion of a completed export leaves the header and the generated file untouched.
+        Initialize();
+
+        // [GIVEN] A completed export with a generated file
+        CreateLegacySplitExport(SAFTExportHeader, 1);
+        Commit();
+
+        // [WHEN] The export is deleted and the user declines the confirmation
+        EnqueueConfirm(_DeleteExportQstTxt, false);
+        asserterror SAFTExportHeader.Delete(true);
+
+        // [THEN] The deletion stops without an error message
+        _Assert.AreEqual('', GetLastErrorText(), 'Declining the deletion must not show an error.');
+        AssertAllConfirmsRaised();
+
+        // [THEN] The header and the file are kept
+        _Assert.IsTrue(SAFTExportHeader.Find(), 'The export header must be kept.');
+        SAFTExportLine.SetAutoCalcFields("SAF-T File");
+        _Assert.IsTrue(SAFTExportLine.Get(SAFTExportHeader.ID, 1), 'The export line must be kept.');
+        _Assert.IsTrue(SAFTExportLine."SAF-T File".HasValue(), 'The generated file must be kept.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure ConfirmingToDeleteAnExportInProgressRemovesTheExportAndItsTask()
+    var
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+        TaskID: Guid;
+    begin
+        // [SCENARIO] Confirming the deletion of an export that is in progress deletes the header and its line and cancels its scheduled task.
+        Initialize();
+
+        // [GIVEN] An export in progress with a scheduled background task
+        CreateExportInProgress(SAFTExportHeader, SAFTExportLine);
+        TaskID := SAFTExportLine."Task ID";
+
+        // [WHEN] The export is deleted and the user confirms
+        EnqueueConfirm(_DeleteExportQstTxt, true);
+        SAFTExportHeader.Delete(true);
+
+        // [THEN] The header, the line and the task are gone
+        AssertAllConfirmsRaised();
+        _Assert.IsFalse(SAFTExportHeader.Find(), 'The export header must be deleted.');
+        _Assert.IsFalse(SAFTExportLine.Find(), 'The export line must be deleted.');
+        _Assert.IsFalse(TaskScheduler.TaskExists(TaskID), 'The scheduled task must be cancelled.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure DeletingAFailedExportNeedsNoConfirmation()
+    var
+        SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header";
+        SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
+    begin
+        // [SCENARIO] An export that is neither in progress nor completed is deleted with its lines without asking the user.
+        Initialize();
+
+        // [GIVEN] A failed export with a line
+        CreateLegacySplitExport(SAFTExportHeader, 1);
+        SAFTExportHeader.Status := SAFTExportHeader.Status::Failed;
+        SAFTExportHeader.Modify();
+
+        // [WHEN] The export is deleted
+        SAFTExportHeader.Delete(true);
+
+        // [THEN] The header and the line are gone and no confirmation was raised
+        _Assert.IsFalse(SAFTExportHeader.Find(), 'The export header must be deleted.');
+        SAFTExportLine.SetRange(ID, SAFTExportHeader.ID);
+        _Assert.IsTrue(SAFTExportLine.IsEmpty(), 'The export line must be deleted.');
     end;
 
     [Test]
@@ -4203,6 +4318,19 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         SAFTExportHeader."Ending Date" := EndingDate;
         SAFTExportHeader."Parallel Processing" := RunInBackground;
         SAFTExportHeader.Modify();
+    end;
+
+    local procedure CreateExportInProgress(var SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header"; var SAFTExportLine: Record "NPR DK SAF-T Cash Export Line")
+    begin
+        CreateExportHeader(SAFTExportHeader, _TestDate, _TestDate, true);
+        SAFTExportHeader."Earliest Start Date/Time" := CreateDateTime(Today() + 30, 0T);
+        SAFTExportHeader.Modify();
+        Codeunit.Run(Codeunit::"NPR DK SAF-T Cash Export Mgt.", SAFTExportHeader);
+
+        SAFTExportHeader.Find();
+        SAFTExportHeader.TestField(Status, SAFTExportHeader.Status::"In Progress");
+        SAFTExportLine.Get(SAFTExportHeader.ID, 1);
+        _Assert.IsTrue(TaskScheduler.TaskExists(SAFTExportLine."Task ID"), 'A task must be scheduled for the export line.');
     end;
 
     local procedure CreateLegacySplitExport(var SAFTExportHeader: Record "NPR DK SAF-T Cash Exp. Header"; NoOfLines: Integer)

@@ -58,7 +58,7 @@ codeunit 6184672 "NPR DK SAF-T Cash Export Mgt."
         SAFTExportLine: Record "NPR DK SAF-T Cash Export Line";
     begin
         if not CheckStatus(SAFTExportHeader.Status, DeleteExportIsInProgressQst) then
-            exit;
+            Error('');
 
         SAFTExportLine.SetRange(ID, SAFTExportHeader.ID);
         SAFTExportLine.SetRange(Status, SAFTExportLine.Status::"In Progress");
