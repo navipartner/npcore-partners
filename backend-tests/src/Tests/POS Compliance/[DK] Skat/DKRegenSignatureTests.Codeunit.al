@@ -91,6 +91,43 @@ codeunit 85659 "NPR DK Regen. Signature Tests"
     [Test]
     [HandlerFunctions('RecreateStrMenuHandler,RecreatedMessageHandler')]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure RegenerationSignsTheDateAndTimeOfTheSale()
+    var
+        DKPOSUnit: Record "NPR POS Unit";
+        ForeignPOSUnit: Record "NPR POS Unit";
+        DKAuditLog: Record "NPR POS Audit Log";
+        ForeignAuditLog: Record "NPR POS Audit Log";
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        InStr: InStream;
+        SignedValue: Text;
+    begin
+        // [SCENARIO] COM-1676: a regenerated signature must cover the date and time of the original sale, which SAF-T exports, and not the moment of the regeneration.
+
+        // [GIVEN] A DK sale made on an earlier date
+        CreateDKAndForeignSaleEnds(DKPOSUnit, ForeignPOSUnit, DKAuditLog, ForeignAuditLog);
+        POSEntry.Get(DKAuditLog."Acted on POS Entry No.");
+        POSEntry."Entry Date" := DMY2Date(5, 3, 2025);
+        POSEntry."Starting Time" := 090807T;
+        POSEntry.Modify();
+
+        // [WHEN] DK signatures are regenerated
+        Codeunit.Run(Codeunit::"NPR DK Re-gen. Audit Signat.");
+
+        // [THEN] The new signature covers the date and time of the sale
+        POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
+        POSAuditLog.SetRange("Action Type", POSAuditLog."Action Type"::DIRECT_SALE_END);
+        POSAuditLog.SetAutoCalcFields("Signature Base Value");
+        POSAuditLog.FindFirst();
+        POSAuditLog."Signature Base Value".CreateInStream(InStr, TextEncoding::UTF8);
+        InStr.ReadText(SignedValue);
+        _Assert.AreEqual('2025-03-05', SignedValue.Split(';').Get(2), 'The regenerated signature must cover the date of the sale.');
+        _Assert.AreEqual('09:08:07', SignedValue.Split(';').Get(3), 'The regenerated signature must cover the time of the sale.');
+    end;
+
+    [Test]
+    [HandlerFunctions('RecreateStrMenuHandler,RecreatedMessageHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure RegenerationKeepsSalesOfDKUnitWithAuditLogOff()
     var
         DKPOSUnit: Record "NPR POS Unit";

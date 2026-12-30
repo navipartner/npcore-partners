@@ -584,6 +584,7 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
         POSUnit: Record "NPR POS Unit";
         SigningPOSAuditLog: Record "NPR POS Audit Log";
         TempPOSUnit: Record "NPR POS Unit" temporary;
+        DKAuditMgt: Codeunit "NPR DK Audit Mgt.";
         InStream: InStream;
         ExportLocationsMsg: Label 'Generating POS Stores XML element with transactions and events...';
         ExportUnit: Boolean;
@@ -674,8 +675,8 @@ codeunit 6184670 "NPR DK Gen. SAF-T Cash File"
                                         SAFTXMLHelper.AppendXMLNode('amntTp', 'D');
 
                                     SAFTXMLHelper.AppendXMLNode('empID', GetEmpID(POSEntry."Salesperson Code"));
-                                    SAFTXMLHelper.AppendXMLNode('transDate', FormatDate(POSEntry."Entry Date"));
-                                    SAFTXMLHelper.AppendXMLNode('transTime', Format(POSEntry."Starting Time", 0, 9));
+                                    SAFTXMLHelper.AppendXMLNode('transDate', DKAuditMgt.FormatTransactionDate(POSEntry."Entry Date"));
+                                    SAFTXMLHelper.AppendXMLNode('transTime', DKAuditMgt.FormatTransactionTime(POSEntry."Starting Time"));
 
                                     ExportTransactionLines(POSEntry);
                                     ExportRounding(POSEntry);

@@ -270,7 +270,6 @@ codeunit 6184669 "NPR DK Audit Mgt."
             InsertDKPOSAuditLogAuxInfo(POSEntry, POSStore, POSUnit);
 
         LoadCertificate();
-        //Shave off milliseconds from timestamp to prevent sql rounding on commit causing signature invalidation later.
         Evaluate(POSAuditLog."Log Timestamp", CopyStr(Format(POSAuditLog."Log Timestamp", 0, 9), 1, 19) + '.000Z', 9);
 
         case POSAuditLog."Action Type" of
@@ -355,7 +354,7 @@ codeunit 6184669 "NPR DK Audit Mgt."
         POSEntry: Record "NPR POS Entry";
         TaxTotalExclTax: Decimal;
         TaxTotalInclTax: Decimal;
-        FillTicketBaseLbl: Label '%1;%2;%3;%4;%5', Locked = true;
+        FillTicketBaseLbl: Label '%1;%2;%3;%4;%5;%6', Locked = true;
     begin
         POSEntry.Get(POSAuditLog."Record ID");
 
@@ -364,7 +363,8 @@ codeunit 6184669 "NPR DK Audit Mgt."
 
         exit(StrSubstNo(FillTicketBaseLbl,
             FormatText(PreviousSignature),
-            FormatDatetime(POSAuditLog."Log Timestamp"),
+            FormatTransactionDate(POSEntry."Entry Date"),
+            FormatTransactionTime(POSEntry."Starting Time"),
             FormatAlphanumeric(POSAuditLog."Acted on POS Entry Fiscal No."),
             FormatNumeric(TaxTotalInclTax),
             FormatNumeric(TaxTotalExclTax)));
@@ -433,9 +433,14 @@ codeunit 6184669 "NPR DK Audit Mgt."
         exit(DelChr(Format(Round(Decimal), 0, '<Precision,2:2><Standard Format,9>'), '=', '.'));
     end;
 
-    local procedure FormatDatetime(DateTime: DateTime): Text
+    internal procedure FormatTransactionDate(TransactionDate: Date): Text
     begin
-        exit(Format(DateTime, 0, '<Year4>-<Month,2>-<Day,2>;<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2>'));
+        exit(Format(TransactionDate, 0, 9));
+    end;
+
+    internal procedure FormatTransactionTime(TransactionTime: Time): Text
+    begin
+        exit(Format(TransactionTime, 0, '<Hours24,2><Filler Character,0>:<Minutes,2>:<Seconds,2>'));
     end;
 
     local procedure FormatText(Text: Text): Text

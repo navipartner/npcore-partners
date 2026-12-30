@@ -358,6 +358,39 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     [Test]
     [HandlerFunctions('ConfirmHandler')]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure DirectSaleIsSignedWithTheExportedDateAndTime()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        // [SCENARIO] COM-1676: the signed date and time of a direct sale are the strings in transDate and transTime, because Skattestyrelsen recomputes the signature from the SAF-T file.
+        VerifyExportedDateAndTimeAreSigned('DKDT-DIRECT', POSAuditLog."Action Type"::DIRECT_SALE_END, 090807T, '09:08:07');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure CreditSaleIsSignedWithTheExportedDateAndTime()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        // [SCENARIO] COM-1676: the signed date and time of a credit sale are the strings in transDate and transTime.
+        VerifyExportedDateAndTimeAreSigned('DKDT-CREDIT', POSAuditLog."Action Type"::CREDIT_SALE_END, 235958T, '23:59:58');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure MillisecondsAreLeftOutOfTheSignedAndExportedTime()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+    begin
+        // [SCENARIO] COM-1676: the POS stores the sale time with milliseconds. The signature guide defines transTime as hh:mm:ss, so both the signed and the exported time leave them out.
+        VerifyExportedDateAndTimeAreSigned('DKDT-MILLISEC', POSAuditLog."Action Type"::DIRECT_SALE_END, 174501.987T, '17:45:01');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmHandler')]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure UploadOverACertificateThatIsNotArchivedIsRefused()
     var
         DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
@@ -4028,6 +4061,11 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
     end;
 
     local procedure CreateSignedFiscalSale(POSUnit: Record "NPR POS Unit"; var POSEntry: Record "NPR POS Entry"; FiscalNo: Code[20]; SaleEndActionType: Option)
+    begin
+        CreateSignedFiscalSale(POSUnit, POSEntry, FiscalNo, SaleEndActionType, 120000T);
+    end;
+
+    local procedure CreateSignedFiscalSale(POSUnit: Record "NPR POS Unit"; var POSEntry: Record "NPR POS Entry"; FiscalNo: Code[20]; SaleEndActionType: Option; StartingTime: Time)
     var
         POSAuditLog: Record "NPR POS Audit Log";
         POSAuditLogMgt: Codeunit "NPR POS Audit Log Mgt.";
@@ -4041,12 +4079,50 @@ codeunit 85488 "NPR DK SAF-T Cash Export Tests"
         POSEntry.SetRange("Fiscal No.", FiscalNo);
         POSEntry.FindLast();
         POSEntry."Document No." := FiscalNo;
+        POSEntry."Starting Time" := StartingTime;
         POSEntry."Post Item Entry Status" := POSEntry."Post Item Entry Status"::"Not To Be Posted";
         if SaleEndActionType = POSAuditLog."Action Type"::CREDIT_SALE_END then
             POSEntry."Entry Type" := POSEntry."Entry Type"::"Credit Sale";
         POSEntry.Modify();
 
         POSAuditLogMgt.CreateEntryExtended(POSEntry.RecordId(), SaleEndActionType, POSEntry."Entry No.", POSEntry."Fiscal No.", POSUnit."No.", '', '');
+    end;
+
+    local procedure VerifyExportedDateAndTimeAreSigned(FiscalNo: Code[20]; SaleEndActionType: Option; StartingTime: Time; ExpectedTime: Text)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        POSUnit: Record "NPR POS Unit";
+        InStr: InStream;
+        SignedValue: Text;
+        NamespaceManager: XmlNamespaceManager;
+        Document: XmlDocument;
+    begin
+        Initialize();
+
+        // [GIVEN] DK fiscalization and a signed sale that started at the given time
+        CreateDKAuditSetup(POSUnit);
+        CreateSignedFiscalSale(POSUnit, POSEntry, FiscalNo, SaleEndActionType, StartingTime);
+
+        // [WHEN] The SAF-T file is exported
+        RunExport(Document, NamespaceManager);
+
+        // [THEN] transTime is the start of the sale as hh:mm:ss
+        _Assert.AreEqual(ExpectedTime, SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:transTime'), 'transTime must be the time of the sale in whole seconds.');
+
+        // [THEN] The signed date and time are exactly transDate and transTime
+        POSAuditLog.SetRange("Acted on POS Entry No.", POSEntry."Entry No.");
+        POSAuditLog.SetRange("Action Type", SaleEndActionType);
+        POSAuditLog.SetAutoCalcFields("Signature Base Value");
+        POSAuditLog.FindFirst();
+        POSAuditLog."Signature Base Value".CreateInStream(InStr, TextEncoding::UTF8);
+        InStr.ReadText(SignedValue);
+        _Assert.AreEqual(
+            SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:transDate') + ';' + SelectText(Document, NamespaceManager, TransactionXPathFor(POSEntry) + '/s:transTime'),
+            SignedValue.Split(';').Get(2) + ';' + SignedValue.Split(';').Get(3),
+            'The signed date and time must be the exported transDate and transTime.');
+
+        AssertAllConfirmsRaised();
     end;
 
     local procedure ReadSignature(POSAuditLog: Record "NPR POS Audit Log") Signature: Text

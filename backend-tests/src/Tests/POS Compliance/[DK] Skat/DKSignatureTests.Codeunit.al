@@ -45,6 +45,69 @@ codeunit 85490 "NPR DK Signature Tests"
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleEndSignsTheDateAndTimeOfTheSale()
+    begin
+        // [SCENARIO] COM-1676: Skattestyrelsen recomputes the signature from transDate and transTime, so the sale's own date and time must be signed and not the moment the audit log was written.
+
+        // [GIVEN] DK fiscalization and a sale whose date and time have single-digit parts
+        // [WHEN] The sale end is logged at a later moment
+        // [THEN] The signed date and time are those of the sale, zero-padded as YYYY-MM-DD and hh:mm:ss
+        VerifySignedDateAndTime(DMY2Date(5, 3, 2025), 090807T, '2025-03-05', '09:08:07');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleEndSignsMidnightAsZeros()
+    begin
+        // [SCENARIO] COM-1676: a sale that starts at midnight is signed with 00:00:00 and the date it started on.
+
+        // [GIVEN] DK fiscalization and a sale started at midnight
+        // [WHEN] The sale end is logged
+        // [THEN] The signed time is 00:00:00
+        VerifySignedDateAndTime(DMY2Date(31, 12, 2024), 000000T, '2024-12-31', '00:00:00');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    procedure SaleThatCrossesMidnightIsSignedWithItsStartDateAndTime()
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSEntry: Record "NPR POS Entry";
+        SalePOS: Record "NPR POS Sale";
+        POSUnit: Record "NPR POS Unit";
+        POSSale: Codeunit "NPR POS Sale";
+        SalesDocExpMgt: Codeunit "NPR Sales Doc. Exp. Mgt.";
+        SignedValues: List of [Text];
+        StartDate: Date;
+    begin
+        // [SCENARIO] COM-1676: a sale started just before midnight and ended the next day goes through the POS flow, and is signed with the date and time it started.
+
+        // [GIVEN] DK fiscalization and an open POS sale that was started yesterday just before midnight
+        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        StartSaleWithCustomer(POSUnit, POSSale, SalePOS);
+        StartDate := CalcDate('<-1D>', Today());
+        SalePOS.Date := StartDate;
+        SalePOS."Start Time" := 235958T;
+        SalePOS.Modify();
+        POSSale.RefreshCurrent();
+        POSSale.GetCurrentSale(SalePOS);
+
+        // [WHEN] The sale is ended today, by exporting it to a sales order
+        SalesDocExpMgt.SetDocumentTypeOrder();
+        SalesDocExpMgt.ProcessPOSSale(POSSale);
+        POSEntry.SetRange("Document No.", SalePOS."Sales Ticket No.");
+        POSEntry.SetRange("POS Unit No.", POSUnit."No.");
+        POSEntry.FindFirst();
+
+        // [THEN] The signature covers yesterday's date and the start time
+        FindCreditSaleEnd(POSEntry, POSAuditLog);
+        SignedValues := ReadBlob(POSAuditLog, POSAuditLog.FieldNo("Signature Base Value")).Split(';');
+        _Assert.AreEqual(Format(StartDate, 0, '<Year4>-<Month,2>-<Day,2>'), SignedValues.Get(2), 'The signed date must be the day the sale started.');
+        _Assert.AreEqual('23:59:58', SignedValues.Get(3), 'The signed time must be the time the sale started.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
     procedure Signing3072BitRSACertificateIsAccepted()
     var
         DKFiscalizationSetup: Record "NPR DK Fiscalization Setup";
@@ -584,7 +647,26 @@ codeunit 85490 "NPR DK Signature Tests"
         LogSaleEnd(POSUnit, POSAuditLog);
     end;
 
+    local procedure VerifySignedDateAndTime(EntryDate: Date; StartingTime: Time; ExpectedDate: Text; ExpectedTime: Text)
+    var
+        POSAuditLog: Record "NPR POS Audit Log";
+        POSUnit: Record "NPR POS Unit";
+        SignedValues: List of [Text];
+    begin
+        _LibraryDKFiscal.CreateDKAuditSetup(POSUnit);
+        LogSaleEnd(POSUnit, EntryDate, StartingTime, POSAuditLog);
+
+        SignedValues := ReadBlob(POSAuditLog, POSAuditLog.FieldNo("Signature Base Value")).Split(';');
+        _Assert.AreEqual(ExpectedDate, SignedValues.Get(2), 'The signed date must be the date of the sale.');
+        _Assert.AreEqual(ExpectedTime, SignedValues.Get(3), 'The signed time must be the time of the sale.');
+    end;
+
     local procedure LogSaleEnd(POSUnit: Record "NPR POS Unit"; var POSAuditLog: Record "NPR POS Audit Log")
+    begin
+        LogSaleEnd(POSUnit, WorkDate(), 120000T, POSAuditLog);
+    end;
+
+    local procedure LogSaleEnd(POSUnit: Record "NPR POS Unit"; EntryDate: Date; StartingTime: Time; var POSAuditLog: Record "NPR POS Audit Log")
     var
         POSEntry: Record "NPR POS Entry";
         POSAuditLogMgt: Codeunit "NPR POS Audit Log Mgt.";
@@ -599,8 +681,8 @@ codeunit 85490 "NPR DK Signature Tests"
         POSEntry."POS Store Code" := POSUnit."POS Store Code";
         POSEntry."POS Unit No." := POSUnit."No.";
         POSEntry."Entry Type" := POSEntry."Entry Type"::"Direct Sale";
-        POSEntry."Entry Date" := WorkDate();
-        POSEntry."Starting Time" := 120000T;
+        POSEntry."Entry Date" := EntryDate;
+        POSEntry."Starting Time" := StartingTime;
         POSEntry."Fiscal No." := 'DKSIGN-1';
         POSEntry."Amount Incl. Tax" := 125;
         POSEntry."Amount Excl. Tax" := 100;
