@@ -116,7 +116,7 @@ codeunit 6151444 "NPR POS Action Scan Voucher2" implements "NPR IPOS Workflow", 
 
         OnAfterCalculateSuggestedAmount(PaymentLine, NPRNpRvVoucherType, NPRPOSPaymentMethod, NPRNpRvVoucher, SuggestedAmount);
 
-        if NPRNpRvVoucherMgt.VoucherReservationByAmountFeatureEnabled() then begin
+        if NPRNpRvVoucherMgt.VoucherReservationByAmountFeatureEnabled() and (ReferenceNo <> '') then begin
             if not NPRNpRvVoucherMgt.ValidateAmount(NPRNpRvVoucher, SuggestedAmount, AvailableAmount) then
                 SuggestedAmount := AvailableAmount;
 

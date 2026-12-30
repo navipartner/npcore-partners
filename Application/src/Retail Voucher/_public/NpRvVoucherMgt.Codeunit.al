@@ -1998,6 +1998,9 @@
 
         if SelectFromList and (VoucherNumber = '') then begin
             Voucher.SetRange("Reference No.");
+            Voucher.SetRange(Open, true);
+            if VoucherType <> '' then
+                Voucher.SetRange("Voucher Type", VoucherType);
             Found := Page.RunModal(0, Voucher) = Action::LookupOK;
             exit;
         end;

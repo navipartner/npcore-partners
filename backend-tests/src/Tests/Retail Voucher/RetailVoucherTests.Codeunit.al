@@ -15,6 +15,7 @@ codeunit 85024 "NPR Retail Voucher Tests"
         _VoucherTypePartial: Record "NPR NpRv Voucher Type";
         _POSSession: Codeunit "NPR POS Session";
         _Initialized: Boolean;
+        _ListedVoucherNos: List of [Text];
 
     [Test]
     [TestPermissions(TestPermissions::Disabled)]
@@ -1504,6 +1505,147 @@ codeunit 85024 "NPR Retail Voucher Tests"
         // [THEN] 
         asserterror POSActionCheckVoucherB.CheckVoucher(_VoucherTypeDefault.Code, ReferenceNo);
         Assert.ExpectedError(StrSubstNo(NotFoundErr, ReferenceNo, _VoucherTypeDefault.Code));
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('VoucherListHandler')]
+    procedure ScanVoucherListShowsOnlyOpenVouchersOfButtonType()
+    var
+        ClosedVoucher: Record "NPR NpRv Voucher";
+        OpenVoucher: Record "NPR NpRv Voucher";
+        OtherTypeVoucher: Record "NPR NpRv Voucher";
+        SelectedVoucher: Record "NPR NpRv Voucher";
+        Assert: Codeunit "Assert";
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+    begin
+        // [SCENARIO] The voucher list of a scan voucher button with a voucher type shows only the open vouchers of that type
+        // [GIVEN] A used up voucher of the button's type that stays in the voucher table because it allows top-up
+        Initialize();
+        CreateVoucherInPOSTransaction(ClosedVoucher, 100, _VoucherTypePartial.Code);
+        ClosedVoucher."Allow Top-up" := true;
+        ClosedVoucher.Modify();
+        CreateItemTransaction(100);
+        NPRLibraryPOSMock.PayWithVoucherAndTryEndSaleAndStartNew(_POSSession, _VoucherTypePartial.Code, ClosedVoucher."Reference No.");
+        ClosedVoucher.Find();
+        ClosedVoucher.CalcFields(Open);
+        ClosedVoucher.TestField(Open, false);
+        // [GIVEN] An open voucher of the button's type and an open voucher of another type
+        CreateVoucherInPOSTransaction(OpenVoucher, 100, _VoucherTypePartial.Code);
+        CreateVoucherInPOSTransaction(OtherTypeVoucher, 100, _VoucherTypeDefault.Code);
+        // [WHEN] The cashier leaves the reference number blank and the voucher list opens
+        NpRvVoucherMgt.GetVoucher('', _VoucherTypePartial.Code, true, SelectedVoucher);
+        // [THEN] The list shows the open voucher of the button's type and neither of the other two
+        Assert.IsTrue(_ListedVoucherNos.Contains(OpenVoucher."No."), 'The open voucher of the button''s type is missing in the list.');
+        Assert.IsFalse(_ListedVoucherNos.Contains(OtherTypeVoucher."No."), 'The list shows a voucher of another type.');
+        Assert.IsFalse(_ListedVoucherNos.Contains(ClosedVoucher."No."), 'The list shows a closed voucher.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('VoucherListHandler')]
+    procedure ScanVoucherListWithoutTypeShowsAllTypes()
+    var
+        DefaultVoucher: Record "NPR NpRv Voucher";
+        PartialVoucher: Record "NPR NpRv Voucher";
+        SelectedVoucher: Record "NPR NpRv Voucher";
+        Assert: Codeunit "Assert";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+    begin
+        // [SCENARIO] The voucher list of a scan voucher button without a voucher type shows the open vouchers of every type
+        // [GIVEN] Open vouchers of two types
+        Initialize();
+        CreateVoucherInPOSTransaction(PartialVoucher, 100, _VoucherTypePartial.Code);
+        CreateVoucherInPOSTransaction(DefaultVoucher, 100, _VoucherTypeDefault.Code);
+        // [WHEN] The cashier leaves the reference number blank and the voucher list opens
+        NpRvVoucherMgt.GetVoucher('', '', true, SelectedVoucher);
+        // [THEN] The list shows both vouchers
+        Assert.IsTrue(_ListedVoucherNos.Contains(PartialVoucher."No."), 'The voucher of the partial type is missing in the list.');
+        Assert.IsTrue(_ListedVoucherNos.Contains(DefaultVoucher."No."), 'The voucher of the default type is missing in the list.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('VoucherListHandler')]
+    procedure ScanVoucherListReadsTypeCodeAsCodeNotAsFilter()
+    var
+        OtherTypeVoucher: Record "NPR NpRv Voucher";
+        OwnVoucher: Record "NPR NpRv Voucher";
+        SelectedVoucher: Record "NPR NpRv Voucher";
+        StarVoucherType: Record "NPR NpRv Voucher Type";
+        Assert: Codeunit "Assert";
+        NpRvVoucherMgt: Codeunit "NPR NpRv Voucher Mgt.";
+    begin
+        // [SCENARIO] The voucher list of a scan voucher button shows only the button's voucher type when the type's code works as a filter for another type too
+        // [GIVEN] A voucher type with the code of the partial type plus a *
+        Initialize();
+        StarVoucherType := _VoucherTypePartial;
+        StarVoucherType.Code := CopyStr(_VoucherTypePartial.Code + '*', 1, MaxStrLen(StarVoucherType.Code));
+        StarVoucherType.Insert();
+        // [GIVEN] An open voucher of each of the two types
+        CreateVoucherInPOSTransaction(OwnVoucher, 100, StarVoucherType.Code);
+        CreateVoucherInPOSTransaction(OtherTypeVoucher, 100, _VoucherTypePartial.Code);
+        // [WHEN] The cashier leaves the reference number blank and the voucher list opens
+        NpRvVoucherMgt.GetVoucher('', StarVoucherType.Code, true, SelectedVoucher);
+        // [THEN] The list shows only the voucher of the button's type
+        Assert.IsTrue(_ListedVoucherNos.Contains(OwnVoucher."No."), 'The voucher of the button''s type is missing in the list.');
+        Assert.IsFalse(_ListedVoucherNos.Contains(OtherTypeVoucher."No."), 'The list shows a voucher of another type.');
+    end;
+
+    [Test]
+    [TestPermissions(TestPermissions::Disabled)]
+    [HandlerFunctions('VoucherListHandler')]
+    procedure ClosingEmptyScanVoucherListGivesNoError()
+    var
+        UnusedVoucherType: Record "NPR NpRv Voucher Type";
+        Assert: Codeunit "Assert";
+        Context: Codeunit "NPR POS JSON Helper";
+        FrontEnd: Codeunit "NPR POS Front End Management";
+        NPRLibraryPOSMock: Codeunit "NPR Library - POS Mock";
+        POSActionScanVoucher2: Codeunit "NPR POS Action Scan Voucher2";
+        POSPaymentLine: Codeunit "NPR POS Payment Line";
+        POSSale: Codeunit "NPR POS Sale";
+        POSSaleLine: Codeunit "NPR POS Sale Line";
+        POSSetup: Codeunit "NPR POS Setup";
+        Parameters: JsonObject;
+        Root: JsonObject;
+    begin
+        // [SCENARIO] Closing the voucher list of a scan voucher button gives no error when the button's voucher type has no vouchers
+        // [GIVEN] A voucher type without vouchers
+        Initialize();
+        UnusedVoucherType := _VoucherTypePartial;
+        UnusedVoucherType.Code := 'UNUSED';
+        UnusedVoucherType.Insert();
+        // [GIVEN] A sale to pay
+        NPRLibraryPOSMock.InitializePOSSessionAndStartSale(_POSSession, _POSUnit, POSSale);
+        CreateItemTransaction(100);
+        Commit();
+        // [WHEN] The cashier leaves the reference number blank and closes the voucher list
+        Parameters.Add('EnableVoucherList', true);
+        Root.Add('parameters', Parameters);
+        Root.Add('VoucherRefNo', '');
+        Root.Add('voucherType', UnusedVoucherType.Code);
+        Context.InitializeJObjectParser(Root);
+        _POSSession.GetFrontEnd(FrontEnd, true);
+        FrontEnd.SetWorkflowID(1);
+        _POSSession.GetSaleLine(POSSaleLine);
+        _POSSession.GetPaymentLine(POSPaymentLine);
+        _POSSession.GetSetup(POSSetup);
+        POSActionScanVoucher2.RunWorkflow('calculateVoucherInformation', Context, FrontEnd, POSSale, POSSaleLine, POSPaymentLine, POSSetup);
+        // [THEN] The list was empty and no error came up
+        Assert.AreEqual(0, _ListedVoucherNos.Count(), 'The list shows a voucher although the voucher type has none.');
+    end;
+
+    [ModalPageHandler]
+    procedure VoucherListHandler(var Vouchers: TestPage "NPR NpRv Vouchers")
+    begin
+        Clear(_ListedVoucherNos);
+        if Vouchers.First() then
+            repeat
+                _ListedVoucherNos.Add(Vouchers."No.".Value());
+            until not Vouchers.Next();
+        Vouchers.Cancel().Invoke();
     end;
 
     [Test]
